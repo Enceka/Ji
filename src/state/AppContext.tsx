@@ -11,12 +11,13 @@ import type {
   SyncEnvelope,
 } from '@/db/types';
 import { AnalysisService, type AiClientConfig } from '@/domain/ai/llmClient';
-import { DEFAULT_CITY_KEY } from '@/domain/context/cities';
+import { DEFAULT_CITY_KEY, getPresetCity } from '@/domain/context/cities';
 import { ContextEnrichmentPipeline } from '@/domain/context/enrichmentPipeline';
 import {
   OpenMeteoAirQualityProvider,
   OpenMeteoWeatherProvider,
 } from '@/domain/context/openMeteoProviders';
+import type { ResolvedLocation } from '@/domain/context/types';
 import {
   exportEntriesToCsv,
   importSyncEnvelopeJson,
@@ -25,11 +26,14 @@ import {
   RecordingService,
   type CreateTopicInput,
   type RecordEventInput,
+  type UpdateEntryInput,
+  type UpdateTopicInput,
 } from '@/domain/recording/recordingService';
 import { ReminderService } from '@/domain/reminders/reminderService';
 import { createPlatformLocationResolver } from '@/platform/location';
 import { createPlatformNotificationScheduler } from '@/platform/notifications';
 import { loadSecretApiKey, saveSecretApiKey } from '@/platform/secureConfig';
+import type { ThemePreference } from '@/theme/tokens';
 
 interface YesterdayPrompt {
   topic: EventTopic;
@@ -43,9 +47,21 @@ const DEFAULT_AI_CONFIG: AiClientConfig = {
   apiKey: '',
 };
 
+function toOverrideLocation(cityKey?: string | null): ResolvedLocation | undefined {
+  if (!cityKey) return undefined;
+  const city = getPresetCity(cityKey);
+  return {
+    latitude: city.latitude,
+    longitude: city.longitude,
+    label: city.label,
+    source: 'city_preset',
+  };
+}
+
 interface AppContextValue {
   ready: boolean;
   topics: EventTopic[];
+  allTopics: EventTopic[];
   monthCounts: Record<string, number>;
   recentEntries: EntryWithContext[];
   allEntries: EntryWithContext[];
@@ -53,17 +69,26 @@ interface AppContextValue {
   yesterdayPrompt: YesterdayPrompt | null;
   defaultCityKey: string;
   autoWeatherEnabled: boolean;
+  themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
   aiConfig: AiClientConfig;
   enrichingEntryIds: Record<string, boolean>;
   refresh: () => Promise<void>;
-  recordEvent: (input: RecordEventInput) => Promise<void>;
-  retryEnrichment: (entryId: string) => Promise<boolean>;
+  recordEvent: (input: RecordEventInput & { overrideCityKey?: string | null }) => Promise<void>;
+  updateEntry: (
+    entryId: string,
+    patch: UpdateEntryInput,
+    refetchWeather?: boolean,
+    overrideCityKey?: string | null
+  ) => Promise<void>;
+  retryEnrichment: (entryId: string, overrideCityKey?: string | null) => Promise<boolean>;
   createTopic: (input: CreateTopicInput) => Promise<EventTopic>;
+  updateTopic: (topicId: string, patch: UpdateTopicInput) => Promise<void>;
   deleteEntry: (entryId: string) => Promise<void>;
   dismissYesterdayPrompt: () => Promise<void>;
   setDefaultCityKey: (cityKey: string) => Promise<void>;
   setAutoWeatherEnabled: (enabled: boolean) => Promise<void>;
+  setThemePreference: (pref: ThemePreference) => Promise<void>;
   updateReminderRule: (
     patch: Partial<Pick<ReminderRule, 'enabled' | 'strategy' | 'triggerTimeHhmm'>>
   ) => Promise<void>;
@@ -91,12 +116,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [ready, setReady] = useState(false);
   const [topics, setTopics] = useState<EventTopic[]>([]);
+  const [allTopics, setAllTopics] = useState<EventTopic[]>([]);
   const [monthCounts, setMonthCounts] = useState<Record<string, number>>({});
   const [allEntries, setAllEntries] = useState<EntryWithContext[]>([]);
   const [reports, setReports] = useState<AnalysisReport[]>([]);
   const [yesterdayPrompt, setYesterdayPrompt] = useState<YesterdayPrompt | null>(null);
   const [defaultCityKey, setDefaultCityKeyState] = useState<string>(DEFAULT_CITY_KEY);
   const [autoWeatherEnabled, setAutoWeatherEnabledState] = useState<boolean>(true);
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
   const [aiConfig, setAiConfigState] = useState<AiClientConfig>(DEFAULT_AI_CONFIG);
   const [enrichingEntryIds, setEnrichingEntryIds] = useState<Record<string, boolean>>({});
@@ -108,11 +135,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const anaSvc = analysisRef.current;
     if (!svc || !store) return;
 
-    const [activeTopics, entries, savedReports] = await Promise.all([
-      svc.listTopics(),
+    const [everyTopic, entries, savedReports] = await Promise.all([
+      svc.listTopics(true),
       svc.listRecentEntriesWithContext({ limit: 5000 }),
       anaSvc ? anaSvc.listReports() : Promise.resolve([]),
     ]);
+    const activeTopics = everyTopic.filter((t) => !t.isArchived);
 
     const counts: Record<string, number> = {};
     await Promise.all(
@@ -139,14 +167,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const [savedCity, savedAutoWeather, savedBaseUrl, savedModel, savedApiKey] = await Promise.all([
-      store.getMeta('default_city_key'),
-      store.getMeta('auto_weather_enabled'),
-      store.getMeta('ai_base_url'),
-      store.getMeta('ai_model'),
-      loadSecretApiKey(),
-    ]);
+    const [savedCity, savedAutoWeather, savedTheme, savedBaseUrl, savedModel, savedApiKey] =
+      await Promise.all([
+        store.getMeta('default_city_key'),
+        store.getMeta('auto_weather_enabled'),
+        store.getMeta('theme_preference'),
+        store.getMeta('ai_base_url'),
+        store.getMeta('ai_model'),
+        loadSecretApiKey(),
+      ]);
 
+    setAllTopics(everyTopic);
     setTopics(activeTopics);
     setMonthCounts(counts);
     setAllEntries(entries);
@@ -155,6 +186,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setReminderRule(primaryRule);
     setDefaultCityKeyState(savedCity ?? DEFAULT_CITY_KEY);
     setAutoWeatherEnabledState(savedAutoWeather !== '0');
+    if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
+      setThemePreferenceState(savedTheme);
+    }
     setAiConfigState({
       baseUrl: savedBaseUrl ?? DEFAULT_AI_CONFIG.baseUrl,
       model: savedModel ?? DEFAULT_AI_CONFIG.model,
@@ -163,12 +197,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const triggerEnrichmentAsync = useCallback(
-    (entryId: string) => {
+    (entryId: string, overrideCityKey?: string | null) => {
       const pipe = pipelineRef.current;
       if (!pipe) return;
       setEnrichingEntryIds((prev) => ({ ...prev, [entryId]: true }));
       void pipe
-        .enrichEntry(entryId)
+        .enrichEntry(entryId, Date.now(), toOverrideLocation(overrideCityKey))
         .then(async (ok) => {
           if (ok) await loadSnapshot();
         })
@@ -235,18 +269,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [loadSnapshot]);
 
   const recordEvent = useCallback(
-    async (input: RecordEventInput) => {
+    async (input: RecordEventInput & { overrideCityKey?: string | null }) => {
       const svc = recordingRef.current;
       const store = storeRef.current;
       const remSvc = reminderRef.current;
       if (!svc || !store) return;
 
-      const entry = await svc.recordEvent(input);
+      const { overrideCityKey, ...recordInput } = input;
+      const entry = await svc.recordEvent(recordInput);
       await loadSnapshot();
 
       const autoFlag = await store.getMeta('auto_weather_enabled');
       if (autoFlag !== '0') {
-        triggerEnrichmentAsync(entry.id);
+        triggerEnrichmentAsync(entry.id, overrideCityKey);
       }
       if (remSvc) {
         void remSvc.syncSchedule(entry.topicId);
@@ -255,13 +290,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [loadSnapshot, triggerEnrichmentAsync]
   );
 
+  const updateEntry = useCallback(
+    async (
+      entryId: string,
+      patch: UpdateEntryInput,
+      refetchWeather = false,
+      overrideCityKey?: string | null
+    ) => {
+      const svc = recordingRef.current;
+      const store = storeRef.current;
+      if (!svc || !store) return;
+      await svc.updateEntry(entryId, patch);
+      await loadSnapshot();
+      if (refetchWeather) {
+        const autoFlag = await store.getMeta('auto_weather_enabled');
+        if (autoFlag !== '0') {
+          triggerEnrichmentAsync(entryId, overrideCityKey);
+        }
+      }
+    },
+    [loadSnapshot, triggerEnrichmentAsync]
+  );
+
   const retryEnrichment = useCallback(
-    async (entryId: string): Promise<boolean> => {
+    async (entryId: string, overrideCityKey?: string | null): Promise<boolean> => {
       const pipe = pipelineRef.current;
       if (!pipe) return false;
       setEnrichingEntryIds((prev) => ({ ...prev, [entryId]: true }));
       try {
-        const ok = await pipe.enrichEntry(entryId);
+        const ok = await pipe.enrichEntry(entryId, Date.now(), toOverrideLocation(overrideCityKey));
         if (ok) await loadSnapshot();
         return ok;
       } finally {
@@ -282,6 +339,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const created = await svc.createTopic(input);
       await loadSnapshot();
       return created;
+    },
+    [loadSnapshot]
+  );
+
+  const updateTopic = useCallback(
+    async (topicId: string, patch: UpdateTopicInput) => {
+      const svc = recordingRef.current;
+      if (!svc) return;
+      await svc.updateTopic(topicId, patch);
+      await loadSnapshot();
     },
     [loadSnapshot]
   );
@@ -319,6 +386,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!store) return;
     await store.setMeta('auto_weather_enabled', enabled ? '1' : '0');
     setAutoWeatherEnabledState(enabled);
+  }, []);
+
+  const setThemePreference = useCallback(async (pref: ThemePreference) => {
+    const store = storeRef.current;
+    setThemePreferenceState(pref);
+    if (!store) return;
+    await store.setMeta('theme_preference', pref);
   }, []);
 
   const updateReminderRule = useCallback(
@@ -394,6 +468,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         ready,
         topics,
+        allTopics,
         monthCounts,
         recentEntries: allEntries.slice(0, 80),
         allEntries,
@@ -401,17 +476,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         yesterdayPrompt,
         defaultCityKey,
         autoWeatherEnabled,
+        themePreference,
         reminderRule,
         aiConfig,
         enrichingEntryIds,
         refresh,
         recordEvent,
+        updateEntry,
         retryEnrichment,
         createTopic,
+        updateTopic,
         deleteEntry,
         dismissYesterdayPrompt,
         setDefaultCityKey,
         setAutoWeatherEnabled,
+        setThemePreference,
         updateReminderRule,
         saveAiConfig,
         generateAiReport,

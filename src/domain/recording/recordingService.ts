@@ -22,6 +22,14 @@ export interface RecordEventInput {
   note?: string;
 }
 
+export interface UpdateTopicInput {
+  name?: string;
+  icon?: string;
+  severityScale?: number;
+  quickTags?: string[];
+  isArchived?: boolean;
+}
+
 export interface UpdateEntryInput {
   occurredAt?: number;
   severity?: number;
@@ -123,17 +131,43 @@ export class RecordingService {
     return topic;
   }
 
-  async archiveTopic(topicId: string, nowMs: number = Date.now()): Promise<void> {
+  async updateTopic(
+    topicId: string,
+    patch: UpdateTopicInput,
+    nowMs: number = Date.now()
+  ): Promise<EventTopic | null> {
     const existing = await this.store.getTopicById(topicId);
-    if (!existing) return;
+    if (!existing) return null;
+
+    const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (!nextName) {
+      throw new Error('事件名称不能为空');
+    }
+
     const deviceId = await this.store.getDeviceId();
-    await this.store.upsertTopic({
+    const updated: EventTopic = {
       ...existing,
-      isArchived: true,
+      name: nextName,
+      icon: patch.icon !== undefined ? patch.icon : existing.icon,
+      severityScale:
+        patch.severityScale !== undefined
+          ? Math.min(5, Math.max(1, Math.round(patch.severityScale)))
+          : existing.severityScale,
+      quickTags:
+        patch.quickTags !== undefined
+          ? patch.quickTags.map((t) => t.trim()).filter(Boolean)
+          : existing.quickTags,
+      isArchived: patch.isArchived !== undefined ? patch.isArchived : existing.isArchived,
       updatedAt: nowMs,
       deviceId,
       syncVersion: existing.syncVersion + 1,
-    });
+    };
+    await this.store.upsertTopic(updated);
+    return updated;
+  }
+
+  async archiveTopic(topicId: string, nowMs: number = Date.now()): Promise<void> {
+    await this.updateTopic(topicId, { isArchived: true }, nowMs);
   }
 
   async recordEvent(input: RecordEventInput): Promise<EventEntry> {
@@ -181,9 +215,16 @@ export class RecordingService {
     if (!existing) return null;
 
     const deviceId = await this.store.getDeviceId();
+    const nextOccurredAt = patch.occurredAt ?? existing.occurredAt;
+    const nextIsBackfill =
+      patch.occurredAt !== undefined
+        ? existing.recordedAt - nextOccurredAt > BACKFILL_THRESHOLD_MS
+        : existing.isBackfill;
+
     const updated: EventEntry = {
       ...existing,
-      occurredAt: patch.occurredAt ?? existing.occurredAt,
+      occurredAt: nextOccurredAt,
+      isBackfill: nextIsBackfill,
       severity: patch.severity ?? existing.severity,
       tags: patch.tags ? patch.tags.map((t) => t.trim()).filter(Boolean) : existing.tags,
       note: patch.note !== undefined ? patch.note.trim() : existing.note,

@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { PageContainer } from '@/components/PageContainer';
+import { TopicManageModal } from '@/components/TopicManageModal';
 import { getPresetCity, PRESET_CITIES } from '@/domain/context/cities';
 import { useAppData } from '@/state/AppContext';
 import { useTheme } from '@/theme/ThemeContext';
@@ -26,12 +27,15 @@ function triggerWebDownload(filename: string, content: string, mime: string) {
 }
 
 export default function SettingsScreen() {
-  const { mode, palette, setMode } = useTheme();
+  const { preference, palette, setPreference } = useTheme();
   const {
+    allTopics,
     defaultCityKey,
     autoWeatherEnabled,
     reminderRule,
     aiConfig,
+    createTopic,
+    updateTopic,
     setDefaultCityKey,
     setAutoWeatherEnabled,
     updateReminderRule,
@@ -44,6 +48,7 @@ export default function SettingsScreen() {
   const isWide = width >= 768;
 
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
+  const [manageTopicsOpen, setManageTopicsOpen] = useState(false);
   const [importBoxOpen, setImportBoxOpen] = useState(false);
   const [importText, setImportText] = useState('');
 
@@ -178,15 +183,16 @@ export default function SettingsScreen() {
           >
             {(
               [
+                { key: 'system', label: '跟随' },
                 { key: 'light', label: '浅色' },
                 { key: 'dark', label: '深色' },
               ] as const
             ).map((opt) => {
-              const active = mode === opt.key;
+              const active = preference === opt.key;
               return (
                 <Pressable
                   key={opt.key}
-                  onPress={() => setMode(opt.key)}
+                  onPress={() => setPreference(opt.key)}
                   style={[styles.segBtn, active && { backgroundColor: palette.accent }]}
                 >
                   <Text
@@ -213,6 +219,24 @@ export default function SettingsScreen() {
         ]}
       >
         <Text style={[styles.sectionTitle, { color: palette.textTertiary }]}>记录与提醒</Text>
+        <View style={[styles.row, { borderBottomWidth: 1, borderBottomColor: palette.borderSubtle }]}>
+          <View style={styles.rowInfo}>
+            <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>常用事件</Text>
+            <Text style={[styles.rowDesc, { color: palette.textTertiary }]}>
+              编辑标签、程度档位或归档事件
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => setManageTopicsOpen(true)}
+            style={[
+              styles.ghostBtn,
+              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+            ]}
+          >
+            <Text style={{ fontSize: 12, color: palette.textSecondary }}>管理</Text>
+          </Pressable>
+        </View>
+
         <View style={[styles.row, { borderBottomWidth: 1, borderBottomColor: palette.borderSubtle }]}>
           <View style={styles.rowInfo}>
             <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>补记提醒</Text>
@@ -495,6 +519,15 @@ export default function SettingsScreen() {
           </View>
         </View>
       </View>
+      <TopicManageModal
+        visible={manageTopicsOpen}
+        topics={allTopics}
+        onClose={() => setManageTopicsOpen(false)}
+        onUpdateTopic={updateTopic}
+        onCreateTopic={async (input) => {
+          await createTopic(input);
+        }}
+      />
     </PageContainer>
   );
 }

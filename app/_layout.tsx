@@ -2,7 +2,7 @@ import React from 'react';
 import { Slot } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AppProvider } from '@/state/AppContext';
+import { AppProvider, useAppData } from '@/state/AppContext';
 import { ThemeProvider, useTheme } from '@/theme/ThemeContext';
 
 function AppShell() {
@@ -15,14 +15,26 @@ function AppShell() {
   );
 }
 
+function ThemedRoot() {
+  const { themePreference, setThemePreference } = useAppData();
+  return (
+    <ThemeProvider
+      initialPreference={themePreference}
+      onPreferenceChange={(pref) => {
+        void setThemePreference(pref);
+      }}
+    >
+      <AppShell />
+    </ThemeProvider>
+  );
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <ThemeProvider initialMode="light">
-        <AppProvider>
-          <AppShell />
-        </AppProvider>
-      </ThemeProvider>
+      <AppProvider>
+        <ThemedRoot />
+      </AppProvider>
     </SafeAreaProvider>
   );
 }

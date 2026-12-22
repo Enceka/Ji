@@ -7,11 +7,12 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { NewTopicModal } from '@/components/NewTopicModal';
+import { EntryDetailModal } from '@/components/EntryDetailModal';
 import { PageContainer } from '@/components/PageContainer';
 import { QuickRecordModal, type QuickTimePreset } from '@/components/QuickRecordModal';
+import { TopicManageModal } from '@/components/TopicManageModal';
+import type { EntryWithContext, EventTopic } from '@/db/types';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
-import type { EventTopic } from '@/db/types';
 import { useAppData } from '@/state/AppContext';
 import { useTheme } from '@/theme/ThemeContext';
 import { RADII, SEVERITY_LABELS } from '@/theme/tokens';
@@ -42,20 +43,25 @@ export default function RecordScreen() {
   const {
     ready,
     topics,
+    allTopics,
     monthCounts,
     recentEntries,
     yesterdayPrompt,
+    defaultCityKey,
     enrichingEntryIds,
     recordEvent,
+    updateEntry,
     retryEnrichment,
     createTopic,
+    updateTopic,
     deleteEntry,
     dismissYesterdayPrompt,
   } = useAppData();
 
   const [activeTopic, setActiveTopic] = useState<EventTopic | null>(null);
   const [timePreset, setTimePreset] = useState<QuickTimePreset>('now');
-  const [newTopicVisible, setNewTopicVisible] = useState(false);
+  const [manageVisible, setManageVisible] = useState(false);
+  const [editingItem, setEditingItem] = useState<EntryWithContext | null>(null);
 
   const headerDate = useMemo(() => formatHeaderDate(new Date()), []);
 
@@ -63,6 +69,12 @@ export default function RecordScreen() {
     setActiveTopic(topic);
     setTimePreset(preset);
   };
+
+  // Keep detail modal synced with fresh weather after refetch
+  const liveEditingItem = useMemo(() => {
+    if (!editingItem) return null;
+    return recentEntries.find((x) => x.entry.id === editingItem.entry.id) ?? editingItem;
+  }, [editingItem, recentEntries]);
 
   if (!ready) {
     return (
@@ -115,7 +127,7 @@ export default function RecordScreen() {
             >
               <Text style={styles.warmBtnText}>补记</Text>
             </Pressable>
-            <Pressable onPress={dismissYesterdayPrompt} style={styles.warmLink}>
+            <Pressable onPress={() => void dismissYesterdayPrompt()} style={styles.warmLink}>
               <Text style={{ fontSize: 12, color: palette.warmText }}>无事</Text>
             </Pressable>
           </View>
@@ -125,8 +137,8 @@ export default function RecordScreen() {
       {/* 常用事件 */}
       <View style={styles.sectionHeader}>
         <Text style={[styles.sectionLabel, { color: palette.textTertiary }]}>常用事件</Text>
-        <Pressable onPress={() => setNewTopicVisible(true)}>
-          <Text style={[styles.sectionAction, { color: palette.accentText }]}>＋ 新增</Text>
+        <Pressable onPress={() => setManageVisible(true)}>
+          <Text style={[styles.sectionAction, { color: palette.accentText }]}>管理</Text>
         </Pressable>
       </View>
 
@@ -183,13 +195,15 @@ export default function RecordScreen() {
           </Text>
         </View>
       ) : (
-        recentEntries.map(({ entry, topic, contexts }) => {
+        recentEntries.map((item) => {
+          const { entry, topic, contexts } = item;
           const sevColor = palette.severity[Math.min(5, Math.max(1, entry.severity))];
           const weather = mergeContextSnapshots(contexts);
           const isFetching = Boolean(enrichingEntryIds[entry.id]);
           return (
-            <View
+            <Pressable
               key={entry.id}
+              onPress={() => setEditingItem(item)}
               style={[
                 styles.entryCard,
                 { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
@@ -201,11 +215,13 @@ export default function RecordScreen() {
                   <Text style={[styles.entryTopic, { color: palette.textPrimary }]}>
                     {topic?.name ?? '事件'}
                   </Text>
-                  <View style={[styles.sevBadge, { backgroundColor: palette.bgSubtle }]}>
-                    <Text style={{ fontSize: 11, color: palette.textSecondary }}>
-                      {entry.severity}级 · {SEVERITY_LABELS[entry.severity] ?? ''}
-                    </Text>
-                  </View>
+                  {(topic?.severityScale ?? 5) > 1 && (
+                    <View style={[styles.sevBadge, { backgroundColor: palette.bgSubtle }]}>
+                      <Text style={{ fontSize: 11, color: palette.textSecondary }}>
+                        {entry.severity}级 · {SEVERITY_LABELS[entry.severity] ?? ''}
+                      </Text>
+                    </View>
+                  )}
                   {entry.isBackfill && (
                     <View
                       style={[
@@ -255,7 +271,9 @@ export default function RecordScreen() {
                           <Text style={{ fontSize: 11, color: palette.textSecondary }}>
                             {[
                               weather.weatherText,
-                              weather.temperatureC != null ? `${Math.round(weather.temperatureC)}°C` : null,
+                              weather.temperatureC != null
+                                ? `${Math.round(weather.temperatureC)}°C`
+                                : null,
                             ]
                               .filter(Boolean)
                               .join(' ')}
@@ -287,7 +305,10 @@ export default function RecordScreen() {
                   ) : (
                     <Pressable
                       disabled={isFetching}
-                      onPress={() => void retryEnrichment(entry.id)}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void retryEnrichment(entry.id);
+                      }}
                       style={[styles.ctxChip, { backgroundColor: palette.accentSoft }]}
                     >
                       <Text style={{ fontSize: 11, color: palette.accentText }}>
@@ -297,11 +318,9 @@ export default function RecordScreen() {
                   )}
                 </View>
 
-                <Pressable onPress={() => deleteEntry(entry.id)} hitSlop={8}>
-                  <Text style={{ fontSize: 11, color: palette.textTertiary }}>删除</Text>
-                </Pressable>
+                <Text style={{ fontSize: 11, color: palette.textTertiary }}>编辑 ›</Text>
               </View>
-            </View>
+            </Pressable>
           );
         })
       )}
@@ -310,14 +329,26 @@ export default function RecordScreen() {
         visible={activeTopic !== null}
         topic={activeTopic}
         initialTimePreset={timePreset}
+        defaultCityKey={defaultCityKey}
         onClose={() => setActiveTopic(null)}
         onSubmit={recordEvent}
       />
 
-      <NewTopicModal
-        visible={newTopicVisible}
-        onClose={() => setNewTopicVisible(false)}
-        onCreate={async (input) => {
+      <EntryDetailModal
+        visible={liveEditingItem !== null}
+        item={liveEditingItem}
+        onClose={() => setEditingItem(null)}
+        onSave={updateEntry}
+        onRefetchWeather={retryEnrichment}
+        onDelete={deleteEntry}
+      />
+
+      <TopicManageModal
+        visible={manageVisible}
+        topics={allTopics}
+        onClose={() => setManageVisible(false)}
+        onUpdateTopic={updateTopic}
+        onCreateTopic={async (input) => {
           await createTopic(input);
         }}
       />

@@ -1,6 +1,6 @@
 import type { ContextSnapshot, JiStore } from '@/db/types';
 import { uuidv7 } from '@/db/uuidv7';
-import type { ContextProvider, LocationResolver, MergedContextSummary } from './types';
+import type { ContextProvider, LocationResolver, MergedContextSummary, ResolvedLocation } from './types';
 import { wmoCodeToChinese } from './weatherCodes';
 
 /**
@@ -56,7 +56,11 @@ export class ContextEnrichmentPipeline {
     private readonly providers: ContextProvider[]
   ) {}
 
-  async enrichEntry(entryId: string, nowMs: number = Date.now()): Promise<boolean> {
+  async enrichEntry(
+    entryId: string,
+    nowMs: number = Date.now(),
+    overrideLocation?: ResolvedLocation
+  ): Promise<boolean> {
     if (this.inFlight.has(entryId)) return false;
     this.inFlight.add(entryId);
 
@@ -75,7 +79,7 @@ export class ContextEnrichmentPipeline {
 
       if (activeProviders.length === 0) return false;
 
-      const location = await this.locationResolver.resolve();
+      const location = overrideLocation ?? (await this.locationResolver.resolve());
       const deviceId = await this.store.getDeviceId();
 
       const results = await Promise.allSettled(

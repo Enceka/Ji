@@ -1,10 +1,18 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
-import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode, type ThemePalette } from './tokens';
+import {
+  DARK_PALETTE,
+  LIGHT_PALETTE,
+  type ThemeMode,
+  type ThemePalette,
+  type ThemePreference,
+} from './tokens';
 
 interface ThemeContextValue {
+  preference: ThemePreference;
   mode: ThemeMode;
   palette: ThemePalette;
+  setPreference: (pref: ThemePreference) => void;
   setMode: (mode: ThemeMode) => void;
   toggleMode: () => void;
 }
@@ -12,32 +20,39 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({
-  initialMode,
-  onModeChange,
+  initialPreference = 'system',
+  onPreferenceChange,
   children,
 }: {
-  initialMode?: ThemeMode;
-  onModeChange?: (mode: ThemeMode) => void;
+  initialPreference?: ThemePreference;
+  onPreferenceChange?: (pref: ThemePreference) => void;
   children: React.ReactNode;
 }) {
   const systemScheme = useColorScheme();
-  const [mode, setModeState] = useState<ThemeMode>(
-    initialMode ?? (systemScheme === 'dark' ? 'dark' : 'light')
-  );
+  const [preference, setPreferenceState] = useState<ThemePreference>(initialPreference);
 
-  const setMode = (next: ThemeMode) => {
-    setModeState(next);
-    onModeChange?.(next);
+  useEffect(() => {
+    setPreferenceState(initialPreference);
+  }, [initialPreference]);
+
+  const mode: ThemeMode =
+    preference === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : preference;
+
+  const setPreference = (next: ThemePreference) => {
+    setPreferenceState(next);
+    onPreferenceChange?.(next);
   };
 
   const value = useMemo<ThemeContextValue>(
     () => ({
+      preference,
       mode,
       palette: mode === 'dark' ? DARK_PALETTE : LIGHT_PALETTE,
-      setMode,
-      toggleMode: () => setMode(mode === 'dark' ? 'light' : 'dark'),
+      setPreference,
+      setMode: (nextMode: ThemeMode) => setPreference(nextMode),
+      toggleMode: () => setPreference(mode === 'dark' ? 'light' : 'dark'),
     }),
-    [mode]
+    [preference, mode]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

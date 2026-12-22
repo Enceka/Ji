@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { EntryDetailModal } from '@/components/EntryDetailModal';
 import { PageContainer } from '@/components/PageContainer';
 import { QuickRecordModal } from '@/components/QuickRecordModal';
+import type { EntryWithContext } from '@/db/types';
 import {
   buildMonthSummary,
   buildQuarterSummary,
@@ -18,7 +20,15 @@ type PeriodTab = 'month' | 'quarter' | 'year';
 
 export default function ReviewScreen() {
   const { palette } = useTheme();
-  const { topics, allEntries, recordEvent } = useAppData();
+  const {
+    topics,
+    allEntries,
+    defaultCityKey,
+    recordEvent,
+    updateEntry,
+    retryEnrichment,
+    deleteEntry,
+  } = useAppData();
 
   const now = useMemo(() => new Date(), []);
   const [period, setPeriod] = useState<PeriodTab>('month');
@@ -33,6 +43,12 @@ export default function ReviewScreen() {
   const [selectedDay, setSelectedDay] = useState<number>(now.getDate());
   const [selectedYearCell, setSelectedYearCell] = useState<YearHeatmapCell | null>(null);
   const [backfillVisible, setBackfillVisible] = useState(false);
+  const [editingItem, setEditingItem] = useState<EntryWithContext | null>(null);
+
+  const liveEditingItem = useMemo(() => {
+    if (!editingItem) return null;
+    return allEntries.find((x) => x.entry.id === editingItem.entry.id) ?? editingItem;
+  }, [editingItem, allEntries]);
 
   const activeTopic = useMemo(() => {
     if (selectedTopicId) {
@@ -325,10 +341,15 @@ export default function ReviewScreen() {
                 )}
               </View>
             ) : (
-              selectedDayEntries.map(({ entry, contexts }) => {
+              selectedDayEntries.map((item) => {
+                const { entry, contexts } = item;
                 const ctx = mergeContextSnapshots(contexts);
                 return (
-                  <View key={entry.id} style={styles.dayEntry}>
+                  <Pressable
+                    key={entry.id}
+                    onPress={() => setEditingItem(item)}
+                    style={styles.dayEntry}
+                  >
                     <Text style={[styles.dayTitle, { color: palette.textPrimary }]}>
                       {cursorMonth + 1}月{clampedDay}日 · {entry.severity}级（
                       {SEVERITY_LABELS[entry.severity]}）
@@ -362,7 +383,7 @@ export default function ReviewScreen() {
                         )}
                       </View>
                     )}
-                  </View>
+                  </Pressable>
                 );
               })
             )}
@@ -673,8 +694,18 @@ export default function ReviewScreen() {
         topic={activeTopic}
         initialTimePreset="custom"
         customOccurredAtMs={selectedDayNoonMs}
+        defaultCityKey={defaultCityKey}
         onClose={() => setBackfillVisible(false)}
         onSubmit={recordEvent}
+      />
+
+      <EntryDetailModal
+        visible={liveEditingItem !== null}
+        item={liveEditingItem}
+        onClose={() => setEditingItem(null)}
+        onSave={updateEntry}
+        onRefetchWeather={retryEnrichment}
+        onDelete={deleteEntry}
       />
     </PageContainer>
   );
