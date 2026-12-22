@@ -1,5 +1,12 @@
-import type { AnalysisReport, EntryWithContext, JiStore, ReportPeriodType } from '@/db/types';
+import type {
+  AnalysisReport,
+  DailyWeatherBaseline,
+  EntryWithContext,
+  JiStore,
+  ReportPeriodType,
+} from '@/db/types';
 import { uuidv7 } from '@/db/uuidv7';
+import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import type { HttpResponseLike } from '@/domain/context/types';
 import { buildAnalysisDigest, type AnalysisDigest } from './digestBuilder';
 import { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt } from './promptTemplates';
@@ -115,6 +122,8 @@ export class AnalysisService {
     periodType: ReportPeriodType;
     periodKey: string;
     entries: EntryWithContext[];
+    baselines?: DailyWeatherBaseline[];
+    crossTopicLinks?: CrossTopicLink[];
     config: AiClientConfig;
     nowMs?: number;
   }): Promise<AnalysisReport> {
@@ -124,6 +133,8 @@ export class AnalysisService {
       periodType: params.periodType,
       periodKey: params.periodKey,
       entries: params.entries,
+      baselines: params.baselines,
+      crossTopicLinks: params.crossTopicLinks,
       nowMs,
     });
 

@@ -1,6 +1,7 @@
-import type { EntryWithContext, ReportPeriodType } from '@/db/types';
+import type { DailyWeatherBaseline, EntryWithContext, ReportPeriodType } from '@/db/types';
 import { buildYearSummary } from '@/domain/analytics/aggregators';
 import { analyzeLocalCorrelations } from '@/domain/analytics/correlations';
+import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
 import { formatLocalDateKey } from '@/domain/recording/recordingService';
 
@@ -27,6 +28,19 @@ export interface AnalysisDigest {
     eligible: number;
     avgSeverity: number | null;
   }>;
+  riskLifts?: Array<{
+    factor: string;
+    relativeRisk: number | null;
+    exposedRate: number;
+    controlRate: number;
+  }>;
+  crossTopicLinks?: Array<{
+    source: string;
+    lag: string;
+    relativeRisk: number | null;
+    exposedRate: number;
+    controlRate: number;
+  }>;
   topTags: Array<{ tag: string; count: number; share: number }>;
   notableSamples: Array<{
     date: string;
@@ -52,10 +66,12 @@ export function buildAnalysisDigest(params: {
   periodType: ReportPeriodType;
   periodKey: string;
   entries: EntryWithContext[];
+  baselines?: DailyWeatherBaseline[];
+  crossTopicLinks?: CrossTopicLink[];
   nowMs?: number;
 }): AnalysisDigest {
-  const { topicName, periodType, periodKey, entries } = params;
-  const correlations = analyzeLocalCorrelations(entries);
+  const { topicName, periodType, periodKey, entries, baselines = [], crossTopicLinks = [] } = params;
+  const correlations = analyzeLocalCorrelations(entries, baselines);
 
   const citySet = new Set<string>();
   let backfillCount = 0;
@@ -117,7 +133,7 @@ export function buildAnalysisDigest(params: {
       };
     });
 
-  return {
+  const digest: AnalysisDigest = {
     topic: topicName,
     periodType,
     periodKey,
@@ -145,4 +161,25 @@ export function buildAnalysisDigest(params: {
     topTags: correlations.topTags.slice(0, 5),
     notableSamples,
   };
+
+  if (correlations.riskLifts.length > 0) {
+    digest.riskLifts = correlations.riskLifts.slice(0, 4).map((r) => ({
+      factor: r.label,
+      relativeRisk: r.relativeRisk,
+      exposedRate: r.exposedRate,
+      controlRate: r.controlRate,
+    }));
+  }
+
+  if (crossTopicLinks.length > 0) {
+    digest.crossTopicLinks = crossTopicLinks.slice(0, 3).map((l) => ({
+      source: l.sourceTopicName,
+      lag: l.lagLabel,
+      relativeRisk: l.relativeRisk,
+      exposedRate: l.exposedRate,
+      controlRate: l.controlRate,
+    }));
+  }
+
+  return digest;
 }

@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { getSharedStore } from '@/db/createStore';
 import type {
   AnalysisReport,
+  DailyWeatherBaseline,
   EntryWithContext,
   EventTopic,
   JiStore,
@@ -11,6 +12,8 @@ import type {
   SyncEnvelope,
 } from '@/db/types';
 import { AnalysisService, type AiClientConfig } from '@/domain/ai/llmClient';
+import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
+import { WeatherBaselineService } from '@/domain/context/baselineService';
 import { DEFAULT_CITY_KEY, getPresetCity } from '@/domain/context/cities';
 import { ContextEnrichmentPipeline } from '@/domain/context/enrichmentPipeline';
 import {
@@ -23,6 +26,7 @@ import {
   importSyncEnvelopeJson,
 } from '@/domain/portability/portabilityService';
 import {
+  formatLocalDateKey,
   RecordingService,
   type CreateTopicInput,
   type RecordEventInput,
@@ -82,6 +86,8 @@ interface AppContextValue {
   monthCounts: Record<string, number>;
   recentEntries: EntryWithContext[];
   allEntries: EntryWithContext[];
+  weatherBaselines: DailyWeatherBaseline[];
+  baselineSyncing: boolean;
   reports: AnalysisReport[];
   yesterdayPrompt: YesterdayPrompt | null;
   defaultCityKey: string;
@@ -116,12 +122,15 @@ interface AppContextValue {
   saveWebDavConfig: (next: WebDavConfig) => Promise<void>;
   testWebDavConnection: (override?: WebDavConfig) => Promise<void>;
   syncNow: (override?: WebDavConfig) => Promise<SyncRunSummary>;
+  syncWeatherBaseline: (daysBack?: number) => Promise<{ fetchedDays: number; totalCachedDays: number }>;
   generateAiReport: (params: {
     topicId: string;
     topicName: string;
     periodType: ReportPeriodType;
     periodKey: string;
     entries: EntryWithContext[];
+    baselines?: DailyWeatherBaseline[];
+    crossTopicLinks?: CrossTopicLink[];
   }) => Promise<AnalysisReport>;
   exportBackupEnvelope: () => Promise<SyncEnvelope>;
   importBackupJson: (jsonText: string) => Promise<MergeResult>;
@@ -142,6 +151,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [allTopics, setAllTopics] = useState<EventTopic[]>([]);
   const [monthCounts, setMonthCounts] = useState<Record<string, number>>({});
   const [allEntries, setAllEntries] = useState<EntryWithContext[]>([]);
+  const [weatherBaselines, setWeatherBaselines] = useState<DailyWeatherBaseline[]>([]);
+  const [baselineSyncing, setBaselineSyncing] = useState(false);
   const [reports, setReports] = useState<AnalysisReport[]>([]);
   const [yesterdayPrompt, setYesterdayPrompt] = useState<YesterdayPrompt | null>(null);
   const [defaultCityKey, setDefaultCityKeyState] = useState<string>(DEFAULT_CITY_KEY);
@@ -226,7 +237,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setReports(savedReports);
     setYesterdayPrompt(prompt);
     setReminderRule(primaryRule);
-    setDefaultCityKeyState(savedCity ?? DEFAULT_CITY_KEY);
+    const activeCityKey = savedCity ?? DEFAULT_CITY_KEY;
+    setDefaultCityKeyState(activeCityKey);
+    const cachedBaselines = await store.listWeatherBaselines(activeCityKey);
+    setWeatherBaselines(cachedBaselines);
     setAutoWeatherEnabledState(savedAutoWeather !== '0');
     if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
       setThemePreferenceState(savedTheme);
@@ -429,6 +443,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!store) return;
     await store.setMeta('default_city_key', cityKey);
     setDefaultCityKeyState(cityKey);
+    setWeatherBaselines(await store.listWeatherBaselines(cityKey));
   }, []);
 
   const setAutoWeatherEnabled = useCallback(async (enabled: boolean) => {
@@ -518,6 +533,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [webdavConfig, loadSnapshot]
   );
 
+  const syncWeatherBaseline = useCallback(
+    async (daysBack = 180) => {
+      const store = storeRef.current;
+      if (!store) throw new Error('存储尚未就绪');
+      setBaselineSyncing(true);
+      try {
+        const now = Date.now();
+        // Open-Meteo Archive 截至前一天数据最完整
+        const endMs = now - 24 * 60 * 60 * 1000;
+        const startMs = endMs - Math.max(14, daysBack) * 24 * 60 * 60 * 1000;
+        const service = new WeatherBaselineService(store);
+        const res = await service.syncRange({
+          cityKey: defaultCityKey,
+          startDateKey: formatLocalDateKey(startMs),
+          endDateKey: formatLocalDateKey(endMs),
+          nowMs: now,
+        });
+        setWeatherBaselines(await store.listWeatherBaselines(defaultCityKey));
+        return res;
+      } finally {
+        setBaselineSyncing(false);
+      }
+    },
+    [defaultCityKey]
+  );
+
   const generateAiReport = useCallback(
     async (params: {
       topicId: string;
@@ -525,6 +566,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       periodType: ReportPeriodType;
       periodKey: string;
       entries: EntryWithContext[];
+      baselines?: DailyWeatherBaseline[];
+      crossTopicLinks?: CrossTopicLink[];
     }) => {
       const anaSvc = analysisRef.current;
       if (!anaSvc) throw new Error('分析服务尚未就绪');
@@ -568,6 +611,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         monthCounts,
         recentEntries: allEntries.slice(0, 80),
         allEntries,
+        weatherBaselines,
+        baselineSyncing,
         reports,
         yesterdayPrompt,
         defaultCityKey,
@@ -595,6 +640,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveWebDavConfig,
         testWebDavConnection,
         syncNow,
+        syncWeatherBaseline,
         generateAiReport,
         exportBackupEnvelope,
         importBackupJson,

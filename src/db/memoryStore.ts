@@ -2,6 +2,7 @@ import { shouldIncomingWin } from './syncMerge';
 import type {
   AnalysisReport,
   ContextSnapshot,
+  DailyWeatherBaseline,
   EventEntry,
   EventTopic,
   JiStore,
@@ -18,6 +19,7 @@ export interface MemoryPersistedState {
   contexts: Record<string, ContextSnapshot>; // keyed by `${entryId}::${providerKey}`
   reminders: Record<string, ReminderRule>;
   reports: Record<string, AnalysisReport>;
+  baselines: Record<string, DailyWeatherBaseline>; // keyed by `${cityKey}::${dateKey}`
 }
 
 const DEFAULT_STORAGE_KEY = 'ji_app_store_v1';
@@ -35,6 +37,7 @@ export class MemoryStore implements JiStore {
     contexts: {},
     reminders: {},
     reports: {},
+    baselines: {},
   };
   private initialized = false;
 
@@ -54,6 +57,7 @@ export class MemoryStore implements JiStore {
         contexts: parsed.contexts ?? {},
         reminders: parsed.reminders ?? {},
         reports: parsed.reports ?? {},
+        baselines: parsed.baselines ?? {},
       };
     } catch {
       // Ignore malformed state
@@ -212,6 +216,29 @@ export class MemoryStore implements JiStore {
 
   async upsertReport(report: AnalysisReport): Promise<void> {
     this.state.reports[report.id] = { ...report };
+    this.persistToBrowser();
+  }
+
+  async listWeatherBaselines(
+    cityKey: string,
+    startDateKey?: string,
+    endDateKey?: string
+  ): Promise<DailyWeatherBaseline[]> {
+    return Object.values(this.state.baselines)
+      .filter(
+        (b) =>
+          b.deletedAt === null &&
+          b.cityKey === cityKey &&
+          (!startDateKey || b.dateKey >= startDateKey) &&
+          (!endDateKey || b.dateKey <= endDateKey)
+      )
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  }
+
+  async upsertWeatherBaselines(rows: DailyWeatherBaseline[]): Promise<void> {
+    for (const row of rows) {
+      this.state.baselines[`${row.cityKey}::${row.dateKey}`] = { ...row };
+    }
     this.persistToBrowser();
   }
 

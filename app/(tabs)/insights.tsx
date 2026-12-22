@@ -7,18 +7,30 @@ import {
   analyzeLocalCorrelations,
   MIN_SAMPLE_FOR_INSIGHTS,
 } from '@/domain/analytics/correlations';
+import { analyzeCrossTopicLinks } from '@/domain/analytics/crossTopic';
+import { formatLocalDateKey } from '@/domain/recording/recordingService';
 import { useAppData } from '@/state/AppContext';
 import { useTheme } from '@/theme/ThemeContext';
 import { RADII } from '@/theme/tokens';
 
 export default function InsightsScreen() {
   const { palette } = useTheme();
-  const { topics, allEntries, reports, aiConfig, generateAiReport } = useAppData();
+  const {
+    topics,
+    allEntries,
+    weatherBaselines,
+    baselineSyncing,
+    reports,
+    aiConfig,
+    syncWeatherBaseline,
+    generateAiReport,
+  } = useAppData();
 
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [periodType, setPeriodType] = useState<ReportPeriodType>('year');
   const [showDigest, setShowDigest] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [baselineNotice, setBaselineNotice] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const now = useMemo(() => new Date(), []);
@@ -29,42 +41,77 @@ export default function InsightsScreen() {
     return topics[0] ?? null;
   }, [topics, selectedTopicId]);
 
-  const periodKey = useMemo(() => {
+  const { periodKey, startMs, endMs, startDateKey, endDateKey } = useMemo(() => {
     const y = now.getFullYear();
     const m = now.getMonth();
-    if (periodType === 'year') return String(y);
-    if (periodType === 'quarter') return `${y}-Q${Math.floor(m / 3) + 1}`;
-    return `${y}-${String(m + 1).padStart(2, '0')}`;
+    let sMs: number;
+    let eMs: number;
+    let pKey: string;
+
+    if (periodType === 'year') {
+      pKey = String(y);
+      sMs = new Date(y, 0, 1, 0, 0, 0, 0).getTime();
+      eMs = new Date(y, 11, 31, 23, 59, 59, 999).getTime();
+    } else if (periodType === 'quarter') {
+      const q = Math.floor(m / 3) + 1;
+      const qStartMonth = (q - 1) * 3;
+      pKey = `${y}-Q${q}`;
+      sMs = new Date(y, qStartMonth, 1, 0, 0, 0, 0).getTime();
+      eMs = new Date(y, qStartMonth + 3, 0, 23, 59, 59, 999).getTime();
+    } else {
+      pKey = `${y}-${String(m + 1).padStart(2, '0')}`;
+      sMs = new Date(y, m, 1, 0, 0, 0, 0).getTime();
+      eMs = new Date(y, m + 1, 0, 23, 59, 59, 999).getTime();
+    }
+
+    return {
+      periodKey: pKey,
+      startMs: sMs,
+      endMs: eMs,
+      startDateKey: formatLocalDateKey(sMs),
+      endDateKey: formatLocalDateKey(eMs),
+    };
   }, [now, periodType]);
 
   const scopedEntries = useMemo(() => {
     if (!activeTopic) return [];
-    const y = now.getFullYear();
-    const m = now.getMonth();
-    let startMs: number;
-    let endMs: number;
-
-    if (periodType === 'year') {
-      startMs = new Date(y, 0, 1, 0, 0, 0, 0).getTime();
-      endMs = new Date(y, 11, 31, 23, 59, 59, 999).getTime();
-    } else if (periodType === 'quarter') {
-      const qStartMonth = Math.floor(m / 3) * 3;
-      startMs = new Date(y, qStartMonth, 1, 0, 0, 0, 0).getTime();
-      endMs = new Date(y, qStartMonth + 3, 0, 23, 59, 59, 999).getTime();
-    } else {
-      startMs = new Date(y, m, 1, 0, 0, 0, 0).getTime();
-      endMs = new Date(y, m + 1, 0, 23, 59, 59, 999).getTime();
-    }
-
     return allEntries.filter(
       (item) =>
         item.entry.topicId === activeTopic.id &&
         item.entry.occurredAt >= startMs &&
         item.entry.occurredAt <= endMs
     );
-  }, [allEntries, activeTopic, now, periodType]);
+  }, [allEntries, activeTopic, startMs, endMs]);
 
-  const correlation = useMemo(() => analyzeLocalCorrelations(scopedEntries), [scopedEntries]);
+  const scopedAllTopicEntries = useMemo(
+    () =>
+      allEntries.filter(
+        (item) => item.entry.occurredAt >= startMs && item.entry.occurredAt <= endMs
+      ),
+    [allEntries, startMs, endMs]
+  );
+
+  const scopedBaselines = useMemo(
+    () =>
+      weatherBaselines.filter(
+        (b) => b.dateKey >= startDateKey && b.dateKey <= endDateKey
+      ),
+    [weatherBaselines, startDateKey, endDateKey]
+  );
+
+  const correlation = useMemo(
+    () => analyzeLocalCorrelations(scopedEntries, scopedBaselines),
+    [scopedEntries, scopedBaselines]
+  );
+
+  const crossLinks = useMemo(() => {
+    if (!activeTopic) return [];
+    return analyzeCrossTopicLinks({
+      targetTopicId: activeTopic.id,
+      topics,
+      allEntries: scopedAllTopicEntries,
+    });
+  }, [activeTopic, topics, scopedAllTopicEntries]);
 
   const digest = useMemo(() => {
     return buildAnalysisDigest({
@@ -72,8 +119,10 @@ export default function InsightsScreen() {
       periodType,
       periodKey,
       entries: scopedEntries,
+      baselines: scopedBaselines,
+      crossTopicLinks: crossLinks,
     });
-  }, [activeTopic, periodType, periodKey, scopedEntries]);
+  }, [activeTopic, periodType, periodKey, scopedEntries, scopedBaselines, crossLinks]);
 
   const topicReports = useMemo(() => {
     if (!activeTopic) return [];
@@ -81,6 +130,18 @@ export default function InsightsScreen() {
   }, [reports, activeTopic]);
 
   const latestReport = topicReports[0] ?? null;
+
+  const handleSyncBaseline = async () => {
+    if (baselineSyncing) return;
+    setBaselineNotice(null);
+    try {
+      const res = await syncWeatherBaseline(periodType === 'year' ? 365 : 180);
+      setBaselineNotice(`已更新 ${res.totalCachedDays} 天环境基线`);
+      setTimeout(() => setBaselineNotice(null), 2600);
+    } catch (err) {
+      setBaselineNotice(err instanceof Error ? err.message : '基线更新失败');
+    }
+  };
 
   const handleGenerate = async () => {
     if (!activeTopic || generating) return;
@@ -93,6 +154,8 @@ export default function InsightsScreen() {
         periodType,
         periodKey,
         entries: scopedEntries,
+        baselines: scopedBaselines,
+        crossTopicLinks: crossLinks,
       });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : '生成失败，请稍后重试');
@@ -186,7 +249,7 @@ export default function InsightsScreen() {
         })}
       </View>
 
-      {/* 环境关联 */}
+      {/* 环境关联 & 对照风险倍数 */}
       <View
         style={[
           styles.card,
@@ -195,12 +258,26 @@ export default function InsightsScreen() {
       >
         <View style={styles.cardHeader}>
           <Text style={[styles.cardTitle, { color: palette.textTertiary }]}>环境关联</Text>
-          <Text style={[styles.cardHint, { color: palette.textTertiary }]}>
-            {correlation.weatherCoveredCount > 0
-              ? `含天气 ${correlation.weatherCoveredCount} 条`
-              : '暂无天气样本'}
-          </Text>
+          <Pressable
+            disabled={baselineSyncing}
+            onPress={() => void handleSyncBaseline()}
+            style={[styles.smallBtn, { backgroundColor: palette.accentSoft }]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: palette.accentText }}>
+              {baselineSyncing
+                ? '同步基线中…'
+                : scopedBaselines.length > 0
+                  ? `基线 ${scopedBaselines.length} 天 · 刷新`
+                  : '同步环境基线'}
+            </Text>
+          </Pressable>
         </View>
+
+        {baselineNotice && (
+          <Text style={{ fontSize: 11, color: palette.accentText, marginBottom: 8 }}>
+            {baselineNotice}
+          </Text>
+        )}
 
         {!correlation.isSufficientSample && (
           <View
@@ -215,33 +292,74 @@ export default function InsightsScreen() {
           </View>
         )}
 
+        {/* 对照组风险倍数 */}
+        {correlation.riskLifts.length > 0 && (
+          <View style={styles.liftSection}>
+            <Text style={[styles.subHeading, { color: palette.textTertiary, marginTop: 2 }]}>
+              相对风险（对比平常量）
+            </Text>
+            {correlation.riskLifts.map((r) => (
+              <View
+                key={r.key}
+                style={[styles.liftRow, { borderBottomColor: palette.borderSubtle }]}
+              >
+                <Text style={[styles.liftLabel, { color: palette.textPrimary }]}>{r.label}</Text>
+                <Text style={[styles.liftRates, { color: palette.textTertiary }]}>
+                  {Math.round(r.exposedRate * 100)}% / {Math.round(r.controlRate * 100)}%
+                </Text>
+                <View
+                  style={[
+                    styles.liftBadge,
+                    {
+                      backgroundColor: r.highlight ? palette.warmBg : palette.bgSubtle,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: r.highlight ? palette.warmText : palette.textSecondary,
+                    }}
+                  >
+                    {r.relativeRisk != null ? `${r.relativeRisk.toFixed(1)}×` : '—'}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
         {correlation.weatherCoveredCount === 0 ? (
           <Text style={[styles.emptyHint, { color: palette.textTertiary }]}>
             记录并获取天气后，这里会自动统计湿度、温差与空气质量占比。
           </Text>
         ) : (
-          correlation.factors.map((factor) => {
-            const pct = Math.round(factor.share * 100);
-            return (
-              <View key={factor.key} style={styles.distRow}>
-                <Text style={[styles.distName, { color: palette.textSecondary }]}>
-                  {factor.label}
-                </Text>
-                <View style={[styles.distTrack, { backgroundColor: palette.bgSubtle }]}>
-                  <View
-                    style={[
-                      styles.distFill,
-                      {
-                        width: `${pct}%`,
-                        backgroundColor: factor.highlight ? palette.severity[4] : palette.accent,
-                      },
-                    ]}
-                  />
+          <>
+            <Text style={[styles.subHeading, { color: palette.textTertiary }]}>发作日占比</Text>
+            {correlation.factors.map((factor) => {
+              const pct = Math.round(factor.share * 100);
+              return (
+                <View key={factor.key} style={styles.distRow}>
+                  <Text style={[styles.distName, { color: palette.textSecondary }]}>
+                    {factor.label}
+                  </Text>
+                  <View style={[styles.distTrack, { backgroundColor: palette.bgSubtle }]}>
+                    <View
+                      style={[
+                        styles.distFill,
+                        {
+                          width: `${pct}%`,
+                          backgroundColor: factor.highlight ? palette.severity[4] : palette.accent,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.distPct, { color: palette.textPrimary }]}>{pct}%</Text>
                 </View>
-                <Text style={[styles.distPct, { color: palette.textPrimary }]}>{pct}%</Text>
-              </View>
-            );
-          })
+              );
+            })}
+          </>
         )}
 
         {correlation.topTags.length > 0 && (
@@ -259,6 +377,52 @@ export default function InsightsScreen() {
           </>
         )}
       </View>
+
+      {/* 跨事件关联 */}
+      {crossLinks.length > 0 && (
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: palette.textTertiary }]}>关联事件</Text>
+            <Text style={[styles.cardHint, { color: palette.textTertiary }]}>同日 / 次日</Text>
+          </View>
+          {crossLinks.map((link) => (
+            <View
+              key={`${link.sourceTopicId}-${link.lagDays}`}
+              style={[styles.liftRow, { borderBottomColor: palette.borderSubtle }]}
+            >
+              <Text style={[styles.liftLabel, { color: palette.textPrimary }]}>
+                {link.sourceTopicName} → {link.lagLabel}
+              </Text>
+              <Text style={[styles.liftRates, { color: palette.textTertiary }]}>
+                {Math.round(link.exposedRate * 100)}% / {Math.round(link.controlRate * 100)}%
+              </Text>
+              <View
+                style={[
+                  styles.liftBadge,
+                  {
+                    backgroundColor: link.highlight ? palette.warmBg : palette.bgSubtle,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '700',
+                    color: link.highlight ? palette.warmText : palette.textSecondary,
+                  }}
+                >
+                  {link.relativeRisk != null ? `${link.relativeRisk.toFixed(1)}×` : `${link.coOccurrenceDays}次`}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
 
       {/* AI 总结 */}
       <View
@@ -400,6 +564,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
+    gap: 8,
   },
   cardTitle: {
     fontSize: 12,
@@ -407,6 +572,11 @@ const styles = StyleSheet.create({
   },
   cardHint: {
     fontSize: 11,
+  },
+  smallBtn: {
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   sampleHint: {
     borderWidth: 1,
@@ -418,6 +588,32 @@ const styles = StyleSheet.create({
   emptyHint: {
     fontSize: 12,
     lineHeight: 19,
+  },
+  liftSection: {
+    marginBottom: 10,
+  },
+  liftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  liftLabel: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  liftRates: {
+    fontSize: 11,
+  },
+  liftBadge: {
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    minWidth: 44,
+    alignItems: 'center',
   },
   distRow: {
     flexDirection: 'row',

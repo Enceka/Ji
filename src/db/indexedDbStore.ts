@@ -2,6 +2,7 @@ import { MemoryStore } from './memoryStore';
 import type {
   AnalysisReport,
   ContextSnapshot,
+  DailyWeatherBaseline,
   EventEntry,
   EventTopic,
   JiStore,
@@ -218,6 +219,19 @@ export class IndexedDbStore implements JiStore {
 
   async upsertReport(report: AnalysisReport): Promise<void> {
     await this.inner.upsertReport(report);
+    await this.persist();
+  }
+
+  listWeatherBaselines(
+    cityKey: string,
+    startDateKey?: string,
+    endDateKey?: string
+  ): Promise<DailyWeatherBaseline[]> {
+    return this.inner.listWeatherBaselines(cityKey, startDateKey, endDateKey);
+  }
+
+  async upsertWeatherBaselines(rows: DailyWeatherBaseline[]): Promise<void> {
+    await this.inner.upsertWeatherBaselines(rows);
     await this.persist();
   }
 

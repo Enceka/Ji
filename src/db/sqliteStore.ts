@@ -1,9 +1,11 @@
 import { MIGRATION_001_SQL } from './migrations/001_initial';
+import { MIGRATION_002_SQL } from './migrations/002_weather_baseline';
 import type { SqlExecutor, SqlParam } from './sqlExecutor';
 import { shouldIncomingWin } from './syncMerge';
 import type {
   AnalysisReport,
   ContextSnapshot,
+  DailyWeatherBaseline,
   EventEntry,
   EventTopic,
   JiStore,
@@ -117,6 +119,23 @@ function mapReportRow(row: Record<string, unknown>): AnalysisReport {
   };
 }
 
+function mapBaselineRow(row: Record<string, unknown>): DailyWeatherBaseline {
+  return {
+    id: String(row.id),
+    cityKey: String(row.city_key),
+    dateKey: String(row.date_key),
+    tempMinC: row.temp_min_c == null ? null : Number(row.temp_min_c),
+    tempMaxC: row.temp_max_c == null ? null : Number(row.temp_max_c),
+    tempDeltaC: row.temp_delta_c == null ? null : Number(row.temp_delta_c),
+    humidityMeanPct: row.humidity_mean_pct == null ? null : Number(row.humidity_mean_pct),
+    pm25Mean: row.pm25_mean == null ? null : Number(row.pm25_mean),
+    updatedAt: Number(row.updated_at),
+    deletedAt: row.deleted_at == null ? null : Number(row.deleted_at),
+    deviceId: String(row.device_id),
+    syncVersion: Number(row.sync_version),
+  };
+}
+
 export class SqliteStore implements JiStore {
   private initialized = false;
   private cachedDeviceId: string | null = null;
@@ -126,6 +145,7 @@ export class SqliteStore implements JiStore {
   async init(): Promise<void> {
     if (this.initialized) return;
     await this.sql.exec(MIGRATION_001_SQL);
+    await this.sql.exec(MIGRATION_002_SQL);
     this.initialized = true;
     await this.getDeviceId();
   }
@@ -475,6 +495,64 @@ export class SqliteStore implements JiStore {
         report.syncVersion,
       ]
     );
+  }
+
+  async listWeatherBaselines(
+    cityKey: string,
+    startDateKey?: string,
+    endDateKey?: string
+  ): Promise<DailyWeatherBaseline[]> {
+    const clauses: string[] = ['deleted_at IS NULL', 'city_key = ?'];
+    const params: SqlParam[] = [cityKey];
+    if (startDateKey) {
+      clauses.push('date_key >= ?');
+      params.push(startDateKey);
+    }
+    if (endDateKey) {
+      clauses.push('date_key <= ?');
+      params.push(endDateKey);
+    }
+    const rows = await this.sql.getAll(
+      `SELECT * FROM daily_weather_baseline WHERE ${clauses.join(' AND ')} ORDER BY date_key ASC`,
+      params
+    );
+    return rows.map(mapBaselineRow);
+  }
+
+  async upsertWeatherBaselines(rows: DailyWeatherBaseline[]): Promise<void> {
+    for (const row of rows) {
+      await this.sql.run(
+        `INSERT INTO daily_weather_baseline (
+          id, city_key, date_key, temp_min_c, temp_max_c, temp_delta_c,
+          humidity_mean_pct, pm25_mean,
+          updated_at, deleted_at, device_id, sync_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(city_key, date_key) DO UPDATE SET
+          temp_min_c = excluded.temp_min_c,
+          temp_max_c = excluded.temp_max_c,
+          temp_delta_c = excluded.temp_delta_c,
+          humidity_mean_pct = excluded.humidity_mean_pct,
+          pm25_mean = excluded.pm25_mean,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at,
+          device_id = excluded.device_id,
+          sync_version = excluded.sync_version`,
+        [
+          row.id,
+          row.cityKey,
+          row.dateKey,
+          row.tempMinC,
+          row.tempMaxC,
+          row.tempDeltaC,
+          row.humidityMeanPct,
+          row.pm25Mean,
+          row.updatedAt,
+          row.deletedAt,
+          row.deviceId,
+          row.syncVersion,
+        ]
+      );
+    }
   }
 
   async exportSyncEnvelope(nowMs: number = Date.now()): Promise<SyncEnvelope> {

@@ -78,6 +78,17 @@ export interface AnalysisReport extends SyncColumns {
   createdAt: number;
 }
 
+export interface DailyWeatherBaseline extends SyncColumns {
+  id: string;
+  cityKey: string;
+  dateKey: string; // YYYY-MM-DD
+  tempMinC: number | null;
+  tempMaxC: number | null;
+  tempDeltaC: number | null;
+  humidityMeanPct: number | null;
+  pm25Mean: number | null;
+}
+
 export interface EntryWithContext {
   entry: EventEntry;
   topic: EventTopic | null;
@@ -146,6 +157,14 @@ export interface JiStore {
   // Reports
   listReports(topicId?: string): Promise<AnalysisReport[]>;
   upsertReport(report: AnalysisReport): Promise<void>;
+
+  // Daily Weather Baseline (Local Control-Group Cache)
+  listWeatherBaselines(
+    cityKey: string,
+    startDateKey?: string,
+    endDateKey?: string
+  ): Promise<DailyWeatherBaseline[]>;
+  upsertWeatherBaselines(rows: DailyWeatherBaseline[]): Promise<void>;
 
   // Sync-Ready Envelope (Offline Sync & Portability)
   exportSyncEnvelope(nowMs?: number): Promise<SyncEnvelope>;
