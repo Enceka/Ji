@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Expo & React Native
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
+# Native builds
+ios/
+android/
+
+# Env & secrets
+.env
+.env.local
+.env.*.local
+
+# Generated local artifacts & caches
+board.html
+demo.html
+coverage/
+.vitest/
+*.tsbuildinfo
+
+# OS files
+.DS_Store
+Thumbs.db

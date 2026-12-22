@@ -1,0 +1,2246 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-device="mobile">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>记 (Ji) — 高保真纯中文 UI 设计稿</title>
+  <style>
+    /* =========================================================
+       Design System Tokens — 纸感极简（浅色纸白 / 深色墨灰）
+       ========================================================= */
+    :root {
+      --bg-stage: #EAE6DE;
+      --bg-app: #F7F5F0;
+      --bg-surface: #FFFFFF;
+      --bg-surface-subtle: #F1EEE7;
+      --bg-surface-elevated: #FFFFFF;
+      --border-subtle: #E6E1D6;
+      --border-strong: #D3CCC0;
+
+      --text-primary: #1E1D1A;
+      --text-secondary: #68645B;
+      --text-tertiary: #9A958A;
+
+      --accent: #2D6A62;
+      --accent-soft: #E5F0EE;
+      --accent-text: #1F4E48;
+
+      --warm-bg: #FBF4E8;
+      --warm-border: #EEDBB8;
+      --warm-text: #7A5420;
+
+      --sev-0: #ECE8DF;
+      --sev-1: #CFE3DC;
+      --sev-2: #93C4B5;
+      --sev-3: #E6B566;
+      --sev-4: #DC8452;
+      --sev-5: #C4533F;
+
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --radius-pill: 999px;
+
+      --shadow-card: 0 1px 2px rgba(30, 29, 26, 0.04), 0 6px 18px rgba(30, 29, 26, 0.03);
+      --shadow-sheet: 0 -10px 40px rgba(30, 29, 26, 0.14);
+      --shadow-phone: 0 24px 64px rgba(25, 22, 18, 0.16), 0 2px 10px rgba(25, 22, 18, 0.08);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-stage: #0C0C0B;
+      --bg-app: #141412;
+      --bg-surface: #1D1D1A;
+      --bg-surface-subtle: #252420;
+      --bg-surface-elevated: #262521;
+      --border-subtle: #2E2D28;
+      --border-strong: #3E3C35;
+
+      --text-primary: #EFECE4;
+      --text-secondary: #A6A196;
+      --text-tertiary: #736F66;
+
+      --accent: #52A89B;
+      --accent-soft: rgba(82, 168, 155, 0.14);
+      --accent-text: #8AD1C6;
+
+      --warm-bg: rgba(217, 155, 76, 0.12);
+      --warm-border: rgba(217, 155, 76, 0.28);
+      --warm-text: #E9BE82;
+
+      --sev-0: #262521;
+      --sev-1: #254640;
+      --sev-2: #357065;
+      --sev-3: #B5863C;
+      --sev-4: #C46B3E;
+      --sev-5: #D45844;
+
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-sheet: 0 -12px 44px rgba(0, 0, 0, 0.5);
+      --shadow-phone: 0 28px 80px rgba(0, 0, 0, 0.65);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-stage);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: background 0.25s ease, color 0.25s ease;
+      line-height: 1.5;
+    }
+
+    /* =========================================================
+       Prototype Preview Toolbar
+       ========================================================= */
+    .preview-bar {
+      width: 100%;
+      max-width: 1180px;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .preview-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .preview-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .preview-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .preview-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-pill);
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.18s ease;
+    }
+
+    .segmented button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    /* =========================================================
+       Stage & Responsive Device Frames (Mobile vs Web)
+       ========================================================= */
+    .stage {
+      width: 100%;
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 4px 20px 36px;
+    }
+
+    .app-shell {
+      position: relative;
+      background: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+      display: flex;
+      transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1), height 0.3s ease, border-radius 0.3s ease;
+    }
+
+    /* Mobile Frame */
+    [data-device="mobile"] .app-shell {
+      width: 394px;
+      height: 824px;
+      border-radius: 42px;
+      border: 8px solid #262522;
+      box-shadow: var(--shadow-phone);
+      flex-direction: column;
+    }
+
+    [data-theme="dark"][data-device="mobile"] .app-shell {
+      border-color: #2C2B27;
+    }
+
+    /* Web Frame */
+    [data-device="web"] .app-shell {
+      width: 100%;
+      max-width: 1120px;
+      min-height: 760px;
+      height: calc(100vh - 106px);
+      border-radius: 22px;
+      box-shadow: var(--shadow-phone);
+      flex-direction: row;
+    }
+
+    /* Mobile Status Bar — 极简状态栏，不塞多余口号 */
+    .mobile-status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 13px 26px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    [data-device="web"] .mobile-status-bar {
+      display: none;
+    }
+
+    /* Web Sidebar */
+    .web-sidebar {
+      display: none;
+      width: 220px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-subtle);
+      padding: 26px 16px;
+      flex-direction: column;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    [data-device="web"] .web-sidebar {
+      display: flex;
+    }
+
+    .web-logo-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px 22px;
+    }
+
+    .web-logo-row .name {
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .side-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .side-nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.16s ease;
+    }
+
+    .side-nav-btn:hover {
+      background: var(--bg-surface-subtle);
+      color: var(--text-primary);
+    }
+
+    .side-nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .web-footer-stat {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-surface-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Main Scrollable Content */
+    .app-main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px 96px;
+      scroll-behavior: smooth;
+    }
+
+    [data-device="web"] .app-main {
+      padding: 28px 36px 40px;
+    }
+
+    .page-inner {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .tab-page {
+      display: none;
+      animation: fadeUp 0.2s ease;
+    }
+
+    .tab-page.active {
+      display: block;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Mobile Bottom Tab Bar */
+    .mobile-tabbar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+      backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border-subtle);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 8px 10px 18px;
+      z-index: 20;
+    }
+
+    [data-device="web"] .mobile-tabbar {
+      display: none;
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-tertiary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 4px 0;
+      transition: color 0.16s ease;
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .tab-icon {
+      font-size: 18px;
+      line-height: 1;
+    }
+
+    /* =========================================================
+       Typography & Shared Components
+       ========================================================= */
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      gap: 12px;
+    }
+
+    .page-date {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      margin-bottom: 2px;
+    }
+
+    .page-title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .btn-primary {
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: opacity 0.15s ease, transform 0.12s ease;
+    }
+
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-primary:active { transform: scale(0.97); }
+
+    .btn-ghost {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 7px 13px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 15px 16px;
+      box-shadow: var(--shadow-card);
+      margin-bottom: 12px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      margin: 16px 0 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Gentle Backfill Reminder Banner */
+    .backfill-banner {
+      background: var(--warm-bg);
+      border: 1px solid var(--warm-border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .backfill-banner.hidden {
+      display: none;
+    }
+
+    .backfill-text {
+      font-size: 13px;
+      color: var(--warm-text);
+      min-width: 0;
+      flex: 1;
+    }
+
+    .backfill-text strong {
+      font-weight: 600;
+      display: block;
+    }
+
+    .backfill-sub {
+      font-size: 11px;
+      opacity: 0.82;
+      margin-top: 2px;
+    }
+
+    .backfill-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .btn-warm {
+      border: none;
+      background: var(--warm-text);
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .btn-warm-link {
+      border: none;
+      background: transparent;
+      color: var(--warm-text);
+      font-size: 12px;
+      cursor: pointer;
+      padding: 4px 6px;
+      opacity: 0.85;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Quick Topic Cards */
+    .topic-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    [data-device="web"] .topic-grid {
+      grid-template-columns: repeat(3, 1fr);
+    }
+
+    .topic-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 13px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      text-align: left;
+    }
+
+    .topic-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    .topic-card.primary {
+      border-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
+      background: linear-gradient(180deg, var(--bg-surface) 0%, color-mix(in srgb, var(--accent-soft) 35%, var(--bg-surface)) 100%);
+    }
+
+    .topic-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .topic-emoji {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--bg-surface-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+    }
+
+    .topic-plus {
+      width: 22px;
+      height: 22px;
+      border-radius: 99px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .topic-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .topic-meta {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+    }
+
+    /* Timeline Entry Cards */
+    .entry-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 13px 14px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .entry-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .entry-title-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .sev-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .entry-topic {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .sev-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-surface-subtle);
+      color: var(--text-secondary);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .backfill-tag {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--warm-bg);
+      color: var(--warm-text);
+      border: 1px solid var(--warm-border);
+      white-space: nowrap;
+    }
+
+    .entry-time {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .entry-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .tag-pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-surface-subtle);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .entry-note {
+      font-size: 13px;
+      color: var(--text-primary);
+      margin-bottom: 9px;
+      line-height: 1.55;
+    }
+
+    .context-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 9px;
+      border-top: 1px dashed var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .ctx-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: 7px;
+      background: var(--bg-surface-subtle);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .ctx-chip.loading {
+      color: var(--accent-text);
+      background: var(--accent-soft);
+    }
+
+    /* =========================================================
+       Review Page (Month / Quarter / Year)
+       ========================================================= */
+    .period-switcher {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--bg-surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 3px;
+      margin-bottom: 14px;
+    }
+
+    .period-switcher button {
+      border: none;
+      background: transparent;
+      padding: 7px 0;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .period-switcher button.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 11px 11px;
+      min-width: 0;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-bottom: 3px;
+      white-space: nowrap;
+    }
+
+    .kpi-value {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .kpi-delta {
+      font-size: 11px;
+      color: var(--accent-text);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Month Calendar */
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-bottom: 7px;
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+    }
+
+    .cal-cell {
+      aspect-ratio: 1;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1.5px solid transparent;
+      transition: all 0.14s ease;
+      position: relative;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cal-cell.empty {
+      cursor: default;
+      background: transparent !important;
+    }
+
+    .cal-cell.selected {
+      border-color: var(--text-primary);
+      transform: scale(1.04);
+    }
+
+    .cal-cell.today::after {
+      content: "";
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--text-primary);
+      position: absolute;
+      bottom: 4px;
+    }
+
+    .cal-legend {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 5px;
+      margin-top: 11px;
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .legend-box {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+    }
+
+    /* Bar Charts */
+    .bar-chart {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      height: 136px;
+      padding-top: 14px;
+    }
+
+    .bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      height: 100%;
+      justify-content: flex-end;
+      min-width: 0;
+    }
+
+    .bar-val {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .bar-fill {
+      width: 100%;
+      max-width: 40px;
+      border-radius: 7px 7px 3px 3px;
+      background: var(--accent);
+      transition: height 0.3s ease;
+    }
+
+    .bar-label {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+    }
+
+    /* Horizontal Distribution */
+    .dist-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+
+    .dist-row:last-child { margin-bottom: 0; }
+
+    .dist-name {
+      width: 82px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .dist-track {
+      flex: 1;
+      height: 8px;
+      border-radius: 99px;
+      background: var(--bg-surface-subtle);
+      overflow: hidden;
+    }
+
+    .dist-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--accent);
+    }
+
+    .dist-fill.high { background: var(--sev-4); }
+
+    .dist-pct {
+      width: 36px;
+      text-align: right;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    /* Year Heatmap */
+    .year-heatmap-wrap {
+      overflow-x: auto;
+      padding-bottom: 6px;
+    }
+
+    .year-heatmap {
+      display: grid;
+      grid-template-rows: repeat(7, 10px);
+      grid-auto-flow: column;
+      grid-auto-columns: 10px;
+      gap: 3px;
+      width: max-content;
+    }
+
+    .hm-day {
+      width: 10px;
+      height: 10px;
+      border-radius: 2.5px;
+      cursor: pointer;
+    }
+
+    .hm-tooltip {
+      margin-top: 9px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-height: 18px;
+    }
+
+    /* =========================================================
+       Insights Page
+       ========================================================= */
+    .insight-badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .ai-report-box {
+      background: var(--bg-surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 14px;
+      margin-top: 12px;
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .ai-report-box h4 {
+      font-size: 13px;
+      font-weight: 700;
+      margin: 11px 0 4px;
+      color: var(--text-primary);
+    }
+
+    .ai-report-box h4:first-child { margin-top: 0; }
+
+    .ai-report-box ul {
+      padding-left: 17px;
+      color: var(--text-secondary);
+    }
+
+    .ai-disclaimer {
+      margin-top: 11px;
+      padding-top: 9px;
+      border-top: 1px dashed var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .digest-pre {
+      display: none;
+      margin-top: 10px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 11px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      overflow-x: auto;
+    }
+
+    .digest-pre.open { display: block; }
+
+    /* =========================================================
+       Settings Page — 移动端单列无错位、按钮永不折行
+       ========================================================= */
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      gap: 14px;
+    }
+
+    .setting-row:last-child { border-bottom: none; padding-bottom: 2px; }
+    .setting-row:first-child { padding-top: 2px; }
+
+    .setting-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .setting-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .setting-desc {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+    }
+
+    .pill-status {
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-surface-subtle);
+      color: var(--text-secondary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .pill-status.ready {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    [data-device="web"] .form-grid.two-col {
+      grid-template-columns: 1fr 1fr;
+      align-items: end;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .input-field {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-app);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+
+    .input-field:focus {
+      border-color: var(--accent);
+    }
+
+    /* =========================================================
+       Quick Record Modal / Bottom Sheet
+       ========================================================= */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(18, 17, 15, 0.42);
+      backdrop-filter: blur(3px);
+      z-index: 40;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    [data-device="web"] .sheet-backdrop {
+      align-items: center;
+    }
+
+    .sheet-backdrop.open {
+      display: flex;
+    }
+
+    .sheet {
+      width: 100%;
+      max-width: 480px;
+      max-height: 86%;
+      overflow-y: auto;
+      background: var(--bg-surface-elevated);
+      border-radius: 24px 24px 0 0;
+      padding: 16px 18px 24px;
+      box-shadow: var(--shadow-sheet);
+      border-top: 1px solid var(--border-subtle);
+      animation: slideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    [data-device="web"] .sheet {
+      border-radius: 22px;
+      border: 1px solid var(--border-subtle);
+      padding: 22px 24px;
+    }
+
+    @keyframes slideUp {
+      from { transform: translateY(28px); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--border-strong);
+      margin: 0 auto 12px;
+    }
+
+    [data-device="web"] .sheet-handle { display: none; }
+
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .sheet-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 99px;
+      border: none;
+      background: var(--bg-surface-subtle);
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    .form-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin: 12px 0 7px;
+      display: block;
+    }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip-opt {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 6px 11px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+
+    .chip-opt.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .sev-picker {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+
+    .sev-btn {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      border-radius: 11px;
+      padding: 8px 4px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      color: var(--text-secondary);
+      font-size: 11px;
+      transition: all 0.15s ease;
+    }
+
+    .sev-btn strong {
+      font-size: 15px;
+      color: var(--text-primary);
+    }
+
+    .sev-btn.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .weather-hint {
+      margin-top: 12px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--bg-surface-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sheet-footer {
+      margin-top: 14px;
+      display: flex;
+      gap: 10px;
+    }
+
+    .sheet-footer .btn-primary {
+      flex: 1;
+      padding: 10px 16px;
+      font-size: 14px;
+    }
+
+    /* Toast */
+    .toast {
+      position: absolute;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      background: var(--text-primary);
+      color: var(--bg-surface);
+      padding: 7px 14px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.22s ease;
+      z-index: 60;
+      white-space: nowrap;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <!-- 预览切换栏（设计稿工具条，不属于 App 界面） -->
+  <header class="preview-bar">
+    <div class="preview-brand">
+      <div class="brand-mark">记</div>
+      <div>
+        <div class="preview-title">「记」设计稿 · v0.6</div>
+        <div class="preview-subtitle">纯中文 · 移动端 &amp; Web 统一风格预览</div>
+      </div>
+    </div>
+    <div class="preview-controls">
+      <div class="segmented" aria-label="切换预览形态">
+        <button id="btnDeviceMobile" class="active" onclick="setDevice('mobile')">移动端</button>
+        <button id="btnDeviceWeb" onclick="setDevice('web')">Web 端</button>
+      </div>
+      <div class="segmented" aria-label="切换明暗主题">
+        <button id="btnThemeLight" class="active" onclick="setTheme('light')">浅色</button>
+        <button id="btnThemeDark" onclick="setTheme('dark')">深色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="app-shell">
+      <div id="toast" class="toast">已记录</div>
+
+      <!-- 极简移动端状态栏 -->
+      <div class="mobile-status-bar">
+        <span>21:58</span>
+        <span>5G · 92%</span>
+      </div>
+
+      <!-- Web 端侧边栏 -->
+      <aside class="web-sidebar">
+        <div>
+          <div class="web-logo-row">
+            <div class="brand-mark">记</div>
+            <div class="name">记</div>
+          </div>
+          <nav class="side-nav">
+            <button class="side-nav-btn active" data-tab="record" onclick="switchTab('record')">
+              <span>✦</span><span>记录</span>
+            </button>
+            <button class="side-nav-btn" data-tab="review" onclick="switchTab('review')">
+              <span>◫</span><span>回顾</span>
+            </button>
+            <button class="side-nav-btn" data-tab="insights" onclick="switchTab('insights')">
+              <span>◈</span><span>洞察</span>
+            </button>
+            <button class="side-nav-btn" data-tab="settings" onclick="switchTab('settings')">
+              <span>⚙</span><span>设置</span>
+            </button>
+          </nav>
+        </div>
+        <div class="web-footer-stat">今年已记 86 条</div>
+      </aside>
+
+      <!-- 主内容滚动区 -->
+      <div class="app-main">
+        <div class="page-inner">
+          <!-- ==================== TAB 1: 记录 ==================== -->
+          <section id="tab-record" class="tab-page active">
+            <div class="page-header">
+              <div>
+                <div class="page-date">12月22日 · 周二</div>
+                <h1 class="page-title">记</h1>
+              </div>
+              <button class="btn-primary" onclick="openSheet({ topic: '鼻炎鼻塞', mode: 'now' })">
+                <span>＋</span><span>记一笔</span>
+              </button>
+            </div>
+
+            <!-- 温和补记条 -->
+            <div id="backfillBanner" class="backfill-banner">
+              <div class="backfill-text">
+                <strong>昨日未记「鼻炎鼻塞」</strong>
+                <div class="backfill-sub">补记自动附带昨日天气</div>
+              </div>
+              <div class="backfill-actions">
+                <button class="btn-warm" onclick="openSheet({ topic: '鼻炎鼻塞', mode: 'yesterday' })">补记</button>
+                <button class="btn-warm-link" onclick="dismissBackfill()">无事</button>
+              </div>
+            </div>
+
+            <!-- 快捷主题 -->
+            <div class="section-label">
+              <span>常用事件</span>
+              <span>3 项</span>
+            </div>
+            <div class="topic-grid">
+              <button class="topic-card primary" onclick="openSheet({ topic: '鼻炎鼻塞', mode: 'now' })">
+                <div class="topic-head">
+                  <div class="topic-emoji">🌬️</div>
+                  <div class="topic-plus">＋</div>
+                </div>
+                <div class="topic-name">鼻炎鼻塞</div>
+                <div class="topic-meta">本月 11 次</div>
+              </button>
+              <button class="topic-card" onclick="openSheet({ topic: '偏头痛', mode: 'now' })">
+                <div class="topic-head">
+                  <div class="topic-emoji">☁️</div>
+                  <div class="topic-plus">＋</div>
+                </div>
+                <div class="topic-name">偏头痛</div>
+                <div class="topic-meta">本月 3 次</div>
+              </button>
+              <button class="topic-card" onclick="openSheet({ topic: '午后咖啡', mode: 'now' })">
+                <div class="topic-head">
+                  <div class="topic-emoji">☕</div>
+                  <div class="topic-plus">＋</div>
+                </div>
+                <div class="topic-name">午后咖啡</div>
+                <div class="topic-meta">本月 9 次</div>
+              </button>
+            </div>
+
+            <!-- 近期记录 -->
+            <div class="section-label">
+              <span>近期</span>
+              <span id="entryCountLabel">4 条</span>
+            </div>
+            <div id="timelineList"></div>
+          </section>
+
+          <!-- ==================== TAB 2: 回顾（月 / 季 / 年） ==================== -->
+          <section id="tab-review" class="tab-page">
+            <div class="page-header">
+              <div>
+                <div class="page-date">鼻炎鼻塞</div>
+                <h1 class="page-title">回顾</h1>
+              </div>
+              <button class="btn-ghost" onclick="openSheet({ topic: '鼻炎鼻塞', mode: 'custom', customDate: '2026-12-18' })">
+                按日补记
+              </button>
+            </div>
+
+            <div class="period-switcher">
+              <button id="pMonth" class="active" onclick="switchPeriod('month')">月度</button>
+              <button id="pQuarter" onclick="switchPeriod('quarter')">季度</button>
+              <button id="pYear" onclick="switchPeriod('year')">年度</button>
+            </div>
+
+            <!-- 月度 -->
+            <div id="view-month">
+              <div class="kpi-row">
+                <div class="kpi-card">
+                  <div class="kpi-label">12月</div>
+                  <div class="kpi-value">11 次</div>
+                  <div class="kpi-delta">较上月 -2</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">均强</div>
+                  <div class="kpi-value">2.8</div>
+                  <div class="kpi-delta">中偏轻</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">最长无事</div>
+                  <div class="kpi-value">5 天</div>
+                  <div class="kpi-delta">12.06 起</div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="section-label" style="margin-top: 0;">
+                  <span>2026 年 12 月</span>
+                  <span>点选日期查看或补记</span>
+                </div>
+                <div class="cal-weekdays">
+                  <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+                </div>
+                <div id="monthCalendar" class="cal-grid"></div>
+                <div class="cal-legend">
+                  <span>无</span>
+                  <span class="legend-box" style="background: var(--sev-0)"></span>
+                  <span class="legend-box" style="background: var(--sev-1)"></span>
+                  <span class="legend-box" style="background: var(--sev-2)"></span>
+                  <span class="legend-box" style="background: var(--sev-3)"></span>
+                  <span class="legend-box" style="background: var(--sev-4)"></span>
+                  <span class="legend-box" style="background: var(--sev-5)"></span>
+                  <span>重</span>
+                </div>
+              </div>
+
+              <div id="selectedDayDetail" class="card"></div>
+            </div>
+
+            <!-- 季度 -->
+            <div id="view-quarter" style="display:none;">
+              <div class="kpi-row">
+                <div class="kpi-card">
+                  <div class="kpi-label">第四季度</div>
+                  <div class="kpi-value">34 次</div>
+                  <div class="kpi-delta" style="color: var(--sev-4);">环比 +41%</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">平均湿度</div>
+                  <div class="kpi-value">31%</div>
+                  <div class="kpi-delta">偏干燥</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">高发时段</div>
+                  <div class="kpi-value">晨起</div>
+                  <div class="kpi-delta">6–10 点</div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="section-label" style="margin-top:0;">
+                  <span>各月次数</span>
+                  <span>2026 Q4</span>
+                </div>
+                <div class="bar-chart">
+                  <div class="bar-col">
+                    <div class="bar-val">10</div>
+                    <div class="bar-fill" style="height: 62%;"></div>
+                    <div class="bar-label">10 月</div>
+                  </div>
+                  <div class="bar-col">
+                    <div class="bar-val">13</div>
+                    <div class="bar-fill" style="height: 84%; background: var(--sev-4);"></div>
+                    <div class="bar-label">11 月</div>
+                  </div>
+                  <div class="bar-col">
+                    <div class="bar-val">11</div>
+                    <div class="bar-fill" style="height: 70%;"></div>
+                    <div class="bar-label">12 月</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="section-label" style="margin-top:0;">
+                  <span>时段分布</span>
+                  <span>34 条</span>
+                </div>
+                <div class="dist-row">
+                  <span class="dist-name">晨起 06-10</span>
+                  <div class="dist-track"><div class="dist-fill high" style="width: 56%;"></div></div>
+                  <span class="dist-pct">56%</span>
+                </div>
+                <div class="dist-row">
+                  <span class="dist-name">午间 10-16</span>
+                  <div class="dist-track"><div class="dist-fill" style="width: 14%;"></div></div>
+                  <span class="dist-pct">14%</span>
+                </div>
+                <div class="dist-row">
+                  <span class="dist-name">傍晚 16-22</span>
+                  <div class="dist-track"><div class="dist-fill" style="width: 18%;"></div></div>
+                  <span class="dist-pct">18%</span>
+                </div>
+                <div class="dist-row">
+                  <span class="dist-name">深夜 22-06</span>
+                  <div class="dist-track"><div class="dist-fill" style="width: 12%;"></div></div>
+                  <span class="dist-pct">12%</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 年度 -->
+            <div id="view-year" style="display:none;">
+              <div class="kpi-row">
+                <div class="kpi-card">
+                  <div class="kpi-label">2026 全年</div>
+                  <div class="kpi-value">86 次</div>
+                  <div class="kpi-delta">记录 356 天</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">最长无事</div>
+                  <div class="kpi-value">29 天</div>
+                  <div class="kpi-delta">7 月雨季</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">高发月份</div>
+                  <div class="kpi-value">11 月</div>
+                  <div class="kpi-delta">共 13 次</div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="section-label" style="margin-top:0;">
+                  <span>全年记录热力图</span>
+                  <span>点选查看</span>
+                </div>
+                <div class="year-heatmap-wrap">
+                  <div id="yearHeatmap" class="year-heatmap"></div>
+                </div>
+                <div id="hmTooltip" class="hm-tooltip">点选或悬停任意方块查看当日记录与湿度</div>
+              </div>
+
+              <div class="card">
+                <div class="section-label" style="margin-top:0;">
+                  <span>月度趋势</span>
+                  <span>1–12 月</span>
+                </div>
+                <div id="yearMonthBars" class="bar-chart" style="height: 118px; gap: 4px;"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 3: 洞察 ==================== -->
+          <section id="tab-insights" class="tab-page">
+            <div class="page-header">
+              <div>
+                <div class="page-date">2026 年 · 86 条</div>
+                <h1 class="page-title">洞察</h1>
+              </div>
+              <span class="insight-badge">鼻炎鼻塞</span>
+            </div>
+
+            <!-- 环境关联 -->
+            <div class="card">
+              <div class="section-label" style="margin-top:0;">
+                <span>环境关联</span>
+                <span>统计占比</span>
+              </div>
+              <div class="dist-row">
+                <span class="dist-name">湿度 &lt; 35%</span>
+                <div class="dist-track"><div class="dist-fill high" style="width: 68%;"></div></div>
+                <span class="dist-pct">68%</span>
+              </div>
+              <div class="dist-row">
+                <span class="dist-name">温差 &gt; 10°C</span>
+                <div class="dist-track"><div class="dist-fill high" style="width: 54%;"></div></div>
+                <span class="dist-pct">54%</span>
+              </div>
+              <div class="dist-row">
+                <span class="dist-name">PM2.5 &gt; 75</span>
+                <div class="dist-track"><div class="dist-fill" style="width: 41%;"></div></div>
+                <span class="dist-pct">41%</span>
+              </div>
+              <div class="dist-row">
+                <span class="dist-name">湿度 &gt; 60%</span>
+                <div class="dist-track"><div class="dist-fill" style="width: 9%;"></div></div>
+                <span class="dist-pct">9%</span>
+              </div>
+
+              <div class="section-label" style="margin-bottom:8px;">
+                <span>常见标签</span>
+              </div>
+              <div class="chip-row">
+                <span class="tag-pill">晨起喷嚏 · 62%</span>
+                <span class="tag-pill">室内干燥 · 48%</span>
+                <span class="tag-pill">换季降温 · 39%</span>
+                <span class="tag-pill">熬夜晚睡 · 27%</span>
+              </div>
+            </div>
+
+            <!-- AI 规律总结 -->
+            <div class="card">
+              <div class="section-label" style="margin-top:0;">
+                <span>AI 年度总结</span>
+                <span>deepseek-chat</span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button class="btn-primary" id="btnGenAI" onclick="runAIAnalysis()">生成总结</button>
+                <button class="btn-ghost" onclick="toggleDigest()">查看摘要</button>
+              </div>
+
+              <pre id="digestPreview" class="digest-pre">{
+  "topic": "鼻炎鼻塞",
+  "period": "2026-01-01 ~ 2026-12-22",
+  "city": "北京",
+  "total_entries": 86,
+  "avg_severity": 2.74,
+  "longest_clear_days": 29,
+  "peak_months": ["4月(12)", "11月(13)", "12月(11)"],
+  "weather_share": {
+    "humidity_lt_35": 0.68,
+    "temp_delta_gt_10c": 0.54,
+    "pm25_gt_75": 0.41
+  }
+}</pre>
+
+              <div id="aiReportBox" class="ai-report-box">
+                <h4>主要规律</h4>
+                <ul>
+                  <li><strong>春秋与供暖双峰</strong>：集中在 4 月（12 次）与 11–12 月（24 次）；7 月雨季连续 29 天无记录。</li>
+                  <li><strong>低湿叠加降温</strong>：68% 发生在湿度低于 35% 的日子，温差超过 10°C 时程度明显加重。</li>
+                  <li><strong>晨起高发</strong>：56% 出现在 6–10 点，常伴随喷嚏。</li>
+                </ul>
+                <h4>可验证假设</h4>
+                <ul>
+                  <li>供暖后室内干燥的影响可能大于室外 PM2.5，建议下月补充「开加湿器」标签做对照。</li>
+                </ul>
+                <div class="ai-disclaimer">仅基于个人历史记录整理，不构成医疗建议。</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 4: 设置 ==================== -->
+          <section id="tab-settings" class="tab-page">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">设置</h1>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-label" style="margin-top:0;"><span>记录与提醒</span></div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">补记提醒</div>
+                  <div class="setting-desc">昨日未记时，次日 09:00 提醒</div>
+                </div>
+                <span class="pill-status ready">09:00</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">自动记录天气</div>
+                  <div class="setting-desc">实时获取，补记时自动匹配历史天气</div>
+                </div>
+                <span class="pill-status ready">已开启</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">常用城市</div>
+                  <div class="setting-desc">未授权定位时使用</div>
+                </div>
+                <span class="pill-status">北京</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-label" style="margin-top:0;"><span>AI 分析</span></div>
+              <div class="form-grid" style="margin-bottom: 12px;">
+                <div class="field-group">
+                  <label class="field-label">接口地址</label>
+                  <input class="input-field" value="https://api.deepseek.com/v1" />
+                </div>
+              </div>
+              <div class="form-grid two-col">
+                <div class="field-group">
+                  <label class="field-label">模型</label>
+                  <input class="input-field" value="deepseek-chat" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label">API 密钥</label>
+                  <input class="input-field" type="password" value="sk-demo-key-stored-locally" />
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-label" style="margin-top:0;"><span>数据与同步</span></div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">备份数据</div>
+                  <div class="setting-desc">导出完整记录，可用于跨设备恢复</div>
+                </div>
+                <button class="btn-ghost" onclick="showToast('已导出 JSON 备份')">导出 JSON</button>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">导出表格</div>
+                  <div class="setting-desc">含日期、程度、标签与天气数据</div>
+                </div>
+                <button class="btn-ghost" onclick="showToast('已导出 CSV 表格')">导出 CSV</button>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-title">多端同步</div>
+                  <div class="setting-desc">后续支持 iCloud、WebDAV 等方式</div>
+                </div>
+                <span class="pill-status">即将支持</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 移动端底部 Tab 栏 -->
+      <nav class="mobile-tabbar">
+        <button class="tab-btn active" data-tab="record" onclick="switchTab('record')">
+          <span class="tab-icon">✦</span><span>记录</span>
+        </button>
+        <button class="tab-btn" data-tab="review" onclick="switchTab('review')">
+          <span class="tab-icon">◫</span><span>回顾</span>
+        </button>
+        <button class="tab-btn" data-tab="insights" onclick="switchTab('insights')">
+          <span class="tab-icon">◈</span><span>洞察</span>
+        </button>
+        <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">
+          <span class="tab-icon">⚙</span><span>设置</span>
+        </button>
+      </nav>
+
+      <!-- 速记 / 补记底部抽屉 -->
+      <div id="recordSheet" class="sheet-backdrop" onclick="handleBackdropClick(event)">
+        <div class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <div id="sheetTitle" class="sheet-title">鼻炎鼻塞</div>
+            <button class="close-btn" onclick="closeSheet()">✕</button>
+          </div>
+
+          <label class="form-label" style="margin-top:0;">时间</label>
+          <div class="chip-row" id="timeModeChips">
+            <button class="chip-opt selected" data-mode="now" onclick="selectTimeMode('now')">刚刚</button>
+            <button class="chip-opt" data-mode="morning" onclick="selectTimeMode('morning')">今早</button>
+            <button class="chip-opt" data-mode="yesterday" onclick="selectTimeMode('yesterday')">昨天</button>
+            <button class="chip-opt" data-mode="custom" onclick="selectTimeMode('custom')">12月18日</button>
+          </div>
+
+          <label class="form-label">程度</label>
+          <div class="sev-picker" id="sevPicker">
+            <button class="sev-btn" data-sev="1" onclick="selectSeverity(1)"><strong>1</strong><span>轻微</span></button>
+            <button class="sev-btn" data-sev="2" onclick="selectSeverity(2)"><strong>2</strong><span>偏轻</span></button>
+            <button class="sev-btn selected" data-sev="3" onclick="selectSeverity(3)"><strong>3</strong><span>中度</span></button>
+            <button class="sev-btn" data-sev="4" onclick="selectSeverity(4)"><strong>4</strong><span>较重</span></button>
+            <button class="sev-btn" data-sev="5" onclick="selectSeverity(5)"><strong>5</strong><span>严重</span></button>
+          </div>
+
+          <label class="form-label">标签</label>
+          <div class="chip-row" id="tagChips">
+            <button class="chip-opt selected" onclick="toggleTag(this)">单侧鼻塞</button>
+            <button class="chip-opt" onclick="toggleTag(this)">双侧鼻塞</button>
+            <button class="chip-opt selected" onclick="toggleTag(this)">晨起喷嚏</button>
+            <button class="chip-opt" onclick="toggleTag(this)">室内干燥</button>
+            <button class="chip-opt" onclick="toggleTag(this)">换季温差</button>
+            <button class="chip-opt" onclick="toggleTag(this)">已用药</button>
+          </div>
+
+          <label class="form-label">备注</label>
+          <input id="noteInput" class="input-field" placeholder="选填，一句话记录当时情况" />
+
+          <div id="weatherHint" class="weather-hint">
+            <span>☁️</span>
+            <span>保存后自动补充当前天气与空气质量</span>
+          </div>
+
+          <div class="sheet-footer">
+            <button class="btn-ghost" onclick="closeSheet()">取消</button>
+            <button class="btn-primary" onclick="saveEntry()">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const SEV_COLORS = {
+      0: 'var(--sev-0)',
+      1: 'var(--sev-1)',
+      2: 'var(--sev-2)',
+      3: 'var(--sev-3)',
+      4: 'var(--sev-4)',
+      5: 'var(--sev-5)',
+    };
+    const SEV_TEXT = { 1: '轻微', 2: '偏轻', 3: '中度', 4: '较重', 5: '严重' };
+
+    let entries = [
+      {
+        id: 'e1',
+        topic: '鼻炎鼻塞',
+        date: '2026-12-22',
+        timeLabel: '今天 08:15',
+        isBackfill: false,
+        severity: 3,
+        tags: ['单侧鼻塞', '晨起喷嚏', '室内干燥'],
+        note: '起床后左鼻孔不通气约 40 分钟，喝温水后好转。',
+        ctxStatus: 'done',
+        ctx: { city: '北京', weather: '晴 -1°C', humidity: '湿度 24%', delta: '温差 11°C', pm25: 'PM2.5 38' },
+      },
+      {
+        id: 'e2',
+        topic: '鼻炎鼻塞',
+        date: '2026-12-19',
+        timeLabel: '12月19日 21:30',
+        isBackfill: true,
+        severity: 4,
+        tags: ['双侧鼻塞', '换季温差', '已用药'],
+        note: '晚上下班降温刮风，喷了一次生理盐水。',
+        ctxStatus: 'done',
+        ctx: { city: '北京', weather: '多云 -4°C', humidity: '湿度 21%', delta: '温差 13°C', pm25: 'PM2.5 82' },
+      },
+      {
+        id: 'e3',
+        topic: '偏头痛',
+        date: '2026-12-17',
+        timeLabel: '12月17日 16:10',
+        isBackfill: false,
+        severity: 2,
+        tags: ['熬夜晚睡'],
+        note: '下午看屏幕太久，太阳穴微微发紧。',
+        ctxStatus: 'done',
+        ctx: { city: '北京', weather: '晴 3°C', humidity: '湿度 31%', delta: '温差 8°C', pm25: 'PM2.5 45' },
+      },
+      {
+        id: 'e4',
+        topic: '鼻炎鼻塞',
+        date: '2026-12-14',
+        timeLabel: '12月14日 07:50',
+        isBackfill: true,
+        severity: 2,
+        tags: ['单侧鼻塞'],
+        note: '开了加湿器明显比前几天舒服。',
+        ctxStatus: 'done',
+        ctx: { city: '北京', weather: '阴 2°C', humidity: '湿度 44%', delta: '温差 6°C', pm25: 'PM2.5 29' },
+      },
+    ];
+
+    const decData = {
+      2: { sev: 3, temp: '4°C', hum: '27%', pm25: 68, note: '冷空气过境，晨起连打喷嚏' },
+      3: { sev: 4, temp: '0°C', hum: '22%', pm25: 91, note: '大风降温，双侧鼻塞较明显' },
+      5: { sev: 2, temp: '5°C', hum: '34%', pm25: 42, note: '轻微单侧鼻塞' },
+      11: { sev: 3, temp: '1°C', hum: '25%', pm25: 76, note: '暖气房干醒，鼻腔发干' },
+      12: { sev: 2, temp: '3°C', hum: '29%', pm25: 51, note: '晨起略闷' },
+      14: { sev: 2, temp: '2°C', hum: '44%', pm25: 29, note: '开了加湿器明显比前几天舒服' },
+      16: { sev: 3, temp: '-2°C', hum: '23%', pm25: 84, note: '早高峰冷风刺激' },
+      19: { sev: 4, temp: '-4°C', hum: '21%', pm25: 82, note: '晚上下班降温刮风，已用药' },
+      20: { sev: 2, temp: '-1°C', hum: '28%', pm25: 49, note: '晨起轻微不通气' },
+      22: { sev: 3, temp: '-1°C', hum: '24%', pm25: 38, note: '起床后左鼻孔不通气约 40 分钟' },
+    };
+
+    let selectedCalDay = 22;
+    let sheetState = { topic: '鼻炎鼻塞', mode: 'now', severity: 3, customDate: '2026-12-18' };
+
+    function setDevice(mode) {
+      document.documentElement.setAttribute('data-device', mode);
+      document.getElementById('btnDeviceMobile').classList.toggle('active', mode === 'mobile');
+      document.getElementById('btnDeviceWeb').classList.toggle('active', mode === 'web');
+    }
+
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.getElementById('btnThemeLight').classList.toggle('active', theme === 'light');
+      document.getElementById('btnThemeDark').classList.toggle('active', theme === 'dark');
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-page').forEach((el) => el.classList.remove('active'));
+      document.getElementById('tab-' + tab).classList.add('active');
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+      });
+    }
+
+    function switchPeriod(period) {
+      ['month', 'quarter', 'year'].forEach((p) => {
+        document.getElementById('view-' + p).style.display = p === period ? 'block' : 'none';
+        const btnId = 'p' + p.charAt(0).toUpperCase() + p.slice(1);
+        document.getElementById(btnId).classList.toggle('active', p === period);
+      });
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove('show'), 2000);
+    }
+
+    function dismissBackfill() {
+      document.getElementById('backfillBanner').classList.add('hidden');
+      showToast('已忽略');
+    }
+
+    function renderTimeline() {
+      const container = document.getElementById('timelineList');
+      document.getElementById('entryCountLabel').textContent = `${entries.length} 条`;
+      container.innerHTML = entries
+        .map((e) => {
+          const ctxHtml =
+            e.ctxStatus === 'pending'
+              ? `<span class="ctx-chip loading">⟳ 获取天气中…</span>`
+              : `<span class="ctx-chip">${e.ctx.city}</span>
+                 <span class="ctx-chip">${e.ctx.weather}</span>
+                 <span class="ctx-chip">${e.ctx.humidity}</span>
+                 <span class="ctx-chip">${e.ctx.delta}</span>
+                 <span class="ctx-chip">${e.ctx.pm25}</span>`;
+
+          return `
+            <article class="entry-card">
+              <div class="entry-top">
+                <div class="entry-title-group">
+                  <span class="sev-dot" style="background:${SEV_COLORS[e.severity]}"></span>
+                  <span class="entry-topic">${e.topic}</span>
+                  <span class="sev-badge">${e.severity}级 · ${SEV_TEXT[e.severity]}</span>
+                  ${e.isBackfill ? '<span class="backfill-tag">补记</span>' : ''}
+                </div>
+                <span class="entry-time">${e.timeLabel}</span>
+              </div>
+              <div class="entry-tags">
+                ${e.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}
+              </div>
+              ${e.note ? `<div class="entry-note">${e.note}</div>` : ''}
+              <div class="context-strip">${ctxHtml}</div>
+            </article>
+          `;
+        })
+        .join('');
+    }
+
+    function openSheet({ topic = '鼻炎鼻塞', mode = 'now', customDate = '2026-12-18' } = {}) {
+      sheetState.topic = topic;
+      sheetState.customDate = customDate;
+      document.getElementById('sheetTitle').textContent = topic;
+      const customBtn = document.querySelector('#timeModeChips [data-mode="custom"]');
+      customBtn.textContent = `${customDate.slice(5).replace('-', '月')}日`;
+      selectTimeMode(mode);
+      document.getElementById('noteInput').value = '';
+      document.getElementById('recordSheet').classList.add('open');
+    }
+
+    function closeSheet() {
+      document.getElementById('recordSheet').classList.remove('open');
+    }
+
+    function handleBackdropClick(e) {
+      if (e.target.id === 'recordSheet') closeSheet();
+    }
+
+    function selectTimeMode(mode) {
+      sheetState.mode = mode;
+      document.querySelectorAll('#timeModeChips .chip-opt').forEach((btn) => {
+        btn.classList.toggle('selected', btn.getAttribute('data-mode') === mode);
+      });
+      const hint = document.getElementById('weatherHint');
+      if (mode === 'yesterday') {
+        hint.innerHTML = '<span>☁️</span><span>将自动补充 12月21日 历史天气</span>';
+      } else if (mode === 'custom') {
+        hint.innerHTML = `<span>☁️</span><span>将自动补充 ${sheetState.customDate.slice(5).replace('-', '月')}日 历史天气</span>`;
+      } else {
+        hint.innerHTML = '<span>☁️</span><span>保存后自动补充当前天气与空气质量</span>';
+      }
+    }
+
+    function selectSeverity(sev) {
+      sheetState.severity = sev;
+      document.querySelectorAll('#sevPicker .sev-btn').forEach((btn) => {
+        btn.classList.toggle('selected', Number(btn.getAttribute('data-sev')) === sev);
+      });
+    }
+
+    function toggleTag(el) {
+      el.classList.toggle('selected');
+    }
+
+    function saveEntry() {
+      const selectedTags = [...document.querySelectorAll('#tagChips .chip-opt.selected')].map((b) => b.textContent);
+      const note = document.getElementById('noteInput').value.trim();
+      const isBackfill = sheetState.mode === 'yesterday' || sheetState.mode === 'custom';
+      const timeLabelMap = {
+        now: '刚刚',
+        morning: '今天 08:30',
+        yesterday: '12月21日 09:00',
+        custom: `${sheetState.customDate.slice(5).replace('-', '月')}日 10:00`,
+      };
+
+      const newId = 'e-' + Date.now();
+      const entry = {
+        id: newId,
+        topic: sheetState.topic,
+        date: sheetState.mode === 'yesterday' ? '2026-12-21' : sheetState.mode === 'custom' ? sheetState.customDate : '2026-12-22',
+        timeLabel: timeLabelMap[sheetState.mode],
+        isBackfill,
+        severity: sheetState.severity,
+        tags: selectedTags.length ? selectedTags : ['快速记录'],
+        note,
+        ctxStatus: 'pending',
+        ctx: null,
+      };
+
+      entries.unshift(entry);
+      if (sheetState.mode === 'yesterday') {
+        document.getElementById('backfillBanner').classList.add('hidden');
+        decData[21] = { sev: entry.severity, temp: '-2°C', hum: '26%', pm25: 54, note: note || '昨日补记' };
+        renderCalendar();
+      }
+      closeSheet();
+      renderTimeline();
+      showToast('已记录');
+
+      setTimeout(() => {
+        const target = entries.find((x) => x.id === newId);
+        if (!target) return;
+        target.ctxStatus = 'done';
+        target.ctx = isBackfill
+          ? { city: '北京', weather: '多云 -2°C', humidity: '湿度 26%', delta: '温差 10°C', pm25: 'PM2.5 54' }
+          : { city: '北京', weather: '晴 0°C', humidity: '湿度 25%', delta: '温差 11°C', pm25: 'PM2.5 39' };
+        renderTimeline();
+      }, 700);
+    }
+
+    function renderCalendar() {
+      const grid = document.getElementById('monthCalendar');
+      grid.innerHTML = '';
+      const emptyCell = document.createElement('div');
+      emptyCell.className = 'cal-cell empty';
+      grid.appendChild(emptyCell);
+
+      for (let day = 1; day <= 31; day += 1) {
+        const cell = document.createElement('button');
+        const info = decData[day];
+        const sev = info ? info.sev : 0;
+        cell.className = 'cal-cell' + (day === selectedCalDay ? ' selected' : '') + (day === 22 ? ' today' : '');
+        cell.style.background = SEV_COLORS[sev];
+        cell.style.color = sev >= 4 ? '#FFFFFF' : 'var(--text-primary)';
+        cell.textContent = String(day);
+        cell.onclick = () => {
+          selectedCalDay = day;
+          renderCalendar();
+          renderSelectedDay();
+        };
+        grid.appendChild(cell);
+      }
+      renderSelectedDay();
+    }
+
+    function renderSelectedDay() {
+      const box = document.getElementById('selectedDayDetail');
+      const info = decData[selectedCalDay];
+      const dateStr = `2026-12-${String(selectedCalDay).padStart(2, '0')}`;
+      if (!info) {
+        box.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div class="setting-info">
+              <div style="font-size:14px;font-weight:600;">12月${selectedCalDay}日 · 无记录</div>
+              <div style="font-size:12px;color:var(--text-tertiary);margin-top:2px;">补记时自动补充当天天气</div>
+            </div>
+            <button class="btn-primary" onclick="openSheet({ topic: '鼻炎鼻塞', mode: 'custom', customDate: '${dateStr}' })">补记</button>
+          </div>
+        `;
+        return;
+      }
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+          <span class="sev-dot" style="background:${SEV_COLORS[info.sev]}"></span>
+          <strong style="font-size:14px;">12月${selectedCalDay}日 · 鼻炎鼻塞</strong>
+          <span class="sev-badge">${info.sev}级 · ${SEV_TEXT[info.sev]}</span>
+        </div>
+        <div style="font-size:13px;color:var(--text-primary);margin-bottom:8px;">${info.note}</div>
+        <div class="context-strip">
+          <span class="ctx-chip">北京</span>
+          <span class="ctx-chip">${info.temp}</span>
+          <span class="ctx-chip">湿度 ${info.hum}</span>
+          <span class="ctx-chip">PM2.5 ${info.pm25}</span>
+        </div>
+      `;
+    }
+
+    function renderYearCharts() {
+      const hm = document.getElementById('yearHeatmap');
+      const tooltip = document.getElementById('hmTooltip');
+      hm.innerHTML = '';
+
+      const monthWeights = [0.22, 0.2, 0.34, 0.42, 0.2, 0.12, 0.04, 0.08, 0.18, 0.32, 0.44, 0.38];
+      const start = new Date(2026, 0, 1);
+      for (let i = 0; i < 364; i += 1) {
+        const d = new Date(start.getTime() + i * 86400000);
+        const m = d.getMonth();
+        const pseudo = Math.abs(Math.sin(i * 12.9898 + 78.233) * 43758.5453) % 1;
+        let sev = 0;
+        if (pseudo < monthWeights[m]) {
+          sev = Math.min(5, Math.max(1, Math.ceil((pseudo / monthWeights[m]) * 4.2)));
+        }
+        const cell = document.createElement('div');
+        cell.className = 'hm-day';
+        cell.style.background = SEV_COLORS[sev];
+        const label = `${m + 1}月${d.getDate()}日`;
+        const hum = m >= 5 && m <= 7 ? 68 : 28;
+        const text = sev === 0
+          ? `${label} · 无记录 · 湿度 ${hum}%`
+          : `${label} · ${sev}级（${SEV_TEXT[sev]}）· 湿度 ${hum}%`;
+        cell.onmouseenter = () => { tooltip.textContent = text; };
+        cell.onclick = () => { tooltip.textContent = text; };
+        hm.appendChild(cell);
+      }
+
+      const monthCounts = [6, 5, 9, 12, 6, 3, 1, 2, 8, 10, 13, 11];
+      const bars = document.getElementById('yearMonthBars');
+      bars.innerHTML = monthCounts
+        .map((c, idx) => {
+          const pct = Math.round((c / 14) * 100);
+          const color = c >= 11 ? 'var(--sev-4)' : 'var(--accent)';
+          return `
+            <div class="bar-col">
+              <div class="bar-val">${c}</div>
+              <div class="bar-fill" style="height:${Math.max(8, pct)}%;background:${color};max-width:18px;"></div>
+              <div class="bar-label">${idx + 1}</div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function toggleDigest() {
+      document.getElementById('digestPreview').classList.toggle('open');
+    }
+
+    function runAIAnalysis() {
+      const btn = document.getElementById('btnGenAI');
+      const box = document.getElementById('aiReportBox');
+      btn.disabled = true;
+      btn.textContent = '生成中…';
+      box.style.opacity = '0.45';
+      setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = '生成总结';
+        box.style.opacity = '1';
+        showToast('总结已更新');
+      }, 750);
+    }
+
+    renderTimeline();
+    renderCalendar();
+    renderYearCharts();
+  </script>
+</body>
+</html>
