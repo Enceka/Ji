@@ -1,0 +1,225 @@
+import { describe, expect, it } from 'vitest';
+import { SqliteStore } from '@/db/sqliteStore';
+import type { ContextSnapshot, EntryWithContext, EventEntry, EventTopic } from '@/db/types';
+import { uuidv7 } from '@/db/uuidv7';
+import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
+import {
+  AiAnalysisError,
+  AnalysisService,
+  OpenAICompatibleClient,
+  type PostFetcher,
+} from '@/domain/ai/llmClient';
+import {
+  buildMonthSummary,
+  buildQuarterSummary,
+  buildYearSummary,
+} from '@/domain/analytics/aggregators';
+import { analyzeLocalCorrelations } from '@/domain/analytics/correlations';
+import { createNodeSqliteExecutor } from './helpers/nodeSqliteExecutor';
+
+function makeSimulatedYearEntries(): EntryWithContext[] {
+  const topic: EventTopic = {
+    id: uuidv7(1767225600000),
+    name: '鼻炎鼻塞',
+    icon: '🌬️',
+    colorToken: 'accent',
+    severityScale: 5,
+    quickTags: ['晨起喷嚏', '室内干燥'],
+    enabledProviders: ['open_meteo_weather', 'open_meteo_aqi'],
+    isArchived: false,
+    createdAt: 1767225600000,
+    updatedAt: 1767225600000,
+    deletedAt: null,
+    deviceId: 'dev-sim',
+    syncVersion: 1,
+  };
+
+  // 构造 2026 年模拟数据：4月(8次)、11月(12次，最高峰)、12月(6次)，7月整月 0 次（确保连续无事 >= 31 天）
+  const schedule: Array<{ month: number; days: number[]; hum: number; delta: number; pm25: number; sev: number }> = [
+    { month: 3, days: [2, 5, 8, 11, 14, 18, 22, 26], hum: 28, delta: 12, pm25: 88, sev: 3 },
+    { month: 10, days: [1, 3, 5, 7, 9, 12, 14, 16, 19, 21, 24, 28], hum: 22, delta: 13, pm25: 95, sev: 4 },
+    { month: 11, days: [2, 6, 10, 14, 18, 22], hum: 25, delta: 11, pm25: 60, sev: 3 },
+  ];
+
+  const items: EntryWithContext[] = [];
+  for (const group of schedule) {
+    for (const day of group.days) {
+      const occurredAt = new Date(2026, group.month, day, 8, 15, 0).getTime();
+      const entryId = uuidv7(occurredAt);
+      const entry: EventEntry = {
+        id: entryId,
+        topicId: topic.id,
+        occurredAt,
+        recordedAt: occurredAt + 60_000,
+        isBackfill: false,
+        severity: group.sev,
+        tags: ['晨起喷嚏', '室内干燥'],
+        note: '早上起床鼻塞明显',
+        enrichmentStatus: 'done',
+        updatedAt: occurredAt,
+        deletedAt: null,
+        deviceId: 'dev-sim',
+        syncVersion: 1,
+      };
+      const ctx: ContextSnapshot = {
+        id: uuidv7(occurredAt + 1),
+        entryId,
+        providerKey: 'open_meteo_weather',
+        sourceMode: 'live',
+        capturedAt: occurredAt + 1000,
+        latitude: 39.9042,
+        longitude: 116.4074,
+        locationLabel: '北京',
+        temperatureC: 2,
+        humidityPct: group.hum,
+        pressureHpa: 1022,
+        tempDelta24hC: group.delta,
+        aqi: 110,
+        pm25: group.pm25,
+        weatherCode: '0',
+        rawPayloadJson: null,
+        updatedAt: occurredAt,
+        deletedAt: null,
+        deviceId: 'dev-sim',
+        syncVersion: 1,
+      };
+      items.push({ entry, topic, contexts: [ctx] });
+    }
+  }
+  return items;
+}
+
+describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
+  it('computes month, quarter, year summaries and local environmental correlations on 365-day data', () => {
+    const entries = makeSimulatedYearEntries();
+    const decEnd = new Date(2026, 11, 31, 23, 0, 0).getTime();
+
+    const mNov = buildMonthSummary(entries, 2026, 10, decEnd);
+    expect(mNov.totalCount).toBe(12);
+    expect(mNov.avgSeverity).toBe(4);
+
+    const q4 = buildQuarterSummary(entries, 2026, 4);
+    expect(q4.totalCount).toBe(18);
+    expect(q4.peakTimeLabel).toBe('晨起');
+    expect(q4.months.map((m) => m.count)).toEqual([0, 12, 6]);
+
+    const y2026 = buildYearSummary(entries, 2026, decEnd);
+    expect(y2026.totalCount).toBe(26);
+    expect(y2026.heatmapDays).toHaveLength(365);
+    expect(y2026.peakMonth).toEqual({ month: 11, count: 12 });
+    expect(y2026.longestClearStreakDays).toBeGreaterThanOrEqual(180);
+
+    const corr = analyzeLocalCorrelations(entries);
+    expect(corr.isSufficientSample).toBe(true);
+    const lowHum = corr.factors.find((f) => f.key === 'humidity_lt_35');
+    expect(lowHum?.share).toBe(1);
+    expect(lowHum?.highlight).toBe(true);
+    expect(corr.topTags[0].tag).toBe('晨起喷嚏');
+  });
+
+  it('strips precise coordinates and caps digest size under 3000 chars even for 1000 entries', () => {
+    const base = makeSimulatedYearEntries();
+    const massive: EntryWithContext[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      const sample = base[i % base.length];
+      massive.push({
+        ...sample,
+        entry: {
+          ...sample.entry,
+          id: uuidv7(1767225600000 + i),
+          note: `第 ${i} 次超长测试备注内容，用来验证摘要截断与体量控制是否严格生效，避免发给大模型超出预算。`,
+        },
+      });
+    }
+
+    const digest = buildAnalysisDigest({
+      topicName: '鼻炎鼻塞',
+      periodType: 'year',
+      periodKey: '2026',
+      entries: massive,
+      nowMs: new Date(2026, 11, 22).getTime(),
+    });
+
+    const serialized = JSON.stringify(digest);
+    expect(serialized.length).toBeLessThan(3000);
+    expect(serialized).not.toContain('latitude');
+    expect(serialized).not.toContain('longitude');
+    expect(serialized).not.toContain('39.9042');
+    expect(serialized).not.toContain('116.4074');
+    expect(digest.cities).toEqual(['北京']);
+    expect(digest.totalEntries).toBe(1000);
+  });
+
+  it('persists AI analysis report on success and surfaces friendly Chinese errors on 401/network/invalid JSON', async () => {
+    const store = new SqliteStore(createNodeSqliteExecutor());
+    await store.init();
+    const entries = makeSimulatedYearEntries();
+    const topic = entries[0].topic!;
+    await store.upsertTopic(topic);
+
+    const okFetcher: PostFetcher = async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{ message: { content: '### 主要规律\n- 11 月干燥期高发。' } }],
+        };
+      },
+    });
+
+    const okService = new AnalysisService(store, new OpenAICompatibleClient(okFetcher));
+    const report = await okService.generateAndSaveReport({
+      topicId: topic.id,
+      topicName: topic.name,
+      periodType: 'year',
+      periodKey: '2026',
+      entries,
+      config: { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-test', model: 'deepseek-chat' },
+    });
+
+    expect(report.markdownContent).toContain('主要规律');
+    const storedReports = await store.listReports(topic.id);
+    expect(storedReports).toHaveLength(1);
+
+    // 401 unauthorized
+    const authFailClient = new OpenAICompatibleClient(async () => ({
+      ok: false,
+      status: 401,
+      async json() {
+        return { error: { message: 'Invalid API key' } };
+      },
+    }));
+    await expect(
+      authFailClient.generateInsight(
+        { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-bad', model: 'deepseek-chat' },
+        buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
+      )
+    ).rejects.toThrow(AiAnalysisError);
+
+    // Network failure
+    const netFailClient = new OpenAICompatibleClient(async () => {
+      throw new Error('ECONNREFUSED');
+    });
+    await expect(
+      netFailClient.generateInsight(
+        { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ok', model: 'deepseek-chat' },
+        buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
+      )
+    ).rejects.toThrow('网络连接失败');
+
+    // Invalid JSON
+    const badJsonClient = new OpenAICompatibleClient(async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        throw new SyntaxError('Unexpected token');
+      },
+    }));
+    await expect(
+      badJsonClient.generateInsight(
+        { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ok', model: 'deepseek-chat' },
+        buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
+      )
+    ).rejects.toThrow('无法解析');
+  });
+});

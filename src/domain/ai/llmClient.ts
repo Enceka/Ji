@@ -1,0 +1,156 @@
+import type { AnalysisReport, EntryWithContext, JiStore, ReportPeriodType } from '@/db/types';
+import { uuidv7 } from '@/db/uuidv7';
+import type { HttpResponseLike } from '@/domain/context/types';
+import { buildAnalysisDigest, type AnalysisDigest } from './digestBuilder';
+import { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt } from './promptTemplates';
+
+export interface AiClientConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export type PostFetcher = (
+  url: string,
+  init: {
+    method: 'POST';
+    headers: Record<string, string>;
+    body: string;
+  }
+) => Promise<HttpResponseLike>;
+
+const defaultPostFetcher: PostFetcher = (url, init) => fetch(url, init);
+
+interface ChatCompletionPayload {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    };
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
+export class AiAnalysisError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiAnalysisError';
+  }
+}
+
+export class OpenAICompatibleClient {
+  constructor(private readonly fetcher: PostFetcher = defaultPostFetcher) {}
+
+  async generateInsight(config: AiClientConfig, digest: AnalysisDigest): Promise<string> {
+    const baseUrl = config.baseUrl.trim().replace(/\/+$/, '');
+    const apiKey = config.apiKey.trim();
+    const model = config.model.trim();
+
+    if (!baseUrl) throw new AiAnalysisError('请先填写模型接口地址');
+    if (!model) throw new AiAnalysisError('请先填写模型名称');
+    if (!apiKey) throw new AiAnalysisError('请先在设置中填写 API 密钥');
+
+    const endpoint = baseUrl.endsWith('/chat/completions')
+      ? baseUrl
+      : `${baseUrl}/chat/completions`;
+
+    let response: HttpResponseLike;
+    try {
+      response = await this.fetcher(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
+            { role: 'user', content: buildAnalysisUserPrompt(digest) },
+          ],
+        }),
+      });
+    } catch {
+      throw new AiAnalysisError('网络连接失败，请检查接口地址或网络状态');
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new AiAnalysisError('API 密钥无效或无权限，请检查设置');
+    }
+    if (response.status === 429) {
+      throw new AiAnalysisError('接口请求过于频繁或额度不足，请稍后再试');
+    }
+
+    let payload: ChatCompletionPayload;
+    try {
+      payload = (await response.json()) as ChatCompletionPayload;
+    } catch {
+      throw new AiAnalysisError(`接口返回了无法解析的内容（状态码 ${response.status}）`);
+    }
+
+    if (!response.ok) {
+      const detail = payload.error?.message ? `：${payload.error.message}` : '';
+      throw new AiAnalysisError(`接口请求失败（${response.status}）${detail}`);
+    }
+
+    const content = payload.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      throw new AiAnalysisError('模型未返回有效文本内容');
+    }
+    return content;
+  }
+}
+
+export class AnalysisService {
+  constructor(
+    private readonly store: JiStore,
+    private readonly client: OpenAICompatibleClient = new OpenAICompatibleClient()
+  ) {}
+
+  async generateAndSaveReport(params: {
+    topicId: string;
+    topicName: string;
+    periodType: ReportPeriodType;
+    periodKey: string;
+    entries: EntryWithContext[];
+    config: AiClientConfig;
+    nowMs?: number;
+  }): Promise<AnalysisReport> {
+    const nowMs = params.nowMs ?? Date.now();
+    const digest = buildAnalysisDigest({
+      topicName: params.topicName,
+      periodType: params.periodType,
+      periodKey: params.periodKey,
+      entries: params.entries,
+      nowMs,
+    });
+
+    const markdownContent = await this.client.generateInsight(params.config, digest);
+    const deviceId = await this.store.getDeviceId();
+
+    const report: AnalysisReport = {
+      id: uuidv7(nowMs),
+      topicId: params.topicId,
+      periodType: params.periodType,
+      periodKey: params.periodKey,
+      engineType: 'ai',
+      modelName: params.config.model.trim(),
+      summaryJson: JSON.stringify(digest),
+      markdownContent,
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      deletedAt: null,
+      deviceId,
+      syncVersion: 1,
+    };
+
+    await this.store.upsertReport(report);
+    return report;
+  }
+
+  async listReports(topicId?: string): Promise<AnalysisReport[]> {
+    return this.store.listReports(topicId);
+  }
+}

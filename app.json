@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "记",
+    "slug": "ji-app",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "ji",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ji.app"
+    },
+    "android": {
+      "package": "com.ji.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-status-bar",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "用于记录事件时自动获取当地天气与空气质量"
+        }
+      ],
+      "expo-notifications",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

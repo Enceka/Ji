@@ -1,0 +1,148 @@
+import type { EntryWithContext, ReportPeriodType } from '@/db/types';
+import { buildYearSummary } from '@/domain/analytics/aggregators';
+import { analyzeLocalCorrelations } from '@/domain/analytics/correlations';
+import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
+import { formatLocalDateKey } from '@/domain/recording/recordingService';
+
+export interface AnalysisDigest {
+  topic: string;
+  periodType: ReportPeriodType;
+  periodKey: string;
+  cities: string[];
+  totalEntries: number;
+  avgSeverity: number | null;
+  backfillCount: number;
+  longestClearDays: number | null;
+  peakMonths: Array<{ month: number; count: number }>;
+  timeOfDayShare: {
+    morning: number;
+    midday: number;
+    evening: number;
+    night: number;
+  };
+  environmentFactors: Array<{
+    factor: string;
+    share: number;
+    matched: number;
+    eligible: number;
+    avgSeverity: number | null;
+  }>;
+  topTags: Array<{ tag: string; count: number; share: number }>;
+  notableSamples: Array<{
+    date: string;
+    severity: number;
+    tags: string[];
+    note: string;
+    weather: string | null;
+  }>;
+}
+
+function truncateText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
+/**
+ * 构造脱敏、Token 友好的紧凑统计摘要：
+ * - 强制剥离精确经纬度（latitude / longitude），仅保留城市名称与气象标量；
+ * - 即使输入 1,000+ 条记录，序列化后的 JSON 长度也稳定控制在 3,000 字符以内。
+ */
+export function buildAnalysisDigest(params: {
+  topicName: string;
+  periodType: ReportPeriodType;
+  periodKey: string;
+  entries: EntryWithContext[];
+  nowMs?: number;
+}): AnalysisDigest {
+  const { topicName, periodType, periodKey, entries } = params;
+  const correlations = analyzeLocalCorrelations(entries);
+
+  const citySet = new Set<string>();
+  let backfillCount = 0;
+  let sevSum = 0;
+  let morning = 0;
+  let midday = 0;
+  let evening = 0;
+  let night = 0;
+
+  for (const item of entries) {
+    if (item.entry.isBackfill) backfillCount += 1;
+    sevSum += item.entry.severity;
+
+    const h = new Date(item.entry.occurredAt).getHours();
+    if (h >= 6 && h < 10) morning += 1;
+    else if (h >= 10 && h < 16) midday += 1;
+    else if (h >= 16 && h < 22) evening += 1;
+    else night += 1;
+
+    const ctx = mergeContextSnapshots(item.contexts);
+    if (ctx?.locationLabel) citySet.add(ctx.locationLabel);
+  }
+
+  const total = entries.length;
+  const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) / 100 : 0);
+
+  let longestClearDays: number | null = null;
+  let peakMonths: Array<{ month: number; count: number }> = [];
+
+  if (periodType === 'year') {
+    const yearNum = Number(periodKey.slice(0, 4)) || new Date(params.nowMs ?? Date.now()).getFullYear();
+    const ySummary = buildYearSummary(entries, yearNum, params.nowMs);
+    longestClearDays = ySummary.longestClearStreakDays;
+    peakMonths = [...ySummary.monthlyCounts]
+      .filter((m) => m.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3)
+      .map((m) => ({ month: m.month, count: m.count }));
+  }
+
+  // 精选最多 6 条高严重度且有备注或天气的代表样本，严格控长
+  const notableSamples = [...entries]
+    .sort((a, b) => b.entry.severity - a.entry.severity || b.entry.occurredAt - a.entry.occurredAt)
+    .slice(0, 6)
+    .map((item) => {
+      const ctx = mergeContextSnapshots(item.contexts);
+      const weatherParts: string[] = [];
+      if (ctx?.temperatureC != null) weatherParts.push(`${Math.round(ctx.temperatureC)}°C`);
+      if (ctx?.humidityPct != null) weatherParts.push(`湿${Math.round(ctx.humidityPct)}%`);
+      if (ctx?.tempDelta24hC != null) weatherParts.push(`差${Math.round(ctx.tempDelta24hC)}°C`);
+      if (ctx?.pm25 != null) weatherParts.push(`PM${Math.round(ctx.pm25)}`);
+
+      return {
+        date: formatLocalDateKey(item.entry.occurredAt),
+        severity: item.entry.severity,
+        tags: item.entry.tags.slice(0, 3),
+        note: truncateText(item.entry.note, 36),
+        weather: weatherParts.length > 0 ? weatherParts.join(' ') : null,
+      };
+    });
+
+  return {
+    topic: topicName,
+    periodType,
+    periodKey,
+    cities: [...citySet].slice(0, 3),
+    totalEntries: total,
+    avgSeverity: total > 0 ? Math.round((sevSum / total) * 100) / 100 : null,
+    backfillCount,
+    longestClearDays,
+    peakMonths,
+    timeOfDayShare: {
+      morning: pct(morning),
+      midday: pct(midday),
+      evening: pct(evening),
+      night: pct(night),
+    },
+    environmentFactors: correlations.factors
+      .filter((f) => f.eligibleCount > 0)
+      .map((f) => ({
+        factor: f.label,
+        share: f.share,
+        matched: f.matchedCount,
+        eligible: f.eligibleCount,
+        avgSeverity: f.avgSeverity,
+      })),
+    topTags: correlations.topTags.slice(0, 5),
+    notableSamples,
+  };
+}
