@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { PageContainer } from '@/components/PageContainer';
 import type { ReportPeriodType } from '@/db/types';
 import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
+import { formatReportAsMarkdown } from '@/domain/ai/llmClient';
 import {
   analyzeLocalCorrelations,
   MIN_SAMPLE_FOR_INSIGHTS,
@@ -27,10 +28,12 @@ export default function InsightsScreen() {
   } = useAppData();
 
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [periodType, setPeriodType] = useState<ReportPeriodType>('year');
   const [showDigest, setShowDigest] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [baselineNotice, setBaselineNotice] = useState<string | null>(null);
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const now = useMemo(() => new Date(), []);
@@ -129,7 +132,29 @@ export default function InsightsScreen() {
     return reports.filter((r) => r.topicId === activeTopic.id);
   }, [reports, activeTopic]);
 
-  const latestReport = topicReports[0] ?? null;
+  const activeReport = useMemo(() => {
+    if (selectedReportId) {
+      const found = topicReports.find((r) => r.id === selectedReportId);
+      if (found) return found;
+    }
+    return topicReports[0] ?? null;
+  }, [topicReports, selectedReportId]);
+
+  const handleExportReport = () => {
+    if (!activeReport || !activeTopic) return;
+    const md = formatReportAsMarkdown(activeReport, activeTopic.name);
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ji-${activeReport.periodKey}.md`;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+    setReportNotice('已导出 Markdown');
+    setTimeout(() => setReportNotice(null), 2200);
+  };
 
   const handleSyncBaseline = async () => {
     if (baselineSyncing) return;
@@ -148,7 +173,7 @@ export default function InsightsScreen() {
     setErrorText(null);
     setGenerating(true);
     try {
-      await generateAiReport({
+      const created = await generateAiReport({
         topicId: activeTopic.id,
         topicName: activeTopic.name,
         periodType,
@@ -157,6 +182,7 @@ export default function InsightsScreen() {
         baselines: scopedBaselines,
         crossTopicLinks: crossLinks,
       });
+      setSelectedReportId(created.id);
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : '生成失败，请稍后重试');
     } finally {
@@ -484,18 +510,59 @@ export default function InsightsScreen() {
           </View>
         )}
 
-        {latestReport ? (
+        {topicReports.length > 1 && (
+          <View style={[styles.tagWrap, { marginTop: 10 }]}>
+            {topicReports.slice(0, 6).map((r) => {
+              const active = activeReport?.id === r.id;
+              return (
+                <Pressable
+                  key={r.id}
+                  onPress={() => setSelectedReportId(r.id)}
+                  style={[
+                    styles.pill,
+                    {
+                      backgroundColor: active ? palette.accentSoft : palette.bgApp,
+                      borderColor: active ? palette.accent : palette.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: active ? '600' : '400',
+                      color: active ? palette.accentText : palette.textSecondary,
+                    }}
+                  >
+                    {r.periodKey}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        {activeReport ? (
           <View
             style={[
               styles.reportBox,
               { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
             ]}
           >
-            <Text style={[styles.reportMeta, { color: palette.textTertiary }]}>
-              {latestReport.periodKey} · {latestReport.modelName ?? 'AI'}
-            </Text>
+            <View style={styles.cardHeader}>
+              <Text style={[styles.reportMeta, { color: palette.textTertiary, marginBottom: 0 }]}>
+                {activeReport.periodKey} · {activeReport.modelName ?? 'AI'}
+              </Text>
+              <Pressable
+                onPress={handleExportReport}
+                style={[styles.smallBtn, { backgroundColor: palette.bgSurface }]}
+              >
+                <Text style={{ fontSize: 11, color: palette.textSecondary }}>
+                  {reportNotice ?? '导出'}
+                </Text>
+              </Pressable>
+            </View>
             <Text style={[styles.reportBody, { color: palette.textPrimary }]}>
-              {latestReport.markdownContent}
+              {activeReport.markdownContent}
             </Text>
           </View>
         ) : (

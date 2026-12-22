@@ -11,7 +11,11 @@ import type {
   ReportPeriodType,
   SyncEnvelope,
 } from '@/db/types';
-import { AnalysisService, type AiClientConfig } from '@/domain/ai/llmClient';
+import {
+  AnalysisService,
+  OpenAICompatibleClient,
+  type AiClientConfig,
+} from '@/domain/ai/llmClient';
 import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { WeatherBaselineService } from '@/domain/context/baselineService';
 import { DEFAULT_CITY_KEY, getPresetCity } from '@/domain/context/cities';
@@ -119,6 +123,7 @@ interface AppContextValue {
     patch: Partial<Pick<ReminderRule, 'enabled' | 'strategy' | 'triggerTimeHhmm'>>
   ) => Promise<void>;
   saveAiConfig: (next: AiClientConfig) => Promise<void>;
+  testAiConnection: (override?: AiClientConfig) => Promise<void>;
   saveWebDavConfig: (next: WebDavConfig) => Promise<void>;
   testWebDavConnection: (override?: WebDavConfig) => Promise<void>;
   syncNow: (override?: WebDavConfig) => Promise<SyncRunSummary>;
@@ -487,6 +492,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAiConfigState(cleaned);
   }, []);
 
+  const testAiConnection = useCallback(
+    async (override?: AiClientConfig) => {
+      const cfg = override ?? aiConfig;
+      const client = new OpenAICompatibleClient();
+      await client.testConnection(cfg);
+    },
+    [aiConfig]
+  );
+
   const saveWebDavConfig = useCallback(async (next: WebDavConfig) => {
     const store = storeRef.current;
     if (!store) return;
@@ -637,6 +651,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setThemePreference,
         updateReminderRule,
         saveAiConfig,
+        testAiConnection,
         saveWebDavConfig,
         testWebDavConnection,
         syncNow,

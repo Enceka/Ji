@@ -12,7 +12,7 @@ Status: implemented
 
 1. **总契约**：根目录 `AGENTS.md` 明确定义非平凡改动判定红线、四态目录（`proposed` / `implemented` / `rejected` / `archived`）、六类固定白名单（`feature` / `bug-fix` / `simplification` / `architecture` / `process` / `testing`）及同提交纪律。
 2. **目录即状态**：笔记统一存放在 `.agents/notes/{status}/{class}/yyyy-mm-dd-{slug}.md`，不设全局 `INDEX.md`，避免多人或多分支并行时索引文件反复冲突。
-3. **机械门禁与归档脚本**：`scripts/notes/verify-notes.mjs` 与 `scripts/notes/archive-note.mjs` 仅使用 Node.js 内置模块运行（`npm run verify-notes` / `npm run archive-note`），强制检查目录白名单、文件命名、必备小节、Alternatives 实质内容、`implemented/` 禁止计划态标题、相对死链以及 `archived/manifest.json` 的 SHA-256 只增不改封印。
+3. **机械门禁、归档脚本与 CI 自动校验**：`scripts/notes/verify-notes.mjs` 与 `scripts/notes/archive-note.mjs` 仅使用 Node.js 内置模块运行（`npm run verify-notes` / `npm run archive-note`），强制检查目录白名单、文件命名、必备小节、Alternatives 实质内容、`implemented/` 禁止计划态标题、相对死链以及 `archived/manifest.json` 的 SHA-256 只增不改封印；同时 `.github/workflows/ci.yml` 在每次 `push`/`pull_request` 自动串行执行 `verify-notes`、`typecheck`、`test` 与 Web 导出构建。不引入静态决策看板生成器，保持治理工具链极简。
 
 ## Alternatives considered
 
@@ -22,7 +22,7 @@ Status: implemented
 ## Consequences
 
 - **收益**：零第三方依赖即可运行全部门禁；决策与代码同仓演进，新会话可通过 `AGENTS.md` 与 `.agents/notes/` 快速还原系统约束。
-- **代价与触发重访信号**：需要维护本地 `scripts/notes/` 脚本本身；若未来团队扩大并明确需要可视化 Web 决策看板时，可在 `scripts/notes/` 增量补齐单文件静态 HTML 生成器，无需改动现有笔记格式。
+- **代价与触发重访信号**：需要维护本地 `scripts/notes/` 脚本与 `.github/workflows/ci.yml`；决策检索直接依赖编辑器搜索与目录结构，若未来决策篇数突破百篇且维护人数增多，再按需评估只读检索工具。
 
 ## Verification
 

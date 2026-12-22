@@ -9,6 +9,7 @@ import { uuidv7 } from '@/db/uuidv7';
 import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import type { HttpResponseLike } from '@/domain/context/types';
 import { buildAnalysisDigest, type AnalysisDigest } from './digestBuilder';
+import { isLocalEndpoint } from './presets';
 import { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt } from './promptTemplates';
 
 export interface AiClientConfig {
@@ -46,21 +47,54 @@ export class AiAnalysisError extends Error {
   }
 }
 
+export function formatReportAsMarkdown(report: AnalysisReport, topicName: string): string {
+  const created = new Date(report.createdAt);
+  const dateLabel = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`;
+  return [
+    `# ${topicName} · ${report.periodKey} 总结`,
+    '',
+    `- 生成日期：${dateLabel}`,
+    `- 模型：${report.modelName ?? 'AI'}`,
+    '',
+    report.markdownContent.trim(),
+    '',
+  ].join('\n');
+}
+
 export class OpenAICompatibleClient {
   constructor(private readonly fetcher: PostFetcher = defaultPostFetcher) {}
 
-  async generateInsight(config: AiClientConfig, digest: AnalysisDigest): Promise<string> {
+  private resolveRequestConfig(config: AiClientConfig): {
+    endpoint: string;
+    model: string;
+    authToken: string;
+  } {
     const baseUrl = config.baseUrl.trim().replace(/\/+$/, '');
     const apiKey = config.apiKey.trim();
     const model = config.model.trim();
 
     if (!baseUrl) throw new AiAnalysisError('请先填写模型接口地址');
     if (!model) throw new AiAnalysisError('请先填写模型名称');
-    if (!apiKey) throw new AiAnalysisError('请先在设置中填写 API 密钥');
+    if (!apiKey && !isLocalEndpoint(baseUrl)) {
+      throw new AiAnalysisError('请先在设置中填写 API 密钥');
+    }
 
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
       : `${baseUrl}/chat/completions`;
+
+    return {
+      endpoint,
+      model,
+      authToken: apiKey || 'local-ollama',
+    };
+  }
+
+  private async postChat(
+    config: AiClientConfig,
+    body: Record<string, unknown>
+  ): Promise<ChatCompletionPayload> {
+    const { endpoint, authToken } = this.resolveRequestConfig(config);
 
     let response: HttpResponseLike;
     try {
@@ -68,16 +102,9 @@ export class OpenAICompatibleClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0.3,
-          messages: [
-            { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
-            { role: 'user', content: buildAnalysisUserPrompt(digest) },
-          ],
-        }),
+        body: JSON.stringify(body),
       });
     } catch {
       throw new AiAnalysisError('网络连接失败，请检查接口地址或网络状态');
@@ -101,6 +128,34 @@ export class OpenAICompatibleClient {
       const detail = payload.error?.message ? `：${payload.error.message}` : '';
       throw new AiAnalysisError(`接口请求失败（${response.status}）${detail}`);
     }
+
+    return payload;
+  }
+
+  async testConnection(config: AiClientConfig): Promise<void> {
+    const { model } = this.resolveRequestConfig(config);
+    const payload = await this.postChat(config, {
+      model,
+      max_tokens: 4,
+      temperature: 0,
+      messages: [{ role: 'user', content: 'ok' }],
+    });
+    const content = payload.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') {
+      throw new AiAnalysisError('连接已到达，但响应格式不兼容 OpenAI 协议');
+    }
+  }
+
+  async generateInsight(config: AiClientConfig, digest: AnalysisDigest): Promise<string> {
+    const { model } = this.resolveRequestConfig(config);
+    const payload = await this.postChat(config, {
+      model,
+      temperature: 0.3,
+      messages: [
+        { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
+        { role: 'user', content: buildAnalysisUserPrompt(digest) },
+      ],
+    });
 
     const content = payload.choices?.[0]?.message?.content?.trim();
     if (!content) {

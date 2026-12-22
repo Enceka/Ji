@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { PageContainer } from '@/components/PageContainer';
 import { TopicManageModal } from '@/components/TopicManageModal';
+import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
 import { getPresetCity, PRESET_CITIES } from '@/domain/context/cities';
 import { useAppData } from '@/state/AppContext';
 import { useTheme } from '@/theme/ThemeContext';
@@ -43,6 +44,7 @@ export default function SettingsScreen() {
     setAutoWeatherEnabled,
     updateReminderRule,
     saveAiConfig,
+    testAiConnection,
     saveWebDavConfig,
     testWebDavConnection,
     syncNow,
@@ -62,6 +64,7 @@ export default function SettingsScreen() {
   const [apiBaseUrl, setApiBaseUrl] = useState(aiConfig.baseUrl);
   const [modelName, setModelName] = useState(aiConfig.model);
   const [apiKey, setApiKey] = useState(aiConfig.apiKey);
+  const [testingAi, setTestingAi] = useState(false);
 
   const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
   const [davUser, setDavUser] = useState(webdavConfig.username);
@@ -132,6 +135,23 @@ export default function SettingsScreen() {
       apiKey,
     });
     flashStatus('AI 配置已保存');
+  };
+
+  const handleTestAi = async () => {
+    if (testingAi) return;
+    setTestingAi(true);
+    try {
+      await testAiConnection({
+        baseUrl: apiBaseUrl,
+        model: modelName,
+        apiKey,
+      });
+      flashStatus('模型连接成功');
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : '连接失败');
+    } finally {
+      setTestingAi(false);
+    }
   };
 
   const handleExportJson = async () => {
@@ -428,12 +448,62 @@ export default function SettingsScreen() {
           <Text style={[styles.sectionTitle, { color: palette.textTertiary, marginBottom: 0 }]}>
             AI 分析
           </Text>
-          <Pressable
-            onPress={() => void handleSaveAi()}
-            style={[styles.statusPill, { backgroundColor: palette.accentSoft }]}
-          >
-            <Text style={{ fontSize: 11, fontWeight: '600', color: palette.accentText }}>保存</Text>
-          </Pressable>
+          <View style={styles.syncActions}>
+            <Pressable
+              disabled={testingAi}
+              onPress={() => void handleTestAi()}
+              style={[
+                styles.ghostBtn,
+                {
+                  backgroundColor: palette.bgSurface,
+                  borderColor: palette.borderSubtle,
+                  opacity: testingAi ? 0.5 : 1,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11, color: palette.textSecondary }}>
+                {testingAi ? '测试中…' : '测试连接'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSaveAi()}
+              style={[styles.statusPill, { backgroundColor: palette.accentSoft }]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '600', color: palette.accentText }}>保存</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={[styles.cityGrid, { paddingTop: 0, marginBottom: 12 }]}>
+          {AI_PROVIDER_PRESETS.map((preset) => {
+            const active = apiBaseUrl.trim() === preset.baseUrl;
+            return (
+              <Pressable
+                key={preset.key}
+                onPress={() => {
+                  setApiBaseUrl(preset.baseUrl);
+                  setModelName(preset.model);
+                }}
+                style={[
+                  styles.cityChip,
+                  {
+                    backgroundColor: active ? palette.accentSoft : palette.bgApp,
+                    borderColor: active ? palette.accent : palette.borderSubtle,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: active ? '600' : '400',
+                    color: active ? palette.accentText : palette.textSecondary,
+                  }}
+                >
+                  {preset.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={styles.fieldGroup}>

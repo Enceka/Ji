@@ -1,6 +1,6 @@
 {
   "name": "ji-app",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "记 (Ji) — 轻量跨平台统一风格的个人记录与规律发现应用",
   "main": "expo-router/entry",

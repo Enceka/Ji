@@ -6,6 +6,7 @@ import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
 import {
   AiAnalysisError,
   AnalysisService,
+  formatReportAsMarkdown,
   OpenAICompatibleClient,
   type PostFetcher,
 } from '@/domain/ai/llmClient';
@@ -180,6 +181,35 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
     expect(report.markdownContent).toContain('主要规律');
     const storedReports = await store.listReports(topic.id);
     expect(storedReports).toHaveLength(1);
+
+    const exportedMd = formatReportAsMarkdown(report, topic.name);
+    expect(exportedMd).toContain('# 鼻炎鼻塞 · 2026 总结');
+    expect(exportedMd).toContain('deepseek-chat');
+
+    // Local Ollama testConnection succeeds without an API key
+    const ollamaClient = new OpenAICompatibleClient(async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return { choices: [{ message: { content: 'ok' } }] };
+      },
+    }));
+    await expect(
+      ollamaClient.testConnection({
+        baseUrl: 'http://localhost:11434/v1',
+        apiKey: '',
+        model: 'qwen2.5',
+      })
+    ).resolves.toBeUndefined();
+
+    // Remote endpoint without API key fails before network call
+    await expect(
+      ollamaClient.testConnection({
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: '',
+        model: 'deepseek-chat',
+      })
+    ).rejects.toThrow('API 密钥');
 
     // 401 unauthorized
     const authFailClient = new OpenAICompatibleClient(async () => ({

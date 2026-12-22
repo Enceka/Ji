@@ -1,0 +1,10 @@
+{
+  "name": "记",
+  "short_name": "记",
+  "description": "轻量记录与规律发现",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#F7F5F0",
+  "background_color": "#F7F5F0"
+}
