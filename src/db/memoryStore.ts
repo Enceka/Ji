@@ -11,7 +11,7 @@ import type {
 } from './types';
 import { uuidv7 } from './uuidv7';
 
-interface PersistedState {
+export interface MemoryPersistedState {
   meta: Record<string, string>;
   topics: Record<string, EventTopic>;
   entries: Record<string, EventEntry>;
@@ -23,12 +23,12 @@ interface PersistedState {
 const DEFAULT_STORAGE_KEY = 'ji_app_store_v1';
 
 /**
- * Web 端及纯内存 Sync-Ready 存储实现：
+ * 纯内存 / localStorage Sync-Ready 存储实现：
  * - 实现与 SqliteStore 100% 一致的 UUIDv7、软删除墓碑、LWW 合并与 SyncEnvelope 语义；
- * - Web 端通过 localStorage 持久化，避免 wa-sqlite 对 COOP/COEP 响应头的强依赖，确保任何静态托管与 Safari/Chrome 开箱即用。
+ * - 可作为 IndexedDbStore 的内存执行引擎，亦可用于纯内存单测。
  */
 export class MemoryStore implements JiStore {
-  private state: PersistedState = {
+  private state: MemoryPersistedState = {
     meta: {},
     topics: {},
     entries: {},
@@ -40,12 +40,13 @@ export class MemoryStore implements JiStore {
 
   constructor(private readonly storageKey: string | null = DEFAULT_STORAGE_KEY) {}
 
-  private loadFromBrowser(): void {
-    if (!this.storageKey || typeof globalThis.localStorage === 'undefined') return;
+  exportSerializedState(): string {
+    return JSON.stringify(this.state);
+  }
+
+  hydrateSerializedState(raw: string): void {
     try {
-      const raw = globalThis.localStorage.getItem(this.storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const parsed = JSON.parse(raw) as Partial<MemoryPersistedState>;
       this.state = {
         meta: parsed.meta ?? {},
         topics: parsed.topics ?? {},
@@ -54,6 +55,17 @@ export class MemoryStore implements JiStore {
         reminders: parsed.reminders ?? {},
         reports: parsed.reports ?? {},
       };
+    } catch {
+      // Ignore malformed state
+    }
+  }
+
+  private loadFromBrowser(): void {
+    if (!this.storageKey || typeof globalThis.localStorage === 'undefined') return;
+    try {
+      const raw = globalThis.localStorage.getItem(this.storageKey);
+      if (!raw) return;
+      this.hydrateSerializedState(raw);
     } catch {
       // Ignore corrupted localStorage and start fresh
     }

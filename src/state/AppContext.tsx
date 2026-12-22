@@ -30,9 +30,16 @@ import {
   type UpdateTopicInput,
 } from '@/domain/recording/recordingService';
 import { ReminderService } from '@/domain/reminders/reminderService';
+import { SyncEngine, type SyncRunSummary } from '@/domain/sync/syncEngine';
+import { WebDavSyncAdapter, type WebDavConfig } from '@/domain/sync/webdavAdapter';
 import { createPlatformLocationResolver } from '@/platform/location';
 import { createPlatformNotificationScheduler } from '@/platform/notifications';
-import { loadSecretApiKey, saveSecretApiKey } from '@/platform/secureConfig';
+import {
+  loadSecret,
+  loadSecretApiKey,
+  saveSecret,
+  saveSecretApiKey,
+} from '@/platform/secureConfig';
 import type { ThemePreference } from '@/theme/tokens';
 
 interface YesterdayPrompt {
@@ -46,6 +53,16 @@ const DEFAULT_AI_CONFIG: AiClientConfig = {
   model: 'deepseek-chat',
   apiKey: '',
 };
+
+const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
+  endpointUrl: '',
+  username: '',
+  password: '',
+  passphrase: '',
+};
+
+const WEBDAV_PASSWORD_SECRET = 'ji_webdav_password';
+const WEBDAV_PASSPHRASE_SECRET = 'ji_webdav_passphrase';
 
 function toOverrideLocation(cityKey?: string | null): ResolvedLocation | undefined {
   if (!cityKey) return undefined;
@@ -72,6 +89,9 @@ interface AppContextValue {
   themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
   aiConfig: AiClientConfig;
+  webdavConfig: WebDavConfig;
+  lastSyncAt: number | null;
+  syncing: boolean;
   enrichingEntryIds: Record<string, boolean>;
   refresh: () => Promise<void>;
   recordEvent: (input: RecordEventInput & { overrideCityKey?: string | null }) => Promise<void>;
@@ -93,6 +113,9 @@ interface AppContextValue {
     patch: Partial<Pick<ReminderRule, 'enabled' | 'strategy' | 'triggerTimeHhmm'>>
   ) => Promise<void>;
   saveAiConfig: (next: AiClientConfig) => Promise<void>;
+  saveWebDavConfig: (next: WebDavConfig) => Promise<void>;
+  testWebDavConnection: (override?: WebDavConfig) => Promise<void>;
+  syncNow: (override?: WebDavConfig) => Promise<SyncRunSummary>;
   generateAiReport: (params: {
     topicId: string;
     topicName: string;
@@ -126,6 +149,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
   const [aiConfig, setAiConfigState] = useState<AiClientConfig>(DEFAULT_AI_CONFIG);
+  const [webdavConfig, setWebdavConfigState] = useState<WebDavConfig>(DEFAULT_WEBDAV_CONFIG);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [enrichingEntryIds, setEnrichingEntryIds] = useState<Record<string, boolean>>({});
 
   const loadSnapshot = useCallback(async () => {
@@ -167,15 +193,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const [savedCity, savedAutoWeather, savedTheme, savedBaseUrl, savedModel, savedApiKey] =
-      await Promise.all([
-        store.getMeta('default_city_key'),
-        store.getMeta('auto_weather_enabled'),
-        store.getMeta('theme_preference'),
-        store.getMeta('ai_base_url'),
-        store.getMeta('ai_model'),
-        loadSecretApiKey(),
-      ]);
+    const [
+      savedCity,
+      savedAutoWeather,
+      savedTheme,
+      savedBaseUrl,
+      savedModel,
+      savedApiKey,
+      savedDavUrl,
+      savedDavUser,
+      savedDavPass,
+      savedDavPhrase,
+      savedLastSyncAt,
+    ] = await Promise.all([
+      store.getMeta('default_city_key'),
+      store.getMeta('auto_weather_enabled'),
+      store.getMeta('theme_preference'),
+      store.getMeta('ai_base_url'),
+      store.getMeta('ai_model'),
+      loadSecretApiKey(),
+      store.getMeta('webdav_endpoint_url'),
+      store.getMeta('webdav_username'),
+      loadSecret(WEBDAV_PASSWORD_SECRET),
+      loadSecret(WEBDAV_PASSPHRASE_SECRET),
+      store.getMeta('last_sync_at'),
+    ]);
 
     setAllTopics(everyTopic);
     setTopics(activeTopics);
@@ -194,6 +236,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       model: savedModel ?? DEFAULT_AI_CONFIG.model,
       apiKey: savedApiKey,
     });
+    setWebdavConfigState({
+      endpointUrl: savedDavUrl ?? '',
+      username: savedDavUser ?? '',
+      password: savedDavPass,
+      passphrase: savedDavPhrase,
+    });
+    const parsedSyncAt = savedLastSyncAt ? Number(savedLastSyncAt) : null;
+    setLastSyncAt(parsedSyncAt && Number.isFinite(parsedSyncAt) ? parsedSyncAt : null);
   }, []);
 
   const triggerEnrichmentAsync = useCallback(
@@ -422,6 +472,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAiConfigState(cleaned);
   }, []);
 
+  const saveWebDavConfig = useCallback(async (next: WebDavConfig) => {
+    const store = storeRef.current;
+    if (!store) return;
+    const cleaned: WebDavConfig = {
+      endpointUrl: next.endpointUrl.trim(),
+      username: next.username.trim(),
+      password: next.password,
+      passphrase: next.passphrase?.trim() ?? '',
+    };
+    await Promise.all([
+      store.setMeta('webdav_endpoint_url', cleaned.endpointUrl),
+      store.setMeta('webdav_username', cleaned.username),
+      saveSecret(WEBDAV_PASSWORD_SECRET, cleaned.password),
+      saveSecret(WEBDAV_PASSPHRASE_SECRET, cleaned.passphrase ?? ''),
+    ]);
+    setWebdavConfigState(cleaned);
+  }, []);
+
+  const testWebDavConnection = useCallback(
+    async (override?: WebDavConfig) => {
+      const cfg = override ?? webdavConfig;
+      const adapter = new WebDavSyncAdapter(cfg);
+      await adapter.testConnection();
+    },
+    [webdavConfig]
+  );
+
+  const syncNow = useCallback(
+    async (override?: WebDavConfig): Promise<SyncRunSummary> => {
+      const store = storeRef.current;
+      if (!store) throw new Error('存储尚未就绪');
+      const cfg = override ?? webdavConfig;
+      setSyncing(true);
+      try {
+        const engine = new SyncEngine(store);
+        const adapter = new WebDavSyncAdapter(cfg);
+        const summary = await engine.sync(adapter);
+        await loadSnapshot();
+        return summary;
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [webdavConfig, loadSnapshot]
+  );
+
   const generateAiReport = useCallback(
     async (params: {
       topicId: string;
@@ -479,6 +575,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         themePreference,
         reminderRule,
         aiConfig,
+        webdavConfig,
+        lastSyncAt,
+        syncing,
         enrichingEntryIds,
         refresh,
         recordEvent,
@@ -493,6 +592,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setThemePreference,
         updateReminderRule,
         saveAiConfig,
+        saveWebDavConfig,
+        testWebDavConnection,
+        syncNow,
         generateAiReport,
         exportBackupEnvelope,
         importBackupJson,

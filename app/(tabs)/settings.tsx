@@ -34,12 +34,18 @@ export default function SettingsScreen() {
     autoWeatherEnabled,
     reminderRule,
     aiConfig,
+    webdavConfig,
+    lastSyncAt,
+    syncing,
     createTopic,
     updateTopic,
     setDefaultCityKey,
     setAutoWeatherEnabled,
     updateReminderRule,
     saveAiConfig,
+    saveWebDavConfig,
+    testWebDavConnection,
+    syncNow,
     exportBackupEnvelope,
     importBackupJson,
     exportCsvText,
@@ -50,11 +56,19 @@ export default function SettingsScreen() {
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
   const [manageTopicsOpen, setManageTopicsOpen] = useState(false);
   const [importBoxOpen, setImportBoxOpen] = useState(false);
+  const [syncBoxOpen, setSyncBoxOpen] = useState(false);
   const [importText, setImportText] = useState('');
 
   const [apiBaseUrl, setApiBaseUrl] = useState(aiConfig.baseUrl);
   const [modelName, setModelName] = useState(aiConfig.model);
   const [apiKey, setApiKey] = useState(aiConfig.apiKey);
+
+  const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
+  const [davUser, setDavUser] = useState(webdavConfig.username);
+  const [davPass, setDavPass] = useState(webdavConfig.password);
+  const [davPhrase, setDavPhrase] = useState(webdavConfig.passphrase ?? '');
+  const [testingDav, setTestingDav] = useState(false);
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,6 +76,13 @@ export default function SettingsScreen() {
     setModelName(aiConfig.model);
     setApiKey(aiConfig.apiKey);
   }, [aiConfig]);
+
+  useEffect(() => {
+    setDavUrl(webdavConfig.endpointUrl);
+    setDavUser(webdavConfig.username);
+    setDavPass(webdavConfig.password);
+    setDavPhrase(webdavConfig.passphrase ?? '');
+  }, [webdavConfig]);
 
   const flashStatus = (msg: string) => {
     setStatusMessage(msg);
@@ -142,6 +163,63 @@ export default function SettingsScreen() {
       flashStatus(`已合并 ${res.entriesMerged} 条记录、${res.topicsMerged} 个事件`);
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : '导入失败');
+    }
+  };
+
+  const formatLastSync = (ts: number | null): string => {
+    if (!ts) return '支持 WebDAV（坚果云 / Nextcloud / NAS）';
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `上次同步 ${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+  };
+
+  const handleSaveDav = async () => {
+    await saveWebDavConfig({
+      endpointUrl: davUrl,
+      username: davUser,
+      password: davPass,
+      passphrase: davPhrase,
+    });
+    flashStatus('同步配置已保存');
+  };
+
+  const handleTestDav = async () => {
+    if (testingDav) return;
+    setTestingDav(true);
+    try {
+      await testWebDavConnection({
+        endpointUrl: davUrl,
+        username: davUser,
+        password: davPass,
+        passphrase: davPhrase,
+      });
+      flashStatus('连接成功');
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : '连接失败');
+    } finally {
+      setTestingDav(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (syncing) return;
+    const cfg = {
+      endpointUrl: davUrl,
+      username: davUser,
+      password: davPass,
+      passphrase: davPhrase,
+    };
+    try {
+      await saveWebDavConfig(cfg);
+      const summary = await syncNow(cfg);
+      flashStatus(
+        summary.merged.entriesMerged > 0
+          ? `同步完成，合并 ${summary.merged.entriesMerged} 条记录`
+          : '同步完成，已是最新'
+      );
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : '同步失败');
     }
   };
 
@@ -511,13 +589,153 @@ export default function SettingsScreen() {
           <View style={styles.rowInfo}>
             <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>多端同步</Text>
             <Text style={[styles.rowDesc, { color: palette.textTertiary }]}>
-              后续支持 iCloud、WebDAV 等方式
+              {formatLastSync(lastSyncAt)}
             </Text>
           </View>
-          <View style={[styles.statusPill, { backgroundColor: palette.bgSubtle }]}>
-            <Text style={{ fontSize: 11, color: palette.textSecondary }}>即将支持</Text>
+          <View style={styles.syncActions}>
+            {davUrl.trim().length > 0 && (
+              <Pressable
+                disabled={syncing}
+                onPress={() => void handleSyncNow()}
+                style={[
+                  styles.statusPill,
+                  { backgroundColor: palette.accentSoft, opacity: syncing ? 0.5 : 1 },
+                ]}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '600', color: palette.accentText }}>
+                  {syncing ? '同步中…' : '立即同步'}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => setSyncBoxOpen((v) => !v)}
+              style={[
+                styles.ghostBtn,
+                { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+              ]}
+            >
+              <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+                {syncBoxOpen ? '收起' : '配置'}
+              </Text>
+            </Pressable>
           </View>
         </View>
+
+        {syncBoxOpen && (
+          <View style={styles.syncForm}>
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>WebDAV 地址</Text>
+              <TextInput
+                value={davUrl}
+                onChangeText={setDavUrl}
+                placeholder="https://dav.jianguoyun.com/dav/Ji"
+                placeholderTextColor={palette.textTertiary}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.bgApp,
+                    borderColor: palette.borderSubtle,
+                    color: palette.textPrimary,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={[styles.twoCol, isWide && styles.twoColWide]}>
+              <View style={[styles.fieldGroup, isWide && styles.flexOne]}>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>账号</Text>
+                <TextInput
+                  value={davUser}
+                  onChangeText={setDavUser}
+                  placeholder="用户名或邮箱"
+                  placeholderTextColor={palette.textTertiary}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: palette.bgApp,
+                      borderColor: palette.borderSubtle,
+                      color: palette.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={[styles.fieldGroup, isWide && styles.flexOne]}>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>应用密码</Text>
+                <TextInput
+                  value={davPass}
+                  onChangeText={setDavPass}
+                  secureTextEntry
+                  placeholder="WebDAV 应用密码"
+                  placeholderTextColor={palette.textTertiary}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: palette.bgApp,
+                      borderColor: palette.borderSubtle,
+                      color: palette.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                加密口令（选填）
+              </Text>
+              <TextInput
+                value={davPhrase}
+                onChangeText={setDavPhrase}
+                secureTextEntry
+                placeholder="留空则明文同步；填写后云端仅存密文"
+                placeholderTextColor={palette.textTertiary}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.bgApp,
+                    borderColor: palette.borderSubtle,
+                    color: palette.textPrimary,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.syncFormBtns}>
+              <Pressable
+                disabled={testingDav}
+                onPress={() => void handleTestDav()}
+                style={[
+                  styles.ghostBtn,
+                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+                ]}
+              >
+                <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+                  {testingDav ? '测试中…' : '测试连接'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleSaveDav()}
+                style={[styles.statusPill, { backgroundColor: palette.accentSoft }]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: palette.accentText }}>
+                  保存
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={syncing}
+                onPress={() => void handleSyncNow()}
+                style={[
+                  styles.syncPrimaryBtn,
+                  { backgroundColor: palette.accent, opacity: syncing ? 0.5 : 1 },
+                ]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: '#FFFFFF' }}>
+                  {syncing ? '同步中…' : '立即同步'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
       <TopicManageModal
         visible={manageTopicsOpen}
@@ -659,5 +877,26 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     paddingVertical: 9,
     alignItems: 'center',
+  },
+  syncActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  syncForm: {
+    paddingTop: 10,
+  },
+  syncFormBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  syncPrimaryBtn: {
+    borderRadius: RADII.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginLeft: 'auto',
   },
 });

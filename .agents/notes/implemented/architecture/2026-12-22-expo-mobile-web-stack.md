@@ -13,7 +13,7 @@ Status: implemented
 1. **平台无关领域与存储契约（`src/db/`、`src/domain/`）**：纯 TypeScript 实现事件记录服务（`RecordingService`）、UUIDv7 生成、LWW 同步合并与 SQLite 迁移，严禁引入 React Native 或 DOM 依赖，在 Node.js（Vitest）单元测试中直接运行。
 2. **跨平台存储适配策略**：
    - **iOS / Android**：通过 `src/db/createStore.ts` + `src/db/expoSqliteExecutor.ts` 接入原生 `expo-sqlite`，执行 `src/db/migrations/001_initial.ts`；
-   - **Web 端**：通过 Metro 平台后缀隔离文件 `src/db/createStore.web.ts` 接入 `src/db/memoryStore.ts`（`localStorage` 持久化），彻底避免 `expo-sqlite` 的 `wa-sqlite.wasm` 被打包进 Web 产物及对 HTTP `COOP/COEP` 响应头的强依赖，保证静态导出在任意浏览器开箱即用；
+   - **Web 端**：通过 Metro 平台后缀隔离文件 `src/db/createStore.web.ts` 优先接入 `src/db/indexedDbStore.ts`（浏览器原生 `IndexedDB`，自动从旧 `localStorage` 无损迁移，隐私模式禁用时优雅回退至 `src/db/memoryStore.ts`），彻底避免 `expo-sqlite` 的 `wa-sqlite.wasm` 被打包进 Web 产物及对 HTTP `COOP/COEP` 响应头的强依赖，保证静态导出在任意浏览器开箱即用；
    - **Node 单元测试**：通过 `tests/helpers/nodeSqliteExecutor.ts` 接入 Node 内置 `node:sqlite`（`DatabaseSync(':memory:')`），零外部 C++ 编译即可真跑 `001_initial.ts` 全部 SQL 语句。
 3. **统一中文设计系统与响应式壳层（`src/theme/`、`app/(tabs)/_layout.tsx`）**：共享纸白浅色 / 墨灰深色双套 Token；窄屏（`< 768px`）渲染移动端底部 4-Tab 导航，宽屏（`>= 768px`）自动切换为 Web 左侧边栏 + 居中 760px 主画布。
 
@@ -26,7 +26,7 @@ Status: implemented
 ## Consequences
 
 - **收益**：单一 TypeScript 代码库同时交付移动端与 Web 端，领域层可脱离 UI 毫秒级单测，Web 静态构建不依赖特殊服务端响应头。
-- **代价与触发重访信号**：`SqliteStore` 与 `MemoryStore` 两份实现需保持 `JiStore` 契约同步（通过交叉合并单测兜底）；若未来 Web 端单用户数据量突破 5MB `localStorage` 限额，需将 `MemoryStore` 底层持久化切换为 `IndexedDB`。
+- **代价与触发重访信号**：`SqliteStore` 与 `IndexedDbStore`/`MemoryStore` 需保持 `JiStore` 契约同步（通过交叉合并单测兜底）；Web 端当前采用整包序列化写入 `IndexedDB`，若单用户记录突破数万条引发序列化延迟，再拆分为按表/按记录独立 `IDBObjectStore` 增量写入。
 
 ## Verification
 
