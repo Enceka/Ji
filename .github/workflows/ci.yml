@@ -41,3 +41,13 @@ jobs:
         run: npm test
       - name: Build lightweight Web PWA
         run: npm run build
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run JiCore Swift unit & conformance tests
+        run: swift test --package-path apps/ios/JiCore
+      - name: Build native SwiftUI iOS Simulator Release app
+        run: xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/ji-ios-derived" build

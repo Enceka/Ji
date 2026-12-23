@@ -1,0 +1,442 @@
+import Foundation
+import JiCore
+import Security
+import SwiftUI
+import UserNotifications
+
+public enum ThemePreference: String, CaseIterable {
+    case system
+    case light
+    case dark
+
+    public var label: String {
+        switch self {
+        case .system: return "跟随"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+public struct YesterdayPromptState: Equatable {
+    public var topic: EventTopic
+    public var yesterdayKey: String
+}
+
+private enum KeychainHelper {
+    private static let service = "app.ji.native.secrets"
+
+    static func save(_ value: String, account: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard !value.isEmpty else { return }
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+
+    static func load(account: String) -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data,
+              let str = String(data: data, encoding: .utf8)
+        else { return "" }
+        return str
+    }
+}
+
+@MainActor
+public final class JiAppState: ObservableObject {
+    @Published public var topics: [EventTopic] = []
+    @Published public var allTopics: [EventTopic] = []
+    @Published public var monthCounts: [String: Int] = [:]
+    @Published public var allEntries: [EntryWithContext] = []
+    @Published public var weatherBaselines: [DailyWeatherBaseline] = []
+    @Published public var reports: [AnalysisReport] = []
+    @Published public var yesterdayPrompt: YesterdayPromptState? = nil
+    @Published public var defaultCityKey: String = PresetCity.defaultKey
+    @Published public var autoWeatherEnabled: Bool = true
+    @Published public var themePreference: ThemePreference = .system
+    @Published public var reminderRule: ReminderRule? = nil
+    @Published public var aiConfig: AiClientConfig = AiClientConfig()
+    @Published public var webdavConfig: WebDavConfig = WebDavConfig()
+    @Published public var lastSyncAt: EpochMs? = nil
+    @Published public var enrichingEntryIds: Set<String> = []
+    @Published public var baselineSyncing: Bool = false
+    @Published public var syncing: Bool = false
+
+    private let store: SQLiteStore
+    private let weatherService = WeatherService()
+    private let aiClient = AiAnalysisClient()
+    private let webdavClient = WebDavSyncClient()
+
+    public init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dbPath = docs.appendingPathComponent("ji.sqlite3").path
+        self.store = (try? SQLiteStore(path: dbPath)) ?? (try! SQLiteStore(path: ":memory:"))
+        try? self.store.ensureDefaultTopics()
+        reload()
+    }
+
+    public func reload() {
+        let everyTopic = (try? store.listTopics(includeArchived: true)) ?? []
+        let activeTopics = everyTopic.filter { !$0.isArchived }
+        let entries = (try? store.listEntriesWithContext(limit: 5000)) ?? []
+        let savedReports = (try? store.listReports()) ?? []
+
+        let cal = Calendar(identifier: .gregorian)
+        let now = Date()
+        let comps = cal.dateComponents([.year, .month], from: now)
+        let monthStart = cal.date(from: DateComponents(year: comps.year, month: comps.month, day: 1))!
+        let monthStartMs = EpochMs((monthStart.timeIntervalSince1970 * 1000.0).rounded())
+
+        var counts: [String: Int] = [:]
+        for item in entries where item.entry.occurredAt >= monthStartMs {
+            counts[item.entry.topicId, default: 0] += 1
+        }
+
+        let cityKey = (try? store.getMeta("default_city_key")) ?? PresetCity.defaultKey
+        let autoWeather = ((try? store.getMeta("auto_weather_enabled")) ?? "1") != "0"
+        let themeRaw = (try? store.getMeta("theme_preference")) ?? "system"
+        let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
+        let savedModel = (try? store.getMeta("ai_model")) ?? "deepseek-chat"
+        let savedDavUrl = (try? store.getMeta("webdav_endpoint_url")) ?? ""
+        let savedDavUser = (try? store.getMeta("webdav_username")) ?? ""
+        let savedLastSync = (try? store.getMeta("last_sync_at")).flatMap { Int64($0) }
+
+        var prompt: YesterdayPromptState? = nil
+        var primaryRule: ReminderRule? = nil
+        if let primary = activeTopics.first {
+            let yMs = DateKeyFormatter.nowMs() - 86_400_000
+            let yKey = DateKeyFormatter.formatLocalDateKey(ms: yMs)
+            let dismissed = (try? store.getMeta("dismiss_backfill_\(primary.id)_\(yKey)")) == "1"
+            let loggedYesterday = entries.contains {
+                $0.entry.topicId == primary.id && DateKeyFormatter.formatLocalDateKey(ms: $0.entry.occurredAt) == yKey
+            }
+            if !dismissed && !loggedYesterday {
+                prompt = YesterdayPromptState(topic: primary, yesterdayKey: yKey)
+            }
+
+            let rules = (try? store.listReminderRules()) ?? []
+            if let hit = rules.first(where: { $0.topicId == primary.id }) {
+                primaryRule = hit
+            } else {
+                let nowMs = DateKeyFormatter.nowMs()
+                let devId = (try? store.getDeviceId()) ?? "dev-ios"
+                let created = ReminderRule(
+                    id: UUIDv7.generate(nowMs: nowMs),
+                    topicId: primary.id,
+                    enabled: true,
+                    strategy: .nextDayMorning,
+                    triggerTimeHhmm: "09:30",
+                    lookbackHours: 24,
+                    updatedAt: nowMs,
+                    deviceId: devId
+                )
+                try? store.upsertReminderRule(created)
+                primaryRule = created
+            }
+        }
+
+        self.allTopics = everyTopic
+        self.topics = activeTopics
+        self.monthCounts = counts
+        self.allEntries = entries
+        self.reports = savedReports
+        self.yesterdayPrompt = prompt
+        self.reminderRule = primaryRule
+        self.defaultCityKey = cityKey
+        self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: cityKey)) ?? []
+        self.autoWeatherEnabled = autoWeather
+        self.themePreference = ThemePreference(rawValue: themeRaw) ?? .system
+        self.aiConfig = AiClientConfig(
+            baseUrl: savedBaseUrl,
+            model: savedModel,
+            apiKey: KeychainHelper.load(account: "ai_api_key")
+        )
+        self.webdavConfig = WebDavConfig(
+            endpointUrl: savedDavUrl,
+            username: savedDavUser,
+            password: KeychainHelper.load(account: "webdav_password"),
+            passphrase: KeychainHelper.load(account: "webdav_passphrase")
+        )
+        self.lastSyncAt = savedLastSync
+    }
+
+    public func recordEvent(
+        topicId: String,
+        occurredAt: EpochMs,
+        isBackfill: Bool,
+        severity: Int,
+        tags: [String],
+        note: String,
+        overrideCityKey: String? = nil
+    ) {
+        let nowMs = DateKeyFormatter.nowMs()
+        let devId = (try? store.getDeviceId()) ?? "dev-ios"
+        let entry = EventEntry(
+            id: UUIDv7.generate(nowMs: nowMs),
+            topicId: topicId,
+            occurredAt: occurredAt,
+            recordedAt: nowMs,
+            isBackfill: isBackfill,
+            severity: severity,
+            tags: tags,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            enrichmentStatus: autoWeatherEnabled ? .pending : .done,
+            updatedAt: nowMs,
+            deviceId: devId,
+            syncVersion: 1
+        )
+        try? store.upsertEntry(entry)
+        reload()
+
+        if autoWeatherEnabled {
+            triggerEnrichment(entryId: entry.id, overrideCityKey: overrideCityKey)
+        }
+    }
+
+    public func updateEntry(
+        entryId: String,
+        occurredAt: EpochMs,
+        severity: Int,
+        tags: [String],
+        note: String,
+        refetchWeather: Bool,
+        overrideCityKey: String? = nil
+    ) {
+        guard var entry = try? store.getEntryById(entryId) else { return }
+        entry.occurredAt = occurredAt
+        entry.severity = severity
+        entry.tags = tags
+        entry.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.updatedAt = DateKeyFormatter.nowMs()
+        entry.syncVersion += 1
+        try? store.upsertEntry(entry)
+        reload()
+
+        if refetchWeather && autoWeatherEnabled {
+            triggerEnrichment(entryId: entryId, overrideCityKey: overrideCityKey)
+        }
+    }
+
+    public func deleteEntry(_ entryId: String) {
+        try? store.softDeleteEntry(entryId)
+        reload()
+    }
+
+    public func triggerEnrichment(entryId: String, overrideCityKey: String? = nil) {
+        let city = PresetCity.lookup(overrideCityKey ?? defaultCityKey)
+        let loc = ResolvedLocation.fromCity(city)
+        enrichingEntryIds.insert(entryId)
+        Task {
+            _ = await weatherService.enrichEntry(store: store, entryId: entryId, location: loc)
+            await MainActor.run {
+                self.enrichingEntryIds.remove(entryId)
+                self.reload()
+            }
+        }
+    }
+
+    public func dismissYesterdayPrompt() {
+        guard let prompt = yesterdayPrompt else { return }
+        try? store.setMeta("dismiss_backfill_\(prompt.topic.id)_\(prompt.yesterdayKey)", value: "1")
+        reload()
+    }
+
+    public func createTopic(name: String, icon: String, severityScale: Int, quickTags: [String]) {
+        let nowMs = DateKeyFormatter.nowMs()
+        let devId = (try? store.getDeviceId()) ?? "dev-ios"
+        let topic = EventTopic(
+            id: UUIDv7.generate(nowMs: nowMs),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            icon: icon,
+            severityScale: severityScale,
+            quickTags: quickTags,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            deviceId: devId
+        )
+        try? store.upsertTopic(topic)
+        reload()
+    }
+
+    public func updateTopic(_ topic: EventTopic, name: String? = nil, icon: String? = nil, severityScale: Int? = nil, quickTags: [String]? = nil, isArchived: Bool? = nil) {
+        var next = topic
+        if let name { next.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let icon { next.icon = icon }
+        if let severityScale { next.severityScale = severityScale }
+        if let quickTags { next.quickTags = quickTags }
+        if let isArchived { next.isArchived = isArchived }
+        next.updatedAt = DateKeyFormatter.nowMs()
+        next.syncVersion += 1
+        try? store.upsertTopic(next)
+        reload()
+    }
+
+    public func setDefaultCity(_ key: String) {
+        try? store.setMeta("default_city_key", value: key)
+        reload()
+    }
+
+    public func setAutoWeather(_ enabled: Bool) {
+        try? store.setMeta("auto_weather_enabled", value: enabled ? "1" : "0")
+        reload()
+    }
+
+    public func setTheme(_ pref: ThemePreference) {
+        try? store.setMeta("theme_preference", value: pref.rawValue)
+        themePreference = pref
+    }
+
+    public func cycleReminderRule() {
+        guard var rule = reminderRule else { return }
+        if !rule.enabled {
+            rule.enabled = true
+            rule.strategy = .nextDayMorning
+            rule.triggerTimeHhmm = "09:30"
+        } else if rule.strategy == .nextDayMorning {
+            rule.strategy = .sameDayEvening
+            rule.triggerTimeHhmm = "21:00"
+        } else {
+            rule.enabled = false
+        }
+        rule.updatedAt = DateKeyFormatter.nowMs()
+        rule.syncVersion += 1
+        try? store.upsertReminderRule(rule)
+        reload()
+        scheduleLocalNotificationIfAuthorized(rule: rule)
+    }
+
+    private func scheduleLocalNotificationIfAuthorized(rule: ReminderRule) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["ji-gentle-reminder"])
+        guard rule.enabled else { return }
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let parts = rule.triggerTimeHhmm.split(separator: ":").compactMap { Int($0) }
+            var dc = DateComponents()
+            dc.hour = parts.first ?? 9
+            dc.minute = parts.count > 1 ? parts[1] : 30
+            let content = UNMutableNotificationContent()
+            content.title = "记"
+            content.body = rule.strategy == .nextDayMorning ? "昨天有需要补记的事件吗？" : "睡前顺手记一下今天吧"
+            let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
+            center.add(UNNotificationRequest(identifier: "ji-gentle-reminder", content: content, trigger: trigger))
+        }
+    }
+
+    public func saveAiConfig(_ config: AiClientConfig) {
+        try? store.setMeta("ai_base_url", value: config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines))
+        try? store.setMeta("ai_model", value: config.model.trimmingCharacters(in: .whitespacesAndNewlines))
+        KeychainHelper.save(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "ai_api_key")
+        reload()
+    }
+
+    public func testAiConnection(_ config: AiClientConfig) async throws {
+        try await aiClient.testConnection(config: config)
+    }
+
+    public func saveWebDavConfig(_ config: WebDavConfig) {
+        try? store.setMeta("webdav_endpoint_url", value: config.endpointUrl.trimmingCharacters(in: .whitespacesAndNewlines))
+        try? store.setMeta("webdav_username", value: config.username.trimmingCharacters(in: .whitespacesAndNewlines))
+        KeychainHelper.save(config.password, account: "webdav_password")
+        KeychainHelper.save(config.passphrase.trimmingCharacters(in: .whitespacesAndNewlines), account: "webdav_passphrase")
+        reload()
+    }
+
+    public func testWebDavConnection(_ config: WebDavConfig) async throws {
+        try await webdavClient.testConnection(config: config)
+    }
+
+    public func syncNow(_ config: WebDavConfig) async throws -> SyncRunSummary {
+        syncing = true
+        defer { syncing = false }
+        let res = try await webdavClient.sync(store: store, config: config)
+        reload()
+        return res
+    }
+
+    public func syncWeatherBaseline(daysBack: Int = 180) async throws -> Int {
+        baselineSyncing = true
+        defer { baselineSyncing = false }
+        let total = try await weatherService.syncWeatherBaseline(store: store, cityKey: defaultCityKey, daysBack: daysBack)
+        reload()
+        return total
+    }
+
+    public func generateAiReport(
+        topic: EventTopic,
+        periodType: ReportPeriodType,
+        periodKey: String,
+        entries: [EntryWithContext],
+        crossTopicLinks: [CrossTopicLink]
+    ) async throws -> AnalysisReport {
+        let digest = JiAnalytics.buildAnalysisDigestJson(
+            topicName: topic.name,
+            periodType: periodType,
+            periodKey: periodKey,
+            entries: entries,
+            baselines: weatherBaselines,
+            crossTopicLinks: crossTopicLinks
+        )
+        let markdown = try await aiClient.generateInsight(config: aiConfig, digestJson: digest)
+        let nowMs = DateKeyFormatter.nowMs()
+        let devId = (try? store.getDeviceId()) ?? "dev-ios"
+        let report = AnalysisReport(
+            id: UUIDv7.generate(nowMs: nowMs),
+            topicId: topic.id,
+            periodType: periodType,
+            periodKey: periodKey,
+            engineType: "ai",
+            modelName: aiConfig.model,
+            summaryJson: digest,
+            markdownContent: markdown,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            deviceId: devId
+        )
+        try store.upsertReport(report)
+        reload()
+        return report
+    }
+
+    public func exportJsonBackupText() -> String {
+        guard let env = try? store.exportSyncEnvelope(),
+              let data = try? JSONEncoder().encode(env),
+              let str = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return str
+    }
+
+    public func exportCsvText() -> String {
+        JiAnalytics.exportEntriesToCsv(allEntries)
+    }
+
+    public func importJsonBackup(_ data: Data) throws -> MergeResult {
+        let env = try JSONDecoder().decode(SyncEnvelope.self, from: data)
+        let res = try store.mergeSyncEnvelope(env)
+        reload()
+        return res
+    }
+}

@@ -1,0 +1,250 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		110000010000000000000001 /* JiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000010000000000000001 /* JiApp.swift */; };
+		110000020000000000000001 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000020000000000000001 /* Theme.swift */; };
+		110000030000000000000001 /* JiAppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000030000000000000001 /* JiAppState.swift */; };
+		110000040000000000000001 /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000040000000000000001 /* RecordView.swift */; };
+		110000050000000000000001 /* ReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000050000000000000001 /* ReviewView.swift */; };
+		110000060000000000000001 /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000060000000000000001 /* InsightsView.swift */; };
+		110000070000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000070000000000000001 /* SettingsView.swift */; };
+		110000080000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 120000080000000000000001 /* Assets.xcassets */; };
+		110000090000000000000001 /* JiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 180000010000000000000001 /* JiCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		120000000000000000000001 /* Ji.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ji.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		120000010000000000000001 /* JiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiApp.swift; sourceTree = "<group>"; };
+		120000020000000000000001 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		120000030000000000000001 /* JiAppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiAppState.swift; sourceTree = "<group>"; };
+		120000040000000000000001 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
+		120000050000000000000001 /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
+		120000060000000000000001 /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsView.swift; sourceTree = "<group>"; };
+		120000070000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		120000080000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		120000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		130000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110000090000000000000001 /* JiCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		140000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				140000010000000000000001 /* JiApp */,
+				140000020000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		140000010000000000000001 /* JiApp */ = {
+			isa = PBXGroup;
+			children = (
+				120000010000000000000001 /* JiApp.swift */,
+				120000020000000000000001 /* Theme.swift */,
+				120000030000000000000001 /* JiAppState.swift */,
+				120000040000000000000001 /* RecordView.swift */,
+				120000050000000000000001 /* ReviewView.swift */,
+				120000060000000000000001 /* InsightsView.swift */,
+				120000070000000000000001 /* SettingsView.swift */,
+				120000080000000000000001 /* Assets.xcassets */,
+				120000090000000000000001 /* Info.plist */,
+			);
+			path = JiApp;
+			sourceTree = "<group>";
+		};
+		140000020000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				120000000000000000000001 /* Ji.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		150000010000000000000001 /* Ji */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 170000020000000000000001 /* Build configuration list for PBXNativeTarget "Ji" */;
+			buildPhases = (
+				150000020000000000000001 /* Sources */,
+				130000010000000000000001 /* Frameworks */,
+				150000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Ji;
+			packageProductDependencies = (
+				180000010000000000000001 /* JiCore */,
+			);
+			productName = Ji;
+			productReference = 120000000000000000000001 /* Ji.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		160000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 170000010000000000000001 /* Build configuration list for PBXProject "Ji" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				Base,
+			);
+			mainGroup = 140000000000000000000001;
+			packageReferences = (
+				180000020000000000000001 /* XCLocalSwiftPackageReference "JiCore" */,
+			);
+			productRefGroup = 140000020000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				150000010000000000000001 /* Ji */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		150000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110000080000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		150000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110000010000000000000001 /* JiApp.swift in Sources */,
+				110000020000000000000001 /* Theme.swift in Sources */,
+				110000030000000000000001 /* JiAppState.swift in Sources */,
+				110000040000000000000001 /* RecordView.swift in Sources */,
+				110000050000000000000001 /* ReviewView.swift in Sources */,
+				110000060000000000000001 /* InsightsView.swift in Sources */,
+				110000070000000000000001 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		170000110000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		170000120000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		170000210000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				INFOPLIST_FILE = JiApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ji.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		170000220000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				INFOPLIST_FILE = JiApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ji.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		170000010000000000000001 /* Build configuration list for PBXProject "Ji" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				170000110000000000000001 /* Debug */,
+				170000120000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		170000020000000000000001 /* Build configuration list for PBXNativeTarget "Ji" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				170000210000000000000001 /* Debug */,
+				170000220000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		180000020000000000000001 /* XCLocalSwiftPackageReference "JiCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = JiCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		180000010000000000000001 /* JiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 180000020000000000000001 /* XCLocalSwiftPackageReference "JiCore" */;
+			productName = JiCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 160000010000000000000001 /* Project object */;
+}

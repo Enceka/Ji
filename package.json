@@ -10,6 +10,8 @@
     "web:build": "npm --prefix apps/web run build",
     "web:test": "npm --prefix apps/web run test",
     "web:typecheck": "npm --prefix apps/web run typecheck",
+    "ios:test": "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path apps/ios/JiCore --scratch-path \"${TMPDIR:-/tmp}/ji-swift-build\"",
+    "ios:build-sim": "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath \"${TMPDIR:-/tmp}/ji-ios-native-derived\" build",
     "test": "npm --prefix apps/web run test",
     "typecheck": "npm --prefix apps/web run typecheck"
   }

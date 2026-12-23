@@ -1,0 +1,241 @@
+import Foundation
+
+public struct AiClientConfig: Equatable, Sendable {
+    public var baseUrl: String
+    public var model: String
+    public var apiKey: String
+
+    public init(
+        baseUrl: String = "https://api.deepseek.com/v1",
+        model: String = "deepseek-chat",
+        apiKey: String = ""
+    ) {
+        self.baseUrl = baseUrl
+        self.model = model
+        self.apiKey = apiKey
+    }
+}
+
+public struct WebDavConfig: Equatable, Sendable {
+    public var endpointUrl: String
+    public var username: String
+    public var password: String
+    public var passphrase: String
+
+    public init(
+        endpointUrl: String = "",
+        username: String = "",
+        password: String = "",
+        passphrase: String = ""
+    ) {
+        self.endpointUrl = endpointUrl
+        self.username = username
+        self.password = password
+        self.passphrase = passphrase
+    }
+}
+
+public enum RemoteServiceError: Error, LocalizedError {
+    case message(String)
+    case conflict412
+
+    public var errorDescription: String? {
+        switch self {
+        case .message(let m): return m
+        case .conflict412: return "远端数据已更新，请重试同步"
+        }
+    }
+}
+
+public final class AiAnalysisClient: @unchecked Sendable {
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    private func isLocalEndpoint(_ baseUrl: String) -> Bool {
+        let lower = baseUrl.lowercased()
+        return lower.hasPrefix("http://localhost") || lower.hasPrefix("http://127.0.0.1") || lower.hasPrefix("https://localhost")
+    }
+
+    private func makeRequest(config: AiClientConfig, body: [String: Any]) throws -> URLRequest {
+        let base = config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { throw RemoteServiceError.message("请先填写模型接口地址") }
+        guard !model.isEmpty else { throw RemoteServiceError.message("请先填写模型名称") }
+        if key.isEmpty && !isLocalEndpoint(base) {
+            throw RemoteServiceError.message("请先在设置中填写 API 密钥")
+        }
+        let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
+        guard let url = URL(string: endpoint) else {
+            throw RemoteServiceError.message("模型接口地址格式有误")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(key.isEmpty ? "local-ollama" : key)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return req
+    }
+
+    public func testConnection(config: AiClientConfig) async throws {
+        let req = try makeRequest(config: config, body: [
+            "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "max_tokens": 4,
+            "temperature": 0,
+            "messages": [["role": "user", "content": "ok"]],
+        ])
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw RemoteServiceError.message("API 密钥无效或无权限")
+        }
+        guard (200..<300).contains(code),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              (choices.first?["message"] as? [String: Any])?["content"] is String
+        else {
+            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
+        }
+    }
+
+    public func generateInsight(config: AiClientConfig, digestJson: String) async throws -> String {
+        let systemPrompt = "你是一位克制、严谨的个人记录规律分析助手。请基于用户提供的结构化统计摘要，用简洁自然的中文输出：1）主要趋势；2）与天气/环境或关联事件最显著的线索；3）1-2条温和可执行的日常留意建议。避免医疗诊断，明确标注样本量局限。"
+        let userPrompt = "以下是本周期的脱敏统计摘要 JSON，请据此生成规律总结：\n\n\(digestJson)"
+
+        let req = try makeRequest(config: config, body: [
+            "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "temperature": 0.3,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt],
+            ],
+        ])
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw RemoteServiceError.message("API 密钥无效或无权限")
+        }
+        guard (200..<300).contains(code),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let content = (choices.first?["message"] as? [String: Any])?["content"] as? String,
+              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
+        }
+        return content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+public struct SyncRunSummary: Equatable, Sendable {
+    public var hadRemoteData: Bool
+    public var merged: MergeResult
+    public var retries: Int
+    public var syncedAt: EpochMs
+}
+
+public final class WebDavSyncClient: @unchecked Sendable {
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    private func authHeader(config: WebDavConfig) -> String? {
+        guard !config.username.isEmpty || !config.password.isEmpty else { return nil }
+        let raw = "\(config.username):\(config.password)"
+        return "Basic " + Data(raw.utf8).base64EncodedString()
+    }
+
+    private func makeRequest(config: WebDavConfig, method: String) throws -> URLRequest {
+        let trimmed = config.endpointUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), trimmed.hasPrefix("http") else {
+            throw RemoteServiceError.message("请先填写有效的 WebDAV 同步地址")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if let auth = authHeader(config: config) {
+            req.setValue(auth, forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+
+    public func testConnection(config: WebDavConfig) async throws {
+        let req = try makeRequest(config: config, method: "HEAD")
+        let (_, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw RemoteServiceError.message("账号或应用密码不正确")
+        }
+        guard (200..<300).contains(code) || code == 404 || code == 405 else {
+            throw RemoteServiceError.message("连接失败（状态码 \(code)）")
+        }
+    }
+
+    public func sync(store: SQLiteStore, config: WebDavConfig, maxRetries: Int = 2) async throws -> SyncRunSummary {
+        let nowMs = DateKeyFormatter.nowMs()
+        var retries = 0
+
+        while true {
+            let getReq = try makeRequest(config: config, method: "GET")
+            let (data, getResp) = try await session.data(for: getReq)
+            let http = getResp as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if status == 401 || status == 403 {
+                throw RemoteServiceError.message("账号或应用密码不正确")
+            }
+
+            var remoteEnvelope: SyncEnvelope? = nil
+            let etag = http?.value(forHTTPHeaderField: "ETag")
+
+            if status == 200 && !data.isEmpty {
+                if CryptoEnvelope.isEncryptedPayload(data) {
+                    let pkg = try JSONDecoder().decode(EncryptedSyncPackage.self, from: data)
+                    remoteEnvelope = try CryptoEnvelope.decrypt(package: pkg, passphrase: config.passphrase)
+                } else {
+                    remoteEnvelope = try JSONDecoder().decode(SyncEnvelope.self, from: data)
+                }
+            } else if status != 404 && !(200..<300).contains(status) {
+                throw RemoteServiceError.message("拉取远端数据失败（状态码 \(status)）")
+            }
+
+            let merged = try remoteEnvelope.map { try store.mergeSyncEnvelope($0) } ?? MergeResult()
+            let outgoing = try store.exportSyncEnvelope(nowMs: nowMs)
+
+            let payloadData: Data
+            let trimmedPass = config.passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPass.isEmpty {
+                let encrypted = try CryptoEnvelope.encrypt(envelope: outgoing, passphrase: trimmedPass)
+                payloadData = try JSONEncoder().encode(encrypted)
+            } else {
+                payloadData = try JSONEncoder().encode(outgoing)
+            }
+
+            var putReq = try makeRequest(config: config, method: "PUT")
+            putReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            if let etag { putReq.setValue(etag, forHTTPHeaderField: "If-Match") }
+            putReq.httpBody = payloadData
+
+            let (_, putResp) = try await session.data(for: putReq)
+            let putStatus = (putResp as? HTTPURLResponse)?.statusCode ?? 0
+            if putStatus == 412 && retries < maxRetries {
+                retries += 1
+                continue
+            }
+            guard (200..<300).contains(putStatus) else {
+                throw RemoteServiceError.message("上传同步数据失败（状态码 \(putStatus)）")
+            }
+
+            try store.setMeta("last_sync_at", value: String(nowMs), nowMs: nowMs)
+            return SyncRunSummary(
+                hadRemoteData: remoteEnvelope != nil,
+                merged: merged,
+                retries: retries,
+                syncedAt: nowMs
+            )
+        }
+    }
+}
