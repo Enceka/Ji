@@ -202,6 +202,22 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
       })
     ).resolves.toBeUndefined();
 
+    // Reasoning model returning content: null + reasoning_content on max_tokens=4 over LAN IP without API key
+    const reasoningClient = new OpenAICompatibleClient(async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return { choices: [{ message: { content: null, reasoning_content: 'thinking...' } }] };
+      },
+    }));
+    await expect(
+      reasoningClient.testConnection({
+        baseUrl: 'http://192.168.1.10:18081/v1',
+        apiKey: '',
+        model: 'local/qwen4-35b-a3b',
+      })
+    ).resolves.toBeUndefined();
+
     // Remote endpoint without API key fails before network call
     await expect(
       ollamaClient.testConnection({

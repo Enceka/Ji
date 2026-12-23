@@ -44,11 +44,12 @@ object HttpLite {
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
+        readTimeoutMs: Int = 25_000,
     ): Resp {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 25_000
+            readTimeout = readTimeoutMs
             for ((k, v) in headers) setRequestProperty(k, v)
             if (body != null) {
                 doOutput = true
@@ -295,10 +296,14 @@ object WeatherClient {
 }
 
 object AiClient {
-    private fun isLocal(url: String): Boolean =
-        url.lowercase().startsWith("http://localhost") || url.lowercase().startsWith("http://127.0.0.1")
+    private val localHostPattern = Regex(
+        "^https?://(localhost|127\\.0\\.0\\.1|\\[::1]|10\\.\\d+\\.\\d+\\.\\d+|192\\.168\\.\\d+\\.\\d+|172\\.(1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+|[^/]+\\.local)(:\\d+)?(/|$)",
+        RegexOption.IGNORE_CASE,
+    )
 
-    private fun post(config: AiClientConfig, body: JSONObject): String {
+    private fun isLocal(url: String): Boolean = localHostPattern.containsMatchIn(url.trim())
+
+    private fun postRaw(config: AiClientConfig, body: JSONObject, readTimeoutMs: Int): JSONObject {
         val base = config.baseUrl.trim().trimEnd('/')
         val model = config.model.trim()
         val key = config.apiKey.trim()
@@ -315,17 +320,11 @@ object AiClient {
                 "Authorization" to "Bearer ${key.ifEmpty { "local-ollama" }}",
             ),
             body = body.toString(),
+            readTimeoutMs = readTimeoutMs,
         )
         if (resp.status == 401 || resp.status == 403) throw IllegalStateException("API 密钥无效或无权限")
         if (resp.status !in 200..299) throw IllegalStateException("接口请求失败（状态码 ${resp.status}）")
-        val content = JSONObject(resp.body)
-            .optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
-            ?.optString("content")
-            ?.trim()
-        if (content.isNullOrEmpty()) throw IllegalStateException("模型未返回有效文本内容")
-        return content
+        return JSONObject(resp.body)
     }
 
     fun testConnection(config: AiClientConfig) {
@@ -335,7 +334,13 @@ object AiClient {
             put("temperature", 0)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
         }
-        post(config, body)
+        val root = postRaw(config, body, readTimeoutMs = 30_000)
+        val msg = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+        val hasReply = msg != null && (
+            (msg.has("content") && !msg.isNull("content")) ||
+                (msg.has("reasoning_content") && !msg.isNull("reasoning_content"))
+            )
+        if (!hasReply) throw IllegalStateException("连接已到达，但响应格式不兼容 OpenAI 协议")
     }
 
     fun generateInsight(config: AiClientConfig, digestJson: String): String {
@@ -348,7 +353,14 @@ object AiClient {
                 put(JSONObject().put("role", "user").put("content", "以下是本周期的脱敏统计摘要 JSON，请据此生成规律总结：\n\n$digestJson"))
             })
         }
-        return post(config, body)
+        val root = postRaw(config, body, readTimeoutMs = 120_000)
+        val content = root.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            ?.trim()
+        if (content.isNullOrEmpty()) throw IllegalStateException("模型未返回有效文本内容")
+        return content
     }
 }
 

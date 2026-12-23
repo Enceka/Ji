@@ -33,6 +33,7 @@ interface ChatCompletionPayload {
   choices?: Array<{
     message?: {
       content?: string | null;
+      reasoning_content?: string | null;
     };
   }>;
   error?: {
@@ -140,8 +141,10 @@ export class OpenAICompatibleClient {
       temperature: 0,
       messages: [{ role: 'user', content: 'ok' }],
     });
-    const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') {
+    const msg = payload.choices?.[0]?.message;
+    const hasReply =
+      typeof msg?.content === 'string' || typeof msg?.reasoning_content === 'string';
+    if (!hasReply) {
       throw new AiAnalysisError('连接已到达，但响应格式不兼容 OpenAI 协议');
     }
   }

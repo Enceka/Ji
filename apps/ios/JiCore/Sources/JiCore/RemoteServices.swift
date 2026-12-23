@@ -56,10 +56,20 @@ public final class AiAnalysisClient: @unchecked Sendable {
 
     private func isLocalEndpoint(_ baseUrl: String) -> Bool {
         let lower = baseUrl.lowercased()
-        return lower.hasPrefix("http://localhost") || lower.hasPrefix("http://127.0.0.1") || lower.hasPrefix("https://localhost")
+        if lower.hasPrefix("http://localhost") || lower.hasPrefix("http://127.0.0.1") || lower.hasPrefix("https://localhost") {
+            return true
+        }
+        guard let host = URL(string: lower)?.host else { return false }
+        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") { return true }
+        if host.hasPrefix("192.168.") || host.hasPrefix("10.") { return true }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) { return true }
+        }
+        return false
     }
 
-    private func makeRequest(config: AiClientConfig, body: [String: Any]) throws -> URLRequest {
+    private func makeRequest(config: AiClientConfig, body: [String: Any], timeout: TimeInterval = 30) throws -> URLRequest {
         let base = config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,6 +84,7 @@ public final class AiAnalysisClient: @unchecked Sendable {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(key.isEmpty ? "local-ollama" : key)", forHTTPHeaderField: "Authorization")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -86,7 +97,7 @@ public final class AiAnalysisClient: @unchecked Sendable {
             "max_tokens": 4,
             "temperature": 0,
             "messages": [["role": "user", "content": "ok"]],
-        ])
+        ], timeout: 30)
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
@@ -95,7 +106,8 @@ public final class AiAnalysisClient: @unchecked Sendable {
         guard (200..<300).contains(code),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
-              (choices.first?["message"] as? [String: Any])?["content"] is String
+              let msg = choices.first?["message"] as? [String: Any],
+              (msg["content"] is String || msg["reasoning_content"] is String)
         else {
             throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
         }
@@ -112,7 +124,7 @@ public final class AiAnalysisClient: @unchecked Sendable {
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": userPrompt],
             ],
-        ])
+        ], timeout: 120)
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
