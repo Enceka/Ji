@@ -51,3 +51,21 @@ jobs:
         run: swift test --package-path apps/ios/JiCore
       - name: Build native SwiftUI iOS Simulator Release app
         run: xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/ji-ios-derived" build
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run Android Kotlin unit & conformance tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Build R8-shrunk native Android Release APK
+        run: ./gradlew assembleRelease --no-daemon

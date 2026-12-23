@@ -1,0 +1,579 @@
+package app.ji.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.round
+
+data class MergedWeatherView(
+    val locationLabel: String? = null,
+    val weatherCode: String? = null,
+    val weatherText: String? = null,
+    val temperatureC: Double? = null,
+    val humidityPct: Double? = null,
+    val pressureHpa: Double? = null,
+    val tempDelta24hC: Double? = null,
+    val aqi: Int? = null,
+    val pm25: Double? = null,
+) {
+    companion object {
+        fun merge(contexts: List<ContextSnapshot>): MergedWeatherView? {
+            if (contexts.isEmpty()) return null
+            var loc: String? = null
+            var code: String? = null
+            var text: String? = null
+            var temp: Double? = null
+            var hum: Double? = null
+            var press: Double? = null
+            var delta: Double? = null
+            var aqi: Int? = null
+            var pm25: Double? = null
+            for (c in contexts) {
+                if (loc == null) loc = c.locationLabel
+                if (code == null && c.weatherCode != null) {
+                    code = c.weatherCode
+                    text = WeatherCodeMapper.describe(code)
+                }
+                if (temp == null) temp = c.temperatureC
+                if (hum == null) hum = c.humidityPct
+                if (press == null) press = c.pressureHpa
+                if (delta == null) delta = c.tempDelta24hC
+                if (aqi == null) aqi = c.aqi
+                if (pm25 == null) pm25 = c.pm25
+            }
+            return MergedWeatherView(loc, code, text, temp, hum, press, delta, aqi, pm25)
+        }
+    }
+}
+
+object WeatherCodeMapper {
+    fun describe(code: String?): String? = when (code?.toIntOrNull()) {
+        null -> null
+        0 -> "晴"
+        1, 2 -> "少云"
+        3 -> "阴"
+        45, 48 -> "雾"
+        51, 53, 55, 56, 57 -> "毛毛雨"
+        61, 63, 65, 66, 67, 80, 81, 82 -> "雨"
+        71, 73, 75, 77, 85, 86 -> "雪"
+        95, 96, 99 -> "雷阵雨"
+        else -> "多云"
+    }
+}
+
+data class MonthSummary(
+    val year: Int,
+    val month: Int,
+    val totalCount: Int,
+    val prevMonthCount: Int,
+    val deltaFromPrev: Int,
+    val avgSeverity: Double?,
+    val longestClearStreakDays: Int,
+    val dailyMaxSeverity: Map<Int, Int>,
+)
+
+data class PeriodBucket(val label: String, val count: Int, val share: Double)
+data class MonthCountStat(val month: Int, val label: String, val count: Int)
+
+data class QuarterSummary(
+    val year: Int,
+    val quarter: Int,
+    val totalCount: Int,
+    val deltaPct: Int?,
+    val avgSeverity: Double?,
+    val avgHumidityPct: Double?,
+    val months: List<MonthCountStat>,
+    val timeOfDayBuckets: List<PeriodBucket>,
+    val peakTimeLabel: String?,
+)
+
+data class YearHeatmapCell(
+    val dateKey: String,
+    val label: String,
+    val maxSeverity: Int,
+    val count: Int,
+)
+
+data class YearSummary(
+    val year: Int,
+    val totalCount: Int,
+    val activeDaysCount: Int,
+    val longestClearStreakDays: Int,
+    val peakMonth: Pair<Int, Int>?,
+    val monthlyCounts: List<MonthCountStat>,
+    val heatmapDays: List<YearHeatmapCell>,
+)
+
+data class EnvironmentFactorStat(
+    val key: String,
+    val label: String,
+    val matchedCount: Int,
+    val eligibleCount: Int,
+    val share: Double,
+    val highlight: Boolean,
+)
+
+data class RiskLiftStat(
+    val key: String,
+    val label: String,
+    val exposedDays: Int,
+    val exposedEventDays: Int,
+    val exposedRate: Double,
+    val controlDays: Int,
+    val controlEventDays: Int,
+    val controlRate: Double,
+    val relativeRisk: Double?,
+    val highlight: Boolean,
+)
+
+data class TagFrequencyStat(val tag: String, val count: Int, val share: Double)
+
+data class LocalCorrelationReport(
+    val sampleCount: Int,
+    val weatherCoveredCount: Int,
+    val baselineDaysCount: Int,
+    val isSufficientSample: Boolean,
+    val factors: List<EnvironmentFactorStat>,
+    val riskLifts: List<RiskLiftStat>,
+    val topTags: List<TagFrequencyStat>,
+)
+
+data class CrossTopicLink(
+    val sourceTopicId: String,
+    val sourceTopicName: String,
+    val targetTopicId: String,
+    val targetTopicName: String,
+    val lagDays: Int,
+    val lagLabel: String,
+    val exposedDays: Int,
+    val coOccurrenceDays: Int,
+    val exposedRate: Double,
+    val controlRate: Double,
+    val relativeRisk: Double?,
+    val highlight: Boolean,
+)
+
+object JiAnalytics {
+    const val MIN_SAMPLE_FOR_INSIGHTS = 15
+    const val MIN_BASELINE_DAYS_FOR_LIFT = 14
+
+    private fun round1(v: Double): Double = round(v * 10.0) / 10.0
+    private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+    private fun avg(vals: List<Double>): Double? = if (vals.isEmpty()) null else round1(vals.average())
+
+    fun computeLongestClearStreak(recordedKeys: Set<String>, start: LocalDate, end: LocalDate): Int {
+        var cursor = start
+        var maxStreak = 0
+        var cur = 0
+        while (!cursor.isAfter(end)) {
+            if (recordedKeys.contains(cursor.toString())) {
+                cur = 0
+            } else {
+                cur += 1
+                if (cur > maxStreak) maxStreak = cur
+            }
+            cursor = cursor.plusDays(1)
+        }
+        return maxStreak
+    }
+
+    fun buildMonthSummary(entries: List<EntryWithContext>, year: Int, month: Int, zone: ZoneId = ZoneId.systemDefault()): MonthSummary {
+        val ym = YearMonth.of(year, month)
+        val prevYm = ym.minusMonths(1)
+        val startMs = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMs = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        val prevStartMs = prevYm.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val prevEndMs = startMs - 1
+
+        val current = entries.filter { it.entry.occurredAt in startMs..endMs }
+        val prev = entries.filter { it.entry.occurredAt in prevStartMs..prevEndMs }
+
+        val dailyMax = mutableMapOf<Int, Int>()
+        val keys = mutableSetOf<String>()
+        for (item in current) {
+            val d = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone).toLocalDate()
+            dailyMax[d.dayOfMonth] = maxOf(dailyMax[d.dayOfMonth] ?: 0, item.entry.severity)
+            keys.add(d.toString())
+        }
+        val today = LocalDate.now(zone)
+        val streakEnd = if (today.year == year && today.monthValue == month) today else ym.atEndOfMonth()
+
+        return MonthSummary(
+            year = year,
+            month = month,
+            totalCount = current.size,
+            prevMonthCount = prev.size,
+            deltaFromPrev = current.size - prev.size,
+            avgSeverity = avg(current.map { it.entry.severity.toDouble() }),
+            longestClearStreakDays = computeLongestClearStreak(keys, ym.atDay(1), streakEnd),
+            dailyMaxSeverity = dailyMax,
+        )
+    }
+
+    fun buildQuarterSummary(entries: List<EntryWithContext>, year: Int, quarter: Int, zone: ZoneId = ZoneId.systemDefault()): QuarterSummary {
+        val startMonth = (quarter - 1) * 3 + 1
+        val start = LocalDate.of(year, startMonth, 1)
+        val startMs = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMs = start.plusMonths(3).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        val prevStartMs = start.minusMonths(3).atStartOfDay(zone).toInstant().toEpochMilli()
+        val prevEndMs = startMs - 1
+
+        val qEntries = entries.filter { it.entry.occurredAt in startMs..endMs }
+        val prevEntries = entries.filter { it.entry.occurredAt in prevStartMs..prevEndMs }
+
+        val months = (0..2).map { offset ->
+            val m = startMonth + offset
+            val ym = YearMonth.of(year, m)
+            val ms1 = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val ms2 = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+            MonthCountStat(m, "${m} 月", qEntries.count { it.entry.occurredAt in ms1..ms2 })
+        }
+
+        val defs: List<Pair<String, (Int) -> Boolean>> = listOf(
+            "晨起 06-10" to { it in 6..9 },
+            "午间 10-16" to { it in 10..15 },
+            "傍晚 16-22" to { it in 16..21 },
+            "深夜 22-06" to { it >= 22 || it < 6 },
+        )
+        val total = qEntries.size
+        val buckets = defs.map { (label, pred) ->
+            val c = qEntries.count {
+                pred(Instant.ofEpochMilli(it.entry.occurredAt).atZone(zone).hour)
+            }
+            PeriodBucket(label, c, if (total > 0) round2(c.toDouble() / total) else 0.0)
+        }
+        val peak = buckets.maxByOrNull { it.count }
+        val humidities = qEntries.mapNotNull { MergedWeatherView.merge(it.contexts)?.humidityPct }
+        val deltaPct = if (prevEntries.isEmpty()) null else round(((total - prevEntries.size).toDouble() / prevEntries.size) * 100.0).toInt()
+
+        return QuarterSummary(
+            year = year,
+            quarter = quarter,
+            totalCount = total,
+            deltaPct = deltaPct,
+            avgSeverity = avg(qEntries.map { it.entry.severity.toDouble() }),
+            avgHumidityPct = avg(humidities),
+            months = months,
+            timeOfDayBuckets = buckets,
+            peakTimeLabel = if ((peak?.count ?: 0) > 0) peak?.label?.substringBefore(" ") else null,
+        )
+    }
+
+    fun buildYearSummary(entries: List<EntryWithContext>, year: Int, zone: ZoneId = ZoneId.systemDefault()): YearSummary {
+        val start = LocalDate.of(year, 1, 1)
+        val end = LocalDate.of(year, 12, 31)
+        val startMs = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMs = start.plusYears(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+
+        val yearEntries = entries.filter { it.entry.occurredAt in startMs..endMs }
+        val byDate = yearEntries.groupBy { DateKeyUtils.formatLocalDateKey(it.entry.occurredAt, zone) }
+        val byMonth = Array(12) { 0 }
+        for (item in yearEntries) {
+            val m = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone).monthValue - 1
+            byMonth[m] += 1
+        }
+        val monthly = byMonth.mapIndexed { idx, c -> MonthCountStat(idx + 1, "${idx + 1} 月", c) }
+        val peak = monthly.maxByOrNull { it.count }?.takeIf { it.count > 0 }?.let { it.month to it.count }
+
+        val cells = mutableListOf<YearHeatmapCell>()
+        var cursor = start
+        while (!cursor.isAfter(end)) {
+            val k = cursor.toString()
+            val list = byDate[k].orEmpty()
+            cells.add(YearHeatmapCell(k, "${cursor.monthValue}月${cursor.dayOfMonth}日", list.maxOfOrNull { it.entry.severity } ?: 0, list.size))
+            cursor = cursor.plusDays(1)
+        }
+        val today = LocalDate.now(zone)
+        val streakEnd = if (today.year == year) today else end
+
+        return YearSummary(
+            year = year,
+            totalCount = yearEntries.size,
+            activeDaysCount = byDate.size,
+            longestClearStreakDays = computeLongestClearStreak(byDate.keys, start, streakEnd),
+            peakMonth = peak,
+            monthlyCounts = monthly,
+            heatmapDays = cells,
+        )
+    }
+
+    /** Matches spec/conformance-vectors/analytics-lift.json. */
+    fun analyzeLocalCorrelations(
+        entries: List<EntryWithContext>,
+        baselines: List<DailyWeatherBaseline> = emptyList(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): LocalCorrelationReport {
+        val enriched = entries.map { it to MergedWeatherView.merge(it.contexts) }
+        val withHumidity = enriched.filter { it.second?.humidityPct != null }
+        val withDelta = enriched.filter { it.second?.tempDelta24hC != null }
+        val withPm25 = enriched.filter { it.second?.pm25 != null }
+        val withTemp = enriched.filter { it.second?.temperatureC != null }
+
+        val weatherCovered = enriched.count { (_, c) ->
+            c != null && (c.humidityPct != null || c.temperatureC != null || c.tempDelta24hC != null || c.pm25 != null)
+        }
+
+        fun makeFactor(
+            key: String,
+            label: String,
+            pool: List<Pair<EntryWithContext, MergedWeatherView?>>,
+            pred: (MergedWeatherView) -> Boolean,
+        ): EnvironmentFactorStat {
+            val matched = pool.count { (_, c) -> c != null && pred(c) }
+            val share = if (pool.isNotEmpty()) round2(matched.toDouble() / pool.size) else 0.0
+            return EnvironmentFactorStat(key, label, matched, pool.size, share, share >= 0.45 && matched >= 3)
+        }
+
+        val factors = listOf(
+            makeFactor("humidity_lt_35", "湿度 < 35%", withHumidity) { (it.humidityPct ?: 100.0) < 35.0 },
+            makeFactor("temp_delta_gt_10", "温差 > 10°C", withDelta) { (it.tempDelta24hC ?: 0.0) > 10.0 },
+            makeFactor("pm25_gt_75", "PM2.5 > 75", withPm25) { (it.pm25 ?: 0.0) > 75.0 },
+            makeFactor("temp_lt_5", "气温 < 5°C", withTemp) { (it.temperatureC ?: 99.0) < 5.0 },
+            makeFactor("humidity_gt_60", "湿度 > 60%", withHumidity) { (it.humidityPct ?: 0.0) > 60.0 },
+        )
+
+        val tagCounts = mutableMapOf<String, Int>()
+        for (item in entries) {
+            for (tag in item.entry.tags) {
+                tagCounts[tag] = (tagCounts[tag] ?: 0) + 1
+            }
+        }
+        val topTags = tagCounts.entries.sortedByDescending { it.value }.take(6).map { (tag, count) ->
+            TagFrequencyStat(tag, count, if (entries.isNotEmpty()) round2(count.toDouble() / entries.size) else 0.0)
+        }
+
+        return LocalCorrelationReport(
+            sampleCount = entries.size,
+            weatherCoveredCount = weatherCovered,
+            baselineDaysCount = baselines.size,
+            isSufficientSample = entries.size >= MIN_SAMPLE_FOR_INSIGHTS,
+            factors = factors,
+            riskLifts = computeRiskLifts(entries, baselines, zone),
+            topTags = topTags,
+        )
+    }
+
+    private fun computeRiskLifts(
+        entries: List<EntryWithContext>,
+        baselines: List<DailyWeatherBaseline>,
+        zone: ZoneId,
+    ): List<RiskLiftStat> {
+        if (baselines.size < MIN_BASELINE_DAYS_FOR_LIFT || entries.isEmpty()) return emptyList()
+        val eventDates = entries.map { DateKeyUtils.formatLocalDateKey(it.entry.occurredAt, zone) }.toSet()
+
+        data class Def(
+            val key: String,
+            val label: String,
+            val hasMetric: (DailyWeatherBaseline) -> Boolean,
+            val isExposed: (DailyWeatherBaseline) -> Boolean,
+        )
+
+        val defs = listOf(
+            Def("humidity_lt_35", "湿度 < 35%", { it.humidityMeanPct != null }, { (it.humidityMeanPct ?: 100.0) < 35.0 }),
+            Def("temp_delta_gt_10", "日温差 > 10°C", { it.tempDeltaC != null }, { (it.tempDeltaC ?: 0.0) > 10.0 }),
+            Def("pm25_gt_75", "PM2.5 > 75", { it.pm25Mean != null }, { (it.pm25Mean ?: 0.0) > 75.0 }),
+            Def("temp_min_lt_5", "最低温 < 5°C", { it.tempMinC != null }, { (it.tempMinC ?: 99.0) < 5.0 }),
+        )
+
+        val lifts = mutableListOf<RiskLiftStat>()
+        for (def in defs) {
+            val eligible = baselines.filter(def.hasMetric)
+            if (eligible.size < MIN_BASELINE_DAYS_FOR_LIFT) continue
+            var exposedDays = 0
+            var exposedEventDays = 0
+            var controlDays = 0
+            var controlEventDays = 0
+            for (day in eligible) {
+                val happened = eventDates.contains(day.dateKey)
+                if (def.isExposed(day)) {
+                    exposedDays += 1
+                    if (happened) exposedEventDays += 1
+                } else {
+                    controlDays += 1
+                    if (happened) controlEventDays += 1
+                }
+            }
+            if (exposedDays < 3 || controlDays < 3) continue
+            val exposedRate = exposedEventDays.toDouble() / exposedDays
+            val controlRate = controlEventDays.toDouble() / controlDays
+            val rr = if (controlRate > 0) round2(exposedRate / controlRate) else null
+            lifts.add(RiskLiftStat(
+                key = def.key,
+                label = def.label,
+                exposedDays = exposedDays,
+                exposedEventDays = exposedEventDays,
+                exposedRate = round2(exposedRate),
+                controlDays = controlDays,
+                controlEventDays = controlEventDays,
+                controlRate = round2(controlRate),
+                relativeRisk = rr,
+                highlight = (rr ?: 0.0) >= 1.5 && exposedEventDays >= 3,
+            ))
+        }
+        return lifts.sortedByDescending { it.relativeRisk ?: 0.0 }
+    }
+
+    fun analyzeCrossTopicLinks(
+        targetTopicId: String,
+        topics: List<EventTopic>,
+        allEntries: List<EntryWithContext>,
+        minExposedDays: Int = 3,
+        minCoOccurrences: Int = 2,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<CrossTopicLink> {
+        val targetTopic = topics.firstOrNull { it.id == targetTopicId } ?: return emptyList()
+        val datesByTopic = mutableMapOf<String, MutableSet<String>>()
+        val allDates = mutableListOf<LocalDate>()
+
+        for (item in allEntries) {
+            val ld = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone).toLocalDate()
+            allDates.add(ld)
+            datesByTopic.getOrPut(item.entry.topicId) { mutableSetOf() }.add(ld.toString())
+        }
+        val targetDates = datesByTopic[targetTopicId] ?: return emptyList()
+        if (targetDates.size < minCoOccurrences || allDates.isEmpty()) return emptyList()
+
+        val first = allDates.min()
+        val last = allDates.max()
+        val span = mutableListOf<String>()
+        var cursor = first
+        while (!cursor.isAfter(last)) {
+            span.add(cursor.toString())
+            cursor = cursor.plusDays(1)
+        }
+        if (span.size < 7) return emptyList()
+
+        val bestBySource = mutableMapOf<String, CrossTopicLink>()
+        for (source in topics) {
+            if (source.id == targetTopicId || source.isArchived) continue
+            val sourceDates = datesByTopic[source.id] ?: continue
+            if (sourceDates.size < minExposedDays) continue
+
+            for (lag in listOf(0, 1)) {
+                val exposedSet = sourceDates.map { d ->
+                    if (lag == 0) d else LocalDate.parse(d).plusDays(1).toString()
+                }.toSet()
+
+                var exposedDays = 0
+                var coHits = 0
+                var controlDays = 0
+                var controlHits = 0
+                for (dayKey in span) {
+                    val hit = targetDates.contains(dayKey)
+                    if (exposedSet.contains(dayKey)) {
+                        exposedDays += 1
+                        if (hit) coHits += 1
+                    } else {
+                        controlDays += 1
+                        if (hit) controlHits += 1
+                    }
+                }
+                if (exposedDays < minExposedDays || coHits < minCoOccurrences || controlDays < 3) continue
+                val exposedRate = coHits.toDouble() / exposedDays
+                val controlRate = controlHits.toDouble() / controlDays
+                val rr = if (controlRate > 0) round2(exposedRate / controlRate) else null
+                val link = CrossTopicLink(
+                    sourceTopicId = source.id,
+                    sourceTopicName = source.name,
+                    targetTopicId = targetTopic.id,
+                    targetTopicName = targetTopic.name,
+                    lagDays = lag,
+                    lagLabel = if (lag == 0) "同日" else "次日",
+                    exposedDays = exposedDays,
+                    coOccurrenceDays = coHits,
+                    exposedRate = round2(exposedRate),
+                    controlRate = round2(controlRate),
+                    relativeRisk = rr,
+                    highlight = (rr ?: 0.0) >= 1.5,
+                )
+                val existing = bestBySource[source.id]
+                if (existing == null || (link.relativeRisk ?: link.exposedRate) > (existing.relativeRisk ?: existing.exposedRate)) {
+                    bestBySource[source.id] = link
+                }
+            }
+        }
+        return bestBySource.values.sortedByDescending { it.relativeRisk ?: it.exposedRate }
+    }
+
+    fun buildDigestJson(
+        topicName: String,
+        periodType: String,
+        periodKey: String,
+        entries: List<EntryWithContext>,
+        baselines: List<DailyWeatherBaseline>,
+        crossLinks: List<CrossTopicLink>,
+    ): String {
+        val corr = analyzeLocalCorrelations(entries, baselines)
+        return JSONObject().apply {
+            put("topicName", topicName)
+            put("periodType", periodType)
+            put("periodKey", periodKey)
+            put("sampleCount", corr.sampleCount)
+            put("weatherCoveredCount", corr.weatherCoveredCount)
+            put("baselineDaysCount", corr.baselineDaysCount)
+            put("riskLifts", JSONArray(corr.riskLifts.map {
+                JSONObject().apply {
+                    put("label", it.label)
+                    put("exposedRate", it.exposedRate)
+                    put("controlRate", it.controlRate)
+                    put("relativeRisk", it.relativeRisk ?: JSONObject.NULL)
+                }
+            }))
+            put("factors", JSONArray(corr.factors.map {
+                JSONObject().apply {
+                    put("label", it.label)
+                    put("share", it.share)
+                    put("matchedCount", it.matchedCount)
+                }
+            }))
+            put("topTags", JSONArray(corr.topTags.map {
+                JSONObject().apply {
+                    put("tag", it.tag)
+                    put("count", it.count)
+                }
+            }))
+            put("crossTopicLinks", JSONArray(crossLinks.map {
+                JSONObject().apply {
+                    put("source", it.sourceTopicName)
+                    put("lag", it.lagLabel)
+                    put("coOccurrenceDays", it.coOccurrenceDays)
+                    put("exposedDays", it.exposedDays)
+                    put("relativeRisk", it.relativeRisk ?: JSONObject.NULL)
+                }
+            }))
+        }.toString(2)
+    }
+
+    fun exportEntriesToCsv(entries: List<EntryWithContext>, zone: ZoneId = ZoneId.systemDefault()): String {
+        val df = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        val tf = DateTimeFormatter.ofPattern("HH:mm")
+        fun esc(s: String): String =
+            if (s.contains(",") || s.contains("\"") || s.contains("\n")) "\"${s.replace("\"", "\"\"")}\"" else s
+        val sb = StringBuilder("\uFEFF日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5\n")
+        for (item in entries) {
+            val zdt = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone)
+            val w = MergedWeatherView.merge(item.contexts)
+            val cols = listOf(
+                zdt.format(df),
+                zdt.format(tf),
+                item.topic?.name ?: "",
+                item.entry.severity.toString(),
+                if (item.entry.isBackfill) "是" else "否",
+                item.entry.tags.joinToString("、"),
+                item.entry.note,
+                w?.locationLabel ?: "",
+                w?.weatherText ?: "",
+                w?.temperatureC?.toString() ?: "",
+                w?.humidityPct?.let { round(it).toInt().toString() } ?: "",
+                w?.tempDelta24hC?.toString() ?: "",
+                w?.pm25?.let { round(it).toInt().toString() } ?: "",
+            )
+            sb.append(cols.joinToString(",", transform = ::esc)).append('\n')
+        }
+        return sb.toString()
+    }
+}
