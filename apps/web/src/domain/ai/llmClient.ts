@@ -12,10 +12,18 @@ import { buildAnalysisDigest, type AnalysisDigest } from './digestBuilder';
 import { isLocalEndpoint } from './presets';
 import { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt } from './promptTemplates';
 
+export const DEFAULT_AI_TIMEOUT_SEC = 120;
+
+export function normalizeTimeoutSec(val?: number | null): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return DEFAULT_AI_TIMEOUT_SEC;
+  return Math.min(600, Math.max(10, Math.round(val)));
+}
+
 export interface AiClientConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  timeoutSec?: number;
 }
 
 export type PostFetcher = (
@@ -24,6 +32,7 @@ export type PostFetcher = (
     method: 'POST';
     headers: Record<string, string>;
     body: string;
+    signal?: AbortSignal;
   }
 ) => Promise<HttpResponseLike>;
 
@@ -96,6 +105,9 @@ export class OpenAICompatibleClient {
     body: Record<string, unknown>
   ): Promise<ChatCompletionPayload> {
     const { endpoint, authToken } = this.resolveRequestConfig(config);
+    const timeoutSec = normalizeTimeoutSec(config.timeoutSec);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutSec * 1000) : null;
 
     let response: HttpResponseLike;
     try {
@@ -106,9 +118,15 @@ export class OpenAICompatibleClient {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify(body),
+        ...(controller ? { signal: controller.signal } : {}),
       });
-    } catch {
+    } catch (err) {
+      if (controller?.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw new AiAnalysisError(`请求超时（超过 ${timeoutSec} 秒），可在 AI 设置中调大超时时长`);
+      }
       throw new AiAnalysisError('网络连接失败，请检查接口地址或网络状态');
+    } finally {
+      if (timer) clearTimeout(timer);
     }
 
     if (response.status === 401 || response.status === 403) {

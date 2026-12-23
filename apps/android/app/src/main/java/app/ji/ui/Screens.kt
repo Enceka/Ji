@@ -762,6 +762,7 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var baseUrl by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.baseUrl) }
     var model by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.model) }
     var apiKey by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.apiKey) }
+    var timeoutSecRaw by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.timeoutSec.toString()) }
     var davUrl by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.endpointUrl) }
     var davUser by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.username) }
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
@@ -1022,10 +1023,17 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                             OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = timeoutSecRaw, onValueChange = { timeoutSecRaw = it.filter(Char::isDigit) }, label = { Text("超时时长（秒，10–600）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(10.dp))
+                            val resolvedTimeout = (timeoutSecRaw.toIntOrNull() ?: 120).coerceIn(10, 600)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { controller.testAi(AiClientConfig(baseUrl, model, apiKey)) { notice = it } }) { Text("测试连接") }
-                                Button(onClick = { controller.saveAi(AiClientConfig(baseUrl, model, apiKey)); notice = "已保存模型配置" }) { Text("保存") }
+                                OutlinedButton(onClick = { controller.testAi(AiClientConfig(baseUrl, model, apiKey, resolvedTimeout)) { notice = it } }) { Text("测试连接") }
+                                Button(onClick = {
+                                    controller.saveAi(AiClientConfig(baseUrl, model, apiKey, resolvedTimeout))
+                                    timeoutSecRaw = resolvedTimeout.toString()
+                                    notice = "已保存模型配置"
+                                }) { Text("保存") }
                             }
                         }
                     }

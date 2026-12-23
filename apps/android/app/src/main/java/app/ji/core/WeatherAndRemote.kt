@@ -20,6 +20,7 @@ data class AiClientConfig(
     val baseUrl: String = "https://api.deepseek.com/v1",
     val model: String = "deepseek-chat",
     val apiKey: String = "",
+    val timeoutSec: Int = 120,
 )
 
 data class WebDavConfig(
@@ -303,25 +304,30 @@ object AiClient {
 
     private fun isLocal(url: String): Boolean = localHostPattern.containsMatchIn(url.trim())
 
-    private fun postRaw(config: AiClientConfig, body: JSONObject, readTimeoutMs: Int): JSONObject {
+    private fun postRaw(config: AiClientConfig, body: JSONObject): JSONObject {
         val base = config.baseUrl.trim().trimEnd('/')
         val model = config.model.trim()
         val key = config.apiKey.trim()
+        val timeoutSec = config.timeoutSec.coerceIn(10, 600)
         require(base.isNotEmpty()) { "请先填写模型接口地址" }
         require(model.isNotEmpty()) { "请先填写模型名称" }
         require(key.isNotEmpty() || isLocal(base)) { "请先在设置中填写 API 密钥" }
 
         val endpoint = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-        val resp = HttpLite.request(
-            urlStr = endpoint,
-            method = "POST",
-            headers = mapOf(
-                "Content-Type" to "application/json",
-                "Authorization" to "Bearer ${key.ifEmpty { "local-ollama" }}",
-            ),
-            body = body.toString(),
-            readTimeoutMs = readTimeoutMs,
-        )
+        val resp = try {
+            HttpLite.request(
+                urlStr = endpoint,
+                method = "POST",
+                headers = mapOf(
+                    "Content-Type" to "application/json",
+                    "Authorization" to "Bearer ${key.ifEmpty { "local-ollama" }}",
+                ),
+                body = body.toString(),
+                readTimeoutMs = timeoutSec * 1000,
+            )
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IllegalStateException("请求超时（超过 $timeoutSec 秒），可在 AI 设置中调大超时时长", e)
+        }
         if (resp.status == 401 || resp.status == 403) throw IllegalStateException("API 密钥无效或无权限")
         if (resp.status !in 200..299) throw IllegalStateException("接口请求失败（状态码 ${resp.status}）")
         return JSONObject(resp.body)
@@ -334,7 +340,7 @@ object AiClient {
             put("temperature", 0)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
         }
-        val root = postRaw(config, body, readTimeoutMs = 30_000)
+        val root = postRaw(config, body)
         val msg = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
         val hasReply = msg != null && (
             (msg.has("content") && !msg.isNull("content")) ||
@@ -353,7 +359,7 @@ object AiClient {
                 put(JSONObject().put("role", "user").put("content", "以下是本周期的脱敏统计摘要 JSON，请据此生成规律总结：\n\n$digestJson"))
             })
         }
-        val root = postRaw(config, body, readTimeoutMs = 120_000)
+        val root = postRaw(config, body)
         val content = root.optJSONArray("choices")
             ?.optJSONObject(0)
             ?.optJSONObject("message")

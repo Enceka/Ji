@@ -79,6 +79,7 @@ export function SettingsPage() {
   const [baseUrl, setBaseUrl] = useState(aiConfig.baseUrl);
   const [model, setModel] = useState(aiConfig.model);
   const [apiKey, setApiKey] = useState(aiConfig.apiKey);
+  const [timeoutSecRaw, setTimeoutSecRaw] = useState(String(aiConfig.timeoutSec ?? 120));
 
   const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
   const [davUser, setDavUser] = useState(webdavConfig.username);
@@ -97,6 +98,7 @@ export function SettingsPage() {
     setBaseUrl(aiConfig.baseUrl);
     setModel(aiConfig.model);
     setApiKey(aiConfig.apiKey);
+    setTimeoutSecRaw(String(aiConfig.timeoutSec ?? 120));
   }, [aiConfig]);
 
   useEffect(() => {
@@ -167,7 +169,13 @@ export function SettingsPage() {
     }
   };
 
-  const currentAi = { baseUrl, model, apiKey };
+  const parsedTimeout = Number(timeoutSecRaw);
+  const currentAi = {
+    baseUrl,
+    model,
+    apiKey,
+    timeoutSec: Number.isFinite(parsedTimeout) ? parsedTimeout : 120,
+  };
   const currentDav = {
     endpointUrl: davUrl,
     username: davUser,
@@ -518,6 +526,18 @@ export function SettingsPage() {
                     placeholder="本地模型可留空"
                   />
                 </div>
+              </div>
+
+              <div className="field">
+                <label>超时时长（秒，10–600）</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={600}
+                  className="input"
+                  value={timeoutSecRaw}
+                  onChange={(e) => setTimeoutSecRaw(e.target.value)}
+                />
               </div>
 
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

@@ -253,6 +253,19 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
       )
     ).rejects.toThrow('网络连接失败');
 
+    // Timeout triggers friendly Chinese error mentioning configured seconds
+    const abortClient = new OpenAICompatibleClient(async () => {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      throw err;
+    });
+    await expect(
+      abortClient.generateInsight(
+        { baseUrl: 'http://127.0.0.1:18081/v1', apiKey: '', model: 'local/test', timeoutSec: 180 },
+        buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
+      )
+    ).rejects.toThrow('180 秒');
+
     // Invalid JSON
     const badJsonClient = new OpenAICompatibleClient(async () => ({
       ok: true,

@@ -4,15 +4,18 @@ public struct AiClientConfig: Equatable, Sendable {
     public var baseUrl: String
     public var model: String
     public var apiKey: String
+    public var timeoutSec: Int
 
     public init(
         baseUrl: String = "https://api.deepseek.com/v1",
         model: String = "deepseek-chat",
-        apiKey: String = ""
+        apiKey: String = "",
+        timeoutSec: Int = 120
     ) {
         self.baseUrl = baseUrl
         self.model = model
         self.apiKey = apiKey
+        self.timeoutSec = min(600, max(10, timeoutSec))
     }
 }
 
@@ -92,13 +95,20 @@ public final class AiAnalysisClient: @unchecked Sendable {
     }
 
     public func testConnection(config: AiClientConfig) async throws {
+        let timeoutSec = min(600, max(10, config.timeoutSec))
         let req = try makeRequest(config: config, body: [
             "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
             "max_tokens": 4,
             "temperature": 0,
             "messages": [["role": "user", "content": "ok"]],
-        ], timeout: 30)
-        let (data, resp) = try await session.data(for: req)
+        ], timeout: TimeInterval(timeoutSec))
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let err as URLError where err.code == .timedOut {
+            throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
             throw RemoteServiceError.message("API 密钥无效或无权限")
@@ -114,6 +124,7 @@ public final class AiAnalysisClient: @unchecked Sendable {
     }
 
     public func generateInsight(config: AiClientConfig, digestJson: String) async throws -> String {
+        let timeoutSec = min(600, max(10, config.timeoutSec))
         let systemPrompt = "你是一位克制、严谨的个人记录规律分析助手。请基于用户提供的结构化统计摘要，用简洁自然的中文输出：1）主要趋势；2）与天气/环境或关联事件最显著的线索；3）1-2条温和可执行的日常留意建议。避免医疗诊断，明确标注样本量局限。"
         let userPrompt = "以下是本周期的脱敏统计摘要 JSON，请据此生成规律总结：\n\n\(digestJson)"
 
@@ -124,8 +135,14 @@ public final class AiAnalysisClient: @unchecked Sendable {
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": userPrompt],
             ],
-        ], timeout: 120)
-        let (data, resp) = try await session.data(for: req)
+        ], timeout: TimeInterval(timeoutSec))
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let err as URLError where err.code == .timedOut {
+            throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
             throw RemoteServiceError.message("API 密钥无效或无权限")

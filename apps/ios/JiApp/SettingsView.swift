@@ -223,6 +223,7 @@ private struct AiSettingsView: View {
     @State private var baseUrl = ""
     @State private var model = ""
     @State private var apiKey = ""
+    @State private var timeoutSecRaw = "120"
     @State private var busy = false
     @State private var notice: String? = nil
 
@@ -263,10 +264,19 @@ private struct AiSettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 SecureField("API 密钥（本地模型可留空）", text: $apiKey)
+                HStack {
+                    Text("超时时长（秒）")
+                    Spacer()
+                    TextField("120", text: $timeoutSecRaw)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 80)
+                }
 
                 HStack {
                     Button("测试连接") {
-                        let cfg = AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey)
+                        let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
+                        let cfg = AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey, timeoutSec: t)
                         busy = true
                         Task {
                             defer { busy = false }
@@ -281,7 +291,9 @@ private struct AiSettingsView: View {
                     .disabled(busy)
                     Spacer()
                     Button("保存") {
-                        state.saveAiConfig(AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey))
+                        let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
+                        state.saveAiConfig(AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey, timeoutSec: t))
+                        timeoutSecRaw = String(min(600, max(10, t)))
                         notice = "已保存模型配置"
                     }
                     .fontWeight(.semibold)
@@ -294,6 +306,7 @@ private struct AiSettingsView: View {
             baseUrl = state.aiConfig.baseUrl
             model = state.aiConfig.model
             apiKey = state.aiConfig.apiKey
+            timeoutSecRaw = String(state.aiConfig.timeoutSec)
         }
     }
 }

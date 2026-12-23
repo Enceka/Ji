@@ -96,6 +96,7 @@ class JiAppController(context: Context) {
             baseUrl = store.getMeta("ai_base_url") ?: "https://api.deepseek.com/v1",
             model = store.getMeta("ai_model") ?: "deepseek-chat",
             apiKey = prefs.getString("ai_api_key", "") ?: "",
+            timeoutSec = (store.getMeta("ai_timeout_sec")?.toIntOrNull() ?: 120).coerceIn(10, 600),
         )
         webdavConfig = WebDavConfig(
             endpointUrl = store.getMeta("webdav_endpoint_url") ?: "",
@@ -279,8 +280,10 @@ class JiAppController(context: Context) {
     }
 
     fun saveAi(cfg: AiClientConfig) {
+        val clamped = cfg.timeoutSec.coerceIn(10, 600)
         store.setMeta("ai_base_url", cfg.baseUrl.trim())
         store.setMeta("ai_model", cfg.model.trim())
+        store.setMeta("ai_timeout_sec", clamped.toString())
         prefs.edit().putString("ai_api_key", cfg.apiKey.trim()).apply()
         reload()
     }

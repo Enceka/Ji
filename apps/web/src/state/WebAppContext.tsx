@@ -13,6 +13,8 @@ import type {
 } from '@/db/types';
 import {
   AnalysisService,
+  DEFAULT_AI_TIMEOUT_SEC,
+  normalizeTimeoutSec,
   OpenAICompatibleClient,
   type AiClientConfig,
 } from '@/domain/ai/llmClient';
@@ -75,6 +77,7 @@ const DEFAULT_AI_CONFIG: AiClientConfig = {
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
   apiKey: '',
+  timeoutSec: DEFAULT_AI_TIMEOUT_SEC,
 };
 
 const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
@@ -249,6 +252,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedTheme,
       savedBaseUrl,
       savedModel,
+      savedTimeoutSec,
       savedApiKey,
       savedDavUrl,
       savedDavUser,
@@ -264,6 +268,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.getMeta('theme_preference'),
       store.getMeta('ai_base_url'),
       store.getMeta('ai_model'),
+      store.getMeta('ai_timeout_sec'),
       loadSecretApiKey(),
       store.getMeta('webdav_endpoint_url'),
       store.getMeta('webdav_username'),
@@ -306,6 +311,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       baseUrl: savedBaseUrl ?? DEFAULT_AI_CONFIG.baseUrl,
       model: savedModel ?? DEFAULT_AI_CONFIG.model,
       apiKey: savedApiKey,
+      timeoutSec: normalizeTimeoutSec(savedTimeoutSec ? Number(savedTimeoutSec) : null),
     });
     setWebdavConfigState({
       endpointUrl: savedDavUrl ?? '',
@@ -547,10 +553,12 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       baseUrl: next.baseUrl.trim() || DEFAULT_AI_CONFIG.baseUrl,
       model: next.model.trim() || DEFAULT_AI_CONFIG.model,
       apiKey: next.apiKey.trim(),
+      timeoutSec: normalizeTimeoutSec(next.timeoutSec),
     };
     await Promise.all([
       store.setMeta('ai_base_url', cleaned.baseUrl),
       store.setMeta('ai_model', cleaned.model),
+      store.setMeta('ai_timeout_sec', String(cleaned.timeoutSec)),
       saveSecretApiKey(cleaned.apiKey),
     ]);
     setAiConfigState(cleaned);
