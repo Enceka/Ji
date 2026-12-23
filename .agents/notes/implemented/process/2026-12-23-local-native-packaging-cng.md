@@ -13,8 +13,8 @@ Status: implemented
 1. **单一真相源（`app.json` + `assets/`）**：应用图标（1024×1024 无透明通道）、Android 自适应图标前景、启动屏图标、Favicon 与中文本地化权限说明统一声明在 `app.json`，`ios/`、`android/` 与 `build-outputs/` 全部加入 `.gitignore`，按需由 `npx expo prebuild` 可复现生成。
 2. **本机打包与体检脚本（`scripts/build/`）**：
    - `scripts/build/doctor.mjs`（`npm run build:doctor`）：探测本机 JDK、Android SDK、Xcode 与 CocoaPods 状态并输出精确补齐命令；
-   - `scripts/build/build-android-local.sh`（`npm run build:android:apk` / `build:android:debug`）：自动探测 Homebrew OpenJDK 17/21 与 Android SDK，执行 `expo prebuild --platform android` 与 `./gradlew assembleRelease`，将 APK 输出至 `build-outputs/`；
-   - `scripts/build/build-ios-local.sh`（`npm run build:ios:sim` / `build:ios:archive`）：自动注入 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`（无需强改系统全局 `xcode-select`），执行 `expo prebuild --platform ios`、`pod install` 与 `xcodebuild`，输出 `.app` 或 `.xcarchive` 至 `build-outputs/`。
+   - `scripts/build/build-android-local.sh`（`npm run build:android:apk` / `build:android:debug`）：自动探测 Homebrew OpenJDK 17/21 与 Android SDK，默认构建主流 `arm64-v8a` 轻量化单架构 APK（可通过 `ANDROID_ARCHS` 环境变量覆盖）；当工作区所在卷剩余空间不足 4GB 时自动借用系统盘临时目录完成 `expo prebuild` 与 `./gradlew assembleRelease`，编完仅将最终 APK 拷回 `build-outputs/` 并自动清理临时目录；
+   - `scripts/build/build-ios-local.sh`（`npm run build:ios:sim` / `build:ios:archive`）：自动注入 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`（无需强改系统全局 `xcode-select`），将 Xcode `DerivedData` 写入系统临时目录并采用单架构 `arm64` 加速编译，输出 `.app` 或 `.xcarchive` 至 `build-outputs/`。
 
 ## Alternatives considered
 

@@ -35,19 +35,23 @@ OUT_DIR="$ROOT_DIR/build-outputs"
 mkdir -p "$OUT_DIR"
 
 if [ "$MODE" = "simulator" ]; then
-  echo "▶ [3/4] 编译 iOS 模拟器安装包 (.app)..."
-  DERIVED="$OUT_DIR/ios-derived"
+  echo "▶ [3/4] 编译 iOS 模拟器安装包 (.app, arm64)..."
+  DERIVED="${TMPDIR:-/tmp}/ji-ios-derived"
+  rm -rf "$DERIVED"
   xcodebuild \
     -workspace "$WORKSPACE" \
     -scheme "$SCHEME" \
     -configuration Release \
     -sdk iphonesimulator \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=YES \
     -derivedDataPath "$DERIVED" \
     build
 
   APP_PATH=$(find "$DERIVED/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
   rm -rf "$OUT_DIR/ji-ios-simulator.app"
   cp -R "$APP_PATH" "$OUT_DIR/ji-ios-simulator.app"
+  rm -rf "$DERIVED"
   echo "✅ [4/4] iOS 模拟器包已生成：$OUT_DIR/ji-ios-simulator.app"
 else
   echo "▶ [3/4] 生成 iOS 真机归档 (.xcarchive)..."
