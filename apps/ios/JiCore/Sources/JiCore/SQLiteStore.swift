@@ -394,6 +394,15 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
+    public func softDeleteTopic(_ id: String, nowMs: EpochMs = DateKeyFormatter.nowMs()) throws {
+        guard var existing = try getTopicById(id, includeDeleted: false) else { return }
+        existing.deletedAt = nowMs
+        existing.updatedAt = nowMs
+        existing.deviceId = try getDeviceId()
+        existing.syncVersion += 1
+        try upsertTopic(existing)
+    }
+
     private func readTopicRow(_ stmt: OpaquePointer) -> EventTopic {
         EventTopic(
             id: colString(stmt, 0) ?? "",

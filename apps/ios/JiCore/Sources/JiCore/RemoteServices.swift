@@ -125,8 +125,8 @@ public final class AiAnalysisClient: @unchecked Sendable {
 
     public func generateInsight(config: AiClientConfig, digestJson: String) async throws -> String {
         let timeoutSec = min(600, max(10, config.timeoutSec))
-        let systemPrompt = "你是一位克制、严谨的个人记录规律分析助手。请基于用户提供的结构化统计摘要，用简洁自然的中文输出：1）主要趋势；2）与天气/环境或关联事件最显著的线索；3）1-2条温和可执行的日常留意建议。避免医疗诊断，明确标注样本量局限。"
-        let userPrompt = "以下是本周期的脱敏统计摘要 JSON，请据此生成规律总结：\n\n\(digestJson)"
+        let systemPrompt = "你是一位克制、严谨的个人记录规律分析助手。请基于用户提供的结构化统计摘要与备注样本（notableSamples），用简洁自然的中文输出：1）主要趋势（含时间、环境、标签及备注中反复出现的睡姿/饮食/作息等共性线索）；2）1-2条谨慎的待验证假设；3）1-2条温和可执行的日常留意建议。若 isSufficientSample 为 false 需明确提示样本较少仅供参考；若 quantified 为 false 勿评价严重度。避免医疗诊断。"
+        let userPrompt = "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n\(digestJson)"
 
         let req = try makeRequest(config: config, body: [
             "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),

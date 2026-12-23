@@ -1,6 +1,6 @@
 import type { DailyWeatherBaseline, EntryWithContext, ReportPeriodType } from '@/db/types';
 import { buildYearSummary } from '@/domain/analytics/aggregators';
-import { analyzeLocalCorrelations } from '@/domain/analytics/correlations';
+import { analyzeLocalCorrelations, MIN_SAMPLE_FOR_INSIGHTS } from '@/domain/analytics/correlations';
 import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
 import { formatLocalDateKey } from '@/domain/recording/recordingService';
@@ -9,8 +9,13 @@ export interface AnalysisDigest {
   topic: string;
   periodType: ReportPeriodType;
   periodKey: string;
+  quantified: boolean;
+  recommendedMinSamples: number;
+  isSufficientSample: boolean;
+  includeNotes: boolean;
   cities: string[];
   totalEntries: number;
+  notedEntriesCount: number;
   avgSeverity: number | null;
   backfillCount: number;
   longestClearDays: number | null;
@@ -44,7 +49,7 @@ export interface AnalysisDigest {
   topTags: Array<{ tag: string; count: number; share: number }>;
   notableSamples: Array<{
     date: string;
-    severity: number;
+    severity: number | null;
     tags: string[];
     note: string;
     weather: string | null;
@@ -59,7 +64,8 @@ function truncateText(text: string, maxLen: number): string {
 /**
  * 构造脱敏、Token 友好的紧凑统计摘要：
  * - 强制剥离精确经纬度（latitude / longitude），仅保留城市名称与气象标量；
- * - 即使输入 1,000+ 条记录，序列化后的 JSON 长度也稳定控制在 3,000 字符以内。
+ * - 当 includeNotes = true（默认）时，优先收录近期带备注的记录，便于 AI 从自由文本备注（如睡姿、饮食、诱因细节）中发现隐性关联；
+ * - 即使输入 1,000+ 条记录，序列化后的 JSON 长度也稳定控制在紧凑范围内。
  */
 export function buildAnalysisDigest(params: {
   topicName: string;
@@ -68,9 +74,22 @@ export function buildAnalysisDigest(params: {
   entries: EntryWithContext[];
   baselines?: DailyWeatherBaseline[];
   crossTopicLinks?: CrossTopicLink[];
+  includeNotes?: boolean;
+  quantified?: boolean;
   nowMs?: number;
 }): AnalysisDigest {
-  const { topicName, periodType, periodKey, entries, baselines = [], crossTopicLinks = [] } = params;
+  const {
+    topicName,
+    periodType,
+    periodKey,
+    entries,
+    baselines = [],
+    crossTopicLinks = [],
+    includeNotes = true,
+  } = params;
+  const inferredQuantified =
+    params.quantified ??
+    (entries[0]?.topic ? entries[0].topic.severityScale > 1 : true);
   const correlations = analyzeLocalCorrelations(entries, baselines);
 
   const citySet = new Set<string>();
@@ -80,9 +99,11 @@ export function buildAnalysisDigest(params: {
   let midday = 0;
   let evening = 0;
   let night = 0;
+  let notedEntriesCount = 0;
 
   for (const item of entries) {
     if (item.entry.isBackfill) backfillCount += 1;
+    if (item.entry.note.trim().length > 0) notedEntriesCount += 1;
     sevSum += item.entry.severity;
 
     const h = new Date(item.entry.occurredAt).getHours();
@@ -112,34 +133,53 @@ export function buildAnalysisDigest(params: {
       .map((m) => ({ month: m.month, count: m.count }));
   }
 
-  // 精选最多 6 条高严重度且有备注或天气的代表样本，严格控长
-  const notableSamples = [...entries]
-    .sort((a, b) => b.entry.severity - a.entry.severity || b.entry.occurredAt - a.entry.occurredAt)
-    .slice(0, 6)
-    .map((item) => {
-      const ctx = mergeContextSnapshots(item.contexts);
-      const weatherParts: string[] = [];
-      if (ctx?.temperatureC != null) weatherParts.push(`${Math.round(ctx.temperatureC)}°C`);
-      if (ctx?.humidityPct != null) weatherParts.push(`湿${Math.round(ctx.humidityPct)}%`);
-      if (ctx?.tempDelta24hC != null) weatherParts.push(`差${Math.round(ctx.tempDelta24hC)}°C`);
-      if (ctx?.pm25 != null) weatherParts.push(`PM${Math.round(ctx.pm25)}`);
+  // 优先收录有备注的近期记录（最多 12 条，每条备注最多 48 字），若不足则用高严重度样本补足至 6 条
+  const notedPool = includeNotes
+    ? [...entries]
+        .filter((x) => x.entry.note.trim().length > 0)
+        .sort((a, b) => b.entry.occurredAt - a.entry.occurredAt)
+        .slice(0, 12)
+    : [];
 
-      return {
-        date: formatLocalDateKey(item.entry.occurredAt),
-        severity: item.entry.severity,
-        tags: item.entry.tags.slice(0, 3),
-        note: truncateText(item.entry.note, 36),
-        weather: weatherParts.length > 0 ? weatherParts.join(' ') : null,
-      };
-    });
+  const chosenIds = new Set(notedPool.map((x) => x.entry.id));
+  const fallbackPool =
+    notedPool.length >= 6
+      ? []
+      : [...entries]
+          .filter((x) => !chosenIds.has(x.entry.id))
+          .sort((a, b) => b.entry.severity - a.entry.severity || b.entry.occurredAt - a.entry.occurredAt)
+          .slice(0, 6 - notedPool.length);
+
+  const notableSamples = [...notedPool, ...fallbackPool].map((item) => {
+    const ctx = mergeContextSnapshots(item.contexts);
+    const weatherParts: string[] = [];
+    if (ctx?.temperatureC != null) weatherParts.push(`${Math.round(ctx.temperatureC)}°C`);
+    if (ctx?.humidityPct != null) weatherParts.push(`湿${Math.round(ctx.humidityPct)}%`);
+    if (ctx?.tempDelta24hC != null) weatherParts.push(`差${Math.round(ctx.tempDelta24hC)}°C`);
+    if (ctx?.pm25 != null) weatherParts.push(`PM${Math.round(ctx.pm25)}`);
+
+    return {
+      date: formatLocalDateKey(item.entry.occurredAt),
+      severity: inferredQuantified ? item.entry.severity : null,
+      tags: item.entry.tags.slice(0, 3),
+      note: includeNotes ? truncateText(item.entry.note.trim(), 48) : '',
+      weather: weatherParts.length > 0 ? weatherParts.join(' ') : null,
+    };
+  });
 
   const digest: AnalysisDigest = {
     topic: topicName,
     periodType,
     periodKey,
+    quantified: inferredQuantified,
+    recommendedMinSamples: MIN_SAMPLE_FOR_INSIGHTS,
+    isSufficientSample: total >= MIN_SAMPLE_FOR_INSIGHTS,
+    includeNotes,
     cities: [...citySet].slice(0, 3),
     totalEntries: total,
-    avgSeverity: total > 0 ? Math.round((sevSum / total) * 100) / 100 : null,
+    notedEntriesCount,
+    avgSeverity:
+      inferredQuantified && total > 0 ? Math.round((sevSum / total) * 100) / 100 : null,
     backfillCount,
     longestClearDays,
     peakMonths,
@@ -156,7 +196,7 @@ export function buildAnalysisDigest(params: {
         share: f.share,
         matched: f.matchedCount,
         eligible: f.eligibleCount,
-        avgSeverity: f.avgSeverity,
+        avgSeverity: inferredQuantified ? f.avgSeverity : null,
       })),
     topTags: correlations.topTags.slice(0, 5),
     notableSamples,

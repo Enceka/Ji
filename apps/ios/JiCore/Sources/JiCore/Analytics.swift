@@ -680,14 +680,59 @@ public enum JiAnalytics {
         periodKey: String,
         entries: [EntryWithContext],
         baselines: [DailyWeatherBaseline] = [],
-        crossTopicLinks: [CrossTopicLink] = []
+        crossTopicLinks: [CrossTopicLink] = [],
+        includeNotes: Bool = true,
+        quantified: Bool = true
     ) -> String {
         let corr = analyzeLocalCorrelations(entries: entries, baselines: baselines)
+        let notedEntries = entries.filter { !$0.entry.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        let notedPool: [EntryWithContext] = includeNotes
+            ? Array(notedEntries.sorted { $0.entry.occurredAt > $1.entry.occurredAt }.prefix(12))
+            : []
+        let chosenIds = Set(notedPool.map(\.entry.id))
+        let fallbackPool: [EntryWithContext] = notedPool.count >= 6
+            ? []
+            : Array(
+                entries
+                    .filter { !chosenIds.contains($0.entry.id) }
+                    .sorted {
+                        if $0.entry.severity != $1.entry.severity { return $0.entry.severity > $1.entry.severity }
+                        return $0.entry.occurredAt > $1.entry.occurredAt
+                    }
+                    .prefix(6 - notedPool.count)
+            )
+
+        let notableSamples: [[String: Any]] = (notedPool + fallbackPool).map { item in
+            let w = MergedWeatherView.merge(item.contexts)
+            var wParts: [String] = []
+            if let t = w?.temperatureC { wParts.append("\(Int(t.rounded()))°C") }
+            if let h = w?.humidityPct { wParts.append("湿\(Int(h.rounded()))%") }
+            if let d = w?.tempDelta24hC { wParts.append("差\(Int(d.rounded()))°C") }
+            if let p = w?.pm25 { wParts.append("PM\(Int(p.rounded()))") }
+            let rawNote = item.entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clippedNote = rawNote.count > 48 ? String(rawNote.prefix(47)) + "…" : rawNote
+
+            var obj: [String: Any] = [
+                "date": DateKeyFormatter.formatLocalDateKey(ms: item.entry.occurredAt),
+                "tags": Array(item.entry.tags.prefix(3)),
+                "note": includeNotes ? clippedNote : "",
+            ]
+            if quantified { obj["severity"] = item.entry.severity }
+            if !wParts.isEmpty { obj["weather"] = wParts.joined(separator: " ") }
+            return obj
+        }
+
         let dict: [String: Any] = [
             "topicName": topicName,
             "periodType": periodType.rawValue,
             "periodKey": periodKey,
+            "quantified": quantified,
+            "recommendedMinSamples": minSampleForInsights,
+            "isSufficientSample": corr.isSufficientSample,
+            "includeNotes": includeNotes,
             "sampleCount": corr.sampleCount,
+            "notedEntriesCount": notedEntries.count,
             "weatherCoveredCount": corr.weatherCoveredCount,
             "baselineDaysCount": corr.baselineDaysCount,
             "riskLifts": corr.riskLifts.map {
@@ -715,6 +760,7 @@ public enum JiAnalytics {
                     "relativeRisk": $0.relativeRisk as Any,
                 ]
             },
+            "notableSamples": notableSamples,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
               let str = String(data: data, encoding: .utf8)

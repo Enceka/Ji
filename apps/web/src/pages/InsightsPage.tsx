@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { TopicIcon } from '@/components/TopicIcon';
 import type { ReportPeriodType } from '@/db/types';
 import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
 import { formatReportAsMarkdown } from '@/domain/ai/llmClient';
@@ -30,6 +31,7 @@ export function InsightsPage() {
   const now = useMemo(() => new Date(), []);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [periodType, setPeriodType] = useState<ReportPeriodType>('year');
+  const [includeNotes, setIncludeNotes] = useState(true);
   const [showDigest, setShowDigest] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -84,6 +86,11 @@ export function InsightsPage() {
     [activeTopic, topics, allEntries]
   );
 
+  const notedCount = useMemo(
+    () => filteredEntries.filter((x) => x.entry.note.trim().length > 0).length,
+    [filteredEntries]
+  );
+
   const digestPreview = useMemo(() => {
     if (!activeTopic) return '';
     return JSON.stringify(
@@ -94,11 +101,13 @@ export function InsightsPage() {
         entries: filteredEntries,
         baselines: weatherBaselines,
         crossTopicLinks: crossLinks,
+        includeNotes,
+        quantified: activeTopic.severityScale > 1,
       }),
       null,
       2
     );
-  }, [activeTopic, periodType, periodKey, filteredEntries, weatherBaselines, crossLinks]);
+  }, [activeTopic, periodType, periodKey, filteredEntries, weatherBaselines, crossLinks, includeNotes]);
 
   const topicReports = useMemo(
     () => (activeTopic ? reports.filter((r) => r.topicId === activeTopic.id) : []),
@@ -133,6 +142,8 @@ export function InsightsPage() {
         entries: filteredEntries,
         baselines: weatherBaselines,
         crossTopicLinks: crossLinks,
+        includeNotes,
+        quantified: activeTopic.severityScale > 1,
       });
       setSelectedReportId(created.id);
       setNotice('已生成并保存分析总结');
@@ -159,12 +170,13 @@ export function InsightsPage() {
             <button
               key={t.id}
               className={`chip ${activeTopic?.id === t.id ? 'active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
               onClick={() => {
                 setSelectedTopicId(t.id);
                 setSelectedReportId(null);
               }}
             >
-              {t.icon} {t.name}
+              <TopicIcon icon={t.icon} size={15} /> {t.name}
             </button>
           ))}
         </div>
@@ -273,7 +285,7 @@ export function InsightsPage() {
       )}
 
       <div className="card">
-        <div className="entry-top" style={{ marginBottom: 10 }}>
+        <div className="entry-top" style={{ marginBottom: 8 }}>
           <strong>AI 总结</strong>
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="btn-ghost" onClick={() => setShowDigest((v) => !v)}>
@@ -287,6 +299,31 @@ export function InsightsPage() {
               {generating ? '生成中…' : '生成总结'}
             </button>
           </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 8,
+            fontSize: 12,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span>
+            {correlation.isSufficientSample
+              ? `当前 ${correlation.sampleCount} 条，已达建议样本量`
+              : `建议累计 ${MIN_SAMPLE_FOR_INSIGHTS} 条以上规律更稳健（当前 ${correlation.sampleCount} 条，可先试跑）`}
+          </span>
+          <button
+            className={`chip ${includeNotes ? 'active' : ''}`}
+            onClick={() => setIncludeNotes((v) => !v)}
+          >
+            {includeNotes ? `包含备注（${notedCount} 条）` : '不包含备注'}
+          </button>
         </div>
 
         {showDigest && <pre className="pre-box">{digestPreview}</pre>}

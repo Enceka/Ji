@@ -124,6 +124,7 @@ private final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate 
 public final class JiAppState: ObservableObject {
     @Published public var topics: [EventTopic] = []
     @Published public var allTopics: [EventTopic] = []
+    @Published public var topicSeverityLabels: [String: [String]] = [:]
     @Published public var monthCounts: [String: Int] = [:]
     @Published public var allEntries: [EntryWithContext] = []
     @Published public var weatherBaselines: [DailyWeatherBaseline] = []
@@ -170,6 +171,14 @@ public final class JiAppState: ObservableObject {
         var counts: [String: Int] = [:]
         for item in entries where item.entry.occurredAt >= monthStartMs {
             counts[item.entry.topicId, default: 0] += 1
+        }
+        var sevLabelsMap: [String: [String]] = [:]
+        for t in everyTopic {
+            if let raw = try? store.getMeta("topic_sev_labels:\(t.id)"),
+               let data = raw.data(using: .utf8),
+               let arr = try? JSONDecoder().decode([String].self, from: data) {
+                sevLabelsMap[t.id] = arr
+            }
         }
 
         let cityKey = (try? store.getMeta("default_city_key")) ?? PresetCity.defaultKey
@@ -222,6 +231,7 @@ public final class JiAppState: ObservableObject {
 
         self.allTopics = everyTopic
         self.topics = activeTopics
+        self.topicSeverityLabels = sevLabelsMap
         self.monthCounts = counts
         self.allEntries = entries
         self.reports = savedReports
@@ -333,13 +343,13 @@ public final class JiAppState: ObservableObject {
         reload()
     }
 
-    public func createTopic(name: String, icon: String, severityScale: Int, quickTags: [String]) {
+    public func createTopic(name: String, icon: String, severityScale: Int, quickTags: [String], severityLabels: [String] = []) {
         let nowMs = DateKeyFormatter.nowMs()
         let devId = (try? store.getDeviceId()) ?? "dev-ios"
         let topic = EventTopic(
             id: UUIDv7.generate(nowMs: nowMs),
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            icon: icon,
+            icon: icon.isEmpty ? "✦" : icon,
             severityScale: severityScale,
             quickTags: quickTags,
             createdAt: nowMs,
@@ -347,19 +357,30 @@ public final class JiAppState: ObservableObject {
             deviceId: devId
         )
         try? store.upsertTopic(topic)
+        if !severityLabels.isEmpty, let data = try? JSONEncoder().encode(severityLabels), let str = String(data: data, encoding: .utf8) {
+            try? store.setMeta("topic_sev_labels:\(topic.id)", value: str)
+        }
         reload()
     }
 
-    public func updateTopic(_ topic: EventTopic, name: String? = nil, icon: String? = nil, severityScale: Int? = nil, quickTags: [String]? = nil, isArchived: Bool? = nil) {
+    public func updateTopic(_ topic: EventTopic, name: String? = nil, icon: String? = nil, severityScale: Int? = nil, quickTags: [String]? = nil, isArchived: Bool? = nil, severityLabels: [String]? = nil) {
         var next = topic
         if let name { next.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let icon { next.icon = icon }
+        if let icon { next.icon = icon.isEmpty ? "✦" : icon }
         if let severityScale { next.severityScale = severityScale }
         if let quickTags { next.quickTags = quickTags }
         if let isArchived { next.isArchived = isArchived }
         next.updatedAt = DateKeyFormatter.nowMs()
         next.syncVersion += 1
         try? store.upsertTopic(next)
+        if let severityLabels, let data = try? JSONEncoder().encode(severityLabels), let str = String(data: data, encoding: .utf8) {
+            try? store.setMeta("topic_sev_labels:\(topic.id)", value: str)
+        }
+        reload()
+    }
+
+    public func deleteTopic(_ topicId: String) {
+        try? store.softDeleteTopic(topicId)
         reload()
     }
 
@@ -501,7 +522,8 @@ public final class JiAppState: ObservableObject {
         periodType: ReportPeriodType,
         periodKey: String,
         entries: [EntryWithContext],
-        crossTopicLinks: [CrossTopicLink]
+        crossTopicLinks: [CrossTopicLink],
+        includeNotes: Bool = true
     ) async throws -> AnalysisReport {
         let digest = JiAnalytics.buildAnalysisDigestJson(
             topicName: topic.name,
@@ -509,7 +531,9 @@ public final class JiAppState: ObservableObject {
             periodKey: periodKey,
             entries: entries,
             baselines: weatherBaselines,
-            crossTopicLinks: crossTopicLinks
+            crossTopicLinks: crossTopicLinks,
+            includeNotes: includeNotes,
+            quantified: topic.severityScale > 1
         )
         let markdown = try await aiClient.generateInsight(config: aiConfig, digestJson: digest)
         let nowMs = DateKeyFormatter.nowMs()

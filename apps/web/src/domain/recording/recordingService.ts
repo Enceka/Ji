@@ -170,6 +170,10 @@ export class RecordingService {
     await this.updateTopic(topicId, { isArchived: true }, nowMs);
   }
 
+  async softDeleteTopic(topicId: string, nowMs: number = Date.now()): Promise<void> {
+    await this.store.softDeleteTopic(topicId, nowMs);
+  }
+
   async recordEvent(input: RecordEventInput): Promise<EventEntry> {
     const topic = await this.store.getTopicById(input.topicId);
     if (!topic) {

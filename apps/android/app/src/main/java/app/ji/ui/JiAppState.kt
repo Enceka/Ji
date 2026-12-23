@@ -33,6 +33,7 @@ class JiAppController(context: Context) {
 
     var topics by mutableStateOf<List<EventTopic>>(emptyList())
     var allTopics by mutableStateOf<List<EventTopic>>(emptyList())
+    var topicSeverityLabels by mutableStateOf<Map<String, List<String>>>(emptyMap())
     var monthCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var allEntries by mutableStateOf<List<EntryWithContext>>(emptyList())
     var baselines by mutableStateOf<List<DailyWeatherBaseline>>(emptyList())
@@ -61,6 +62,13 @@ class JiAppController(context: Context) {
         val zone = ZoneId.systemDefault()
         val monthStartMs = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val counts = entries.filter { it.entry.occurredAt >= monthStartMs }.groupingBy { it.entry.topicId }.eachCount()
+        val sevMap = mutableMapOf<String, List<String>>()
+        for (t in every) {
+            val raw = store.getMeta("topic_sev_labels:${t.id}")
+            if (!raw.isNullOrBlank()) {
+                sevMap[t.id] = JsonCodec.decodeStringList(raw)
+            }
+        }
 
         val cityKey = store.getMeta("default_city_key") ?: PresetCity.DEFAULT_KEY
         val resolvedCity = PresetCity.parseStored(store.getMeta("default_city_json"), cityKey)
@@ -82,6 +90,7 @@ class JiAppController(context: Context) {
 
         allTopics = every
         topics = active
+        topicSeverityLabels = sevMap
         monthCounts = counts
         allEntries = entries
         defaultCityKey = resolvedCity.key
@@ -176,18 +185,40 @@ class JiAppController(context: Context) {
         reload()
     }
 
-    fun createTopic(name: String, icon: String, scale: Int, quickTags: List<String>) {
+    fun createTopic(name: String, icon: String, scale: Int, quickTags: List<String>, severityLabels: List<String> = emptyList()) {
         val now = System.currentTimeMillis()
+        val id = UUIDv7.generate(now)
         store.upsertTopic(EventTopic(
-            id = UUIDv7.generate(now),
+            id = id,
             name = name.trim(),
-            icon = icon,
+            icon = icon.ifBlank { "✦" },
             severityScale = scale,
             quickTags = quickTags,
             createdAt = now,
             updatedAt = now,
             deviceId = store.getDeviceId(),
         ))
+        if (severityLabels.isNotEmpty()) {
+            store.setMeta("topic_sev_labels:$id", JsonCodec.encodeStringList(severityLabels))
+        }
+        reload()
+    }
+
+    fun updateTopic(topic: EventTopic, name: String, icon: String, scale: Int, quickTags: List<String>, severityLabels: List<String>) {
+        store.upsertTopic(topic.copy(
+            name = name.trim(),
+            icon = icon.ifBlank { "✦" },
+            severityScale = scale,
+            quickTags = quickTags,
+            updatedAt = System.currentTimeMillis(),
+            syncVersion = topic.syncVersion + 1,
+        ))
+        store.setMeta("topic_sev_labels:${topic.id}", JsonCodec.encodeStringList(severityLabels))
+        reload()
+    }
+
+    fun deleteTopic(topicId: String) {
+        store.softDeleteTopic(topicId)
         reload()
     }
 
@@ -356,9 +387,19 @@ class JiAppController(context: Context) {
         periodKey: String,
         entries: List<EntryWithContext>,
         crossLinks: List<CrossTopicLink>,
+        includeNotes: Boolean = true,
         onDone: (String) -> Unit,
     ) {
-        val digest = JiAnalytics.buildDigestJson(topic.name, periodType, periodKey, entries, baselines, crossLinks)
+        val digest = JiAnalytics.buildDigestJson(
+            topic.name,
+            periodType,
+            periodKey,
+            entries,
+            baselines,
+            crossLinks,
+            includeNotes = includeNotes,
+            quantified = topic.severityScale > 1,
+        )
         val cfg = aiConfig
         scope.launch {
             val res = withContext(Dispatchers.IO) {

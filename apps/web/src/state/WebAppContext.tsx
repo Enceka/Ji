@@ -115,6 +115,7 @@ interface WebAppContextValue {
   ready: boolean;
   topics: EventTopic[];
   allTopics: EventTopic[];
+  topicSeverityLabels: Record<string, string[]>;
   monthCounts: Record<string, number>;
   recentEntries: EntryWithContext[];
   allEntries: EntryWithContext[];
@@ -141,8 +142,9 @@ interface WebAppContextValue {
     overrideCityKey?: string | null
   ) => Promise<void>;
   retryEnrichment: (entryId: string, overrideCityKey?: string | null) => Promise<boolean>;
-  createTopic: (input: CreateTopicInput) => Promise<EventTopic>;
-  updateTopic: (topicId: string, patch: UpdateTopicInput) => Promise<void>;
+  createTopic: (input: CreateTopicInput, severityLabels?: string[]) => Promise<EventTopic>;
+  updateTopic: (topicId: string, patch: UpdateTopicInput, severityLabels?: string[]) => Promise<void>;
+  deleteTopic: (topicId: string) => Promise<void>;
   deleteEntry: (entryId: string) => Promise<void>;
   dismissYesterdayPrompt: () => Promise<void>;
   setDefaultCityKey: (cityKey: string) => Promise<void>;
@@ -169,6 +171,8 @@ interface WebAppContextValue {
     entries: EntryWithContext[];
     baselines?: DailyWeatherBaseline[];
     crossTopicLinks?: CrossTopicLink[];
+    includeNotes?: boolean;
+    quantified?: boolean;
   }) => Promise<AnalysisReport>;
   exportBackupEnvelope: () => Promise<SyncEnvelope>;
   importBackupJson: (jsonText: string) => Promise<MergeResult>;
@@ -187,6 +191,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [topics, setTopics] = useState<EventTopic[]>([]);
   const [allTopics, setAllTopics] = useState<EventTopic[]>([]);
+  const [topicSeverityLabels, setTopicSeverityLabels] = useState<Record<string, string[]>>({});
   const [monthCounts, setMonthCounts] = useState<Record<string, number>>({});
   const [allEntries, setAllEntries] = useState<EntryWithContext[]>([]);
   const [weatherBaselines, setWeatherBaselines] = useState<DailyWeatherBaseline[]>([]);
@@ -220,11 +225,23 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     const activeTopics = everyTopic.filter((t) => !t.isArchived);
 
     const counts: Record<string, number> = {};
-    await Promise.all(
-      activeTopics.map(async (t) => {
+    const sevLabelMap: Record<string, string[]> = {};
+    await Promise.all([
+      ...activeTopics.map(async (t) => {
         counts[t.id] = await svc.countTopicEntriesInMonth(t.id);
-      })
-    );
+      }),
+      ...everyTopic.map(async (t) => {
+        const raw = await store.getMeta(`topic_sev_labels:${t.id}`);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) sevLabelMap[t.id] = parsed.map(String);
+          } catch {
+            // ignore
+          }
+        }
+      }),
+    ]);
 
     let prompt: YesterdayPrompt | null = null;
     let primaryRule: ReminderRule | null = null;
@@ -293,6 +310,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
 
     setAllTopics(everyTopic);
     setTopics(activeTopics);
+    setTopicSeverityLabels(sevLabelMap);
     setMonthCounts(counts);
     setAllEntries(entries);
     setReports(savedReports);
@@ -440,10 +458,14 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createTopic = useCallback(
-    async (input: CreateTopicInput) => {
+    async (input: CreateTopicInput, severityLabels?: string[]) => {
       const svc = recordingRef.current;
-      if (!svc) throw new Error('存储尚未就绪');
+      const store = storeRef.current;
+      if (!svc || !store) throw new Error('存储尚未就绪');
       const created = await svc.createTopic(input);
+      if (severityLabels && severityLabels.length > 0) {
+        await store.setMeta(`topic_sev_labels:${created.id}`, JSON.stringify(severityLabels));
+      }
       await loadSnapshot();
       return created;
     },
@@ -451,10 +473,24 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateTopic = useCallback(
-    async (topicId: string, patch: UpdateTopicInput) => {
+    async (topicId: string, patch: UpdateTopicInput, severityLabels?: string[]) => {
+      const svc = recordingRef.current;
+      const store = storeRef.current;
+      if (!svc || !store) return;
+      await svc.updateTopic(topicId, patch);
+      if (severityLabels !== undefined) {
+        await store.setMeta(`topic_sev_labels:${topicId}`, JSON.stringify(severityLabels));
+      }
+      await loadSnapshot();
+    },
+    [loadSnapshot]
+  );
+
+  const deleteTopic = useCallback(
+    async (topicId: string) => {
       const svc = recordingRef.current;
       if (!svc) return;
-      await svc.updateTopic(topicId, patch);
+      await svc.softDeleteTopic(topicId);
       await loadSnapshot();
     },
     [loadSnapshot]
@@ -646,6 +682,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       entries: EntryWithContext[];
       baselines?: DailyWeatherBaseline[];
       crossTopicLinks?: CrossTopicLink[];
+      includeNotes?: boolean;
+      quantified?: boolean;
     }) => {
       const anaSvc = analysisRef.current;
       if (!anaSvc) throw new Error('分析服务尚未就绪');
@@ -681,6 +719,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         ready,
         topics,
         allTopics,
+        topicSeverityLabels,
         monthCounts,
         recentEntries: allEntries.slice(0, 80),
         allEntries,
@@ -704,6 +743,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         retryEnrichment,
         createTopic,
         updateTopic,
+        deleteTopic,
         deleteEntry,
         dismissYesterdayPrompt,
         setDefaultCityKey,

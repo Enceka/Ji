@@ -34,8 +34,13 @@ struct ReviewView: View {
                         HStack(spacing: 8) {
                             ForEach(state.topics) { t in
                                 let active = activeTopic?.id == t.id
-                                Button("\(t.icon) \(t.name)") {
+                                Button {
                                     selectedTopicId = t.id
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        TopicIconView(icon: t.icon, size: 15)
+                                        Text(t.name)
+                                    }
                                 }
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)

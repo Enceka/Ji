@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -169,7 +170,7 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
                                         Box(
                                             modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(palette.bgSubtle),
                                             contentAlignment = Alignment.Center,
-                                        ) { Text(topic.icon, fontSize = 14.sp) }
+                                        ) { TopicIconView(topic.icon, 18.dp) }
                                         Box(
                                             modifier = Modifier.size(22.dp).clip(CircleShape).background(palette.accentSoft),
                                             contentAlignment = Alignment.Center,
@@ -226,9 +227,12 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(palette.sev[sev]))
-                            Text("${item.topic?.icon ?: "✦"} ${item.topic?.name ?: "事件"}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary)
+                            TopicIconView(item.topic?.icon, 16.dp)
+                            Text(item.topic?.name ?: "事件", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary)
                             if ((item.topic?.severityScale ?: 5) > 1) {
-                                Text("${sev}级·${severityLabel(sev)}", fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
+                                val scale = item.topic?.severityScale ?: 5
+                                val customLbls = controller.topicSeverityLabels[item.entry.topicId]
+                                Text("${sev}级·${severityLabel(sev, scale, customLbls)}", fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
                             }
                             if (item.entry.isBackfill) {
                                 Text("补记", fontSize = 11.sp, color = palette.warmText, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.warmBg).padding(horizontal = 7.dp, vertical = 2.dp))
@@ -282,7 +286,7 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
     }
 
     quickTopic?.let { topic ->
-        QuickRecordDialog(topic, quickBackfill, palette, onDismiss = { quickTopic = null }) { ms, isBf, sev, tags, note ->
+        QuickRecordDialog(topic, controller.topicSeverityLabels[topic.id], quickBackfill, palette, onDismiss = { quickTopic = null }) { ms, isBf, sev, tags, note ->
             controller.recordEvent(topic.id, ms, isBf, sev, tags, note)
             quickTopic = null
         }
@@ -304,48 +308,69 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
 @Composable
 private fun QuickRecordDialog(
     topic: EventTopic,
+    customLabels: List<String>?,
     initialBackfill: Boolean,
     palette: JiPalette,
     onDismiss: () -> Unit,
     onSave: (Long, Boolean, Int, List<String>, String) -> Unit,
 ) {
     var preset by remember { mutableStateOf(if (initialBackfill) "yesterday" else "now") }
-    var severity by remember { mutableStateOf(minOf(3, maxOf(1, topic.severityScale))) }
+    var severity by remember { mutableStateOf(if (topic.severityScale <= 1) 1 else (topic.severityScale + 1) / 2) }
     var tags by remember { mutableStateOf(setOf<String>()) }
+    var customTagInput by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    val selectableTags = remember(topic.quickTags, tags) { (topic.quickTags + tags).distinct() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.bgSurface,
-        title = { Text("${topic.icon} ${topic.name}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                TopicIconView(topic.icon, 20.dp)
+                Text(topic.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("now" to "刚刚", "morning" to "今早", "yesterday" to "昨天").forEach { (k, label) ->
                         PillChip(label, preset == k, palette) { preset = k }
                     }
                 }
                 if (topic.severityScale > 1) {
-                    Text("程度：${severity}级 · ${severityLabel(severity)}", fontSize = 12.sp, color = palette.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("程度：${severity}级 · ${severityLabel(severity, topic.severityScale, customLabels)}", fontSize = 12.sp, color = palette.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         (1..topic.severityScale).forEach { lv ->
-                            PillChip("$lv", severity == lv, palette) { severity = lv }
+                            PillChip("$lv·${severityLabel(lv, topic.severityScale, customLabels)}", severity == lv, palette) { severity = lv }
                         }
                     }
                 }
-                if (topic.quickTags.isNotEmpty()) {
+                if (selectableTags.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        topic.quickTags.forEach { t ->
+                        selectableTags.forEach { t ->
                             PillChip(t, tags.contains(t), palette) {
                                 tags = if (tags.contains(t)) tags - t else tags + t
                             }
                         }
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = customTagInput,
+                        onValueChange = { customTagInput = it },
+                        placeholder = { Text("补充临时标签", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        val t = customTagInput.trim()
+                        if (t.isNotEmpty()) { tags = tags + t; customTagInput = "" }
+                    }) { Text("添加") }
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    placeholder = { Text("选填备注", fontSize = 13.sp) },
+                    placeholder = { Text("备注（可参与 AI 规律分析）", fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -413,47 +438,184 @@ private fun EntryDetailDialog(
 
 @Composable
 private fun TopicManageDialog(controller: JiAppController, palette: JiPalette, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var editingTopic by remember { mutableStateOf<EventTopic?>(null) }
+    var isEditing by remember { mutableStateOf(false) }
+    var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+
     var name by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf("🌿") }
-    var scale by remember { mutableStateOf(5) }
-    var tagsRaw by remember { mutableStateOf("") }
+    var customIconText by remember { mutableStateOf("") }
+    var quantified by remember { mutableStateOf(false) }
+    var scale by remember { mutableStateOf(3) }
+    var levelLabels by remember { mutableStateOf(defaultSeverityLabels(3)) }
+    var tags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var newTagText by remember { mutableStateOf("") }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            compressImageUriToDataUri(context, uri)?.let { dataUri ->
+                icon = dataUri
+                customIconText = ""
+            }
+        }
+    }
+
+    fun openEditor(existing: EventTopic?) {
+        editingTopic = existing
+        isEditing = true
+        confirmDeleteId = null
+        newTagText = ""
+        if (existing == null) {
+            name = ""; icon = "🌿"; customIconText = ""
+            quantified = false; scale = 3
+            levelLabels = defaultSeverityLabels(3)
+            tags = emptyList()
+        } else {
+            name = existing.name
+            icon = existing.icon
+            customIconText = if (existing.icon.startsWith("data:image/")) "" else existing.icon
+            quantified = existing.severityScale > 1
+            scale = if (quantified) existing.severityScale else 3
+            val saved = controller.topicSeverityLabels[existing.id]
+            val defs = defaultSeverityLabels(scale)
+            levelLabels = (0 until scale).map { idx ->
+                saved?.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: defs.getOrElse(idx) { "${idx + 1}级" }
+            }
+            tags = existing.quickTags
+        }
+    }
+
+    val presetIcons = listOf("🌬️", "☁️", "☕", "🌙", "😴", "🏃", "💊", "🌿", "🌧️", "✦")
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.bgSurface,
-        title = { Text("管理事件", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text(if (!isEditing) "管理事件" else if (editingTopic == null) "新增事件" else "编辑事件", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                controller.allTopics.forEach { t ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${t.icon} ${t.name}", fontSize = 13.sp, color = if (t.isArchived) palette.textTertiary else palette.textPrimary)
-                        if (t.isArchived) {
-                            TextButton(onClick = { controller.setTopicArchived(t, false) }) { Text("恢复", fontSize = 12.sp) }
-                        } else if (controller.topics.size > 1) {
-                            TextButton(onClick = { controller.setTopicArchived(t, true) }) { Text("归档", fontSize = 12.sp) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (!isEditing) {
+                    controller.allTopics.forEach { t ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                TopicIconView(t.icon, 18.dp)
+                                Column {
+                                    Text(t.name, fontSize = 13.sp, color = if (t.isArchived) palette.textTertiary else palette.textPrimary)
+                                    Text("${if (t.severityScale <= 1) "不量化" else "${t.severityScale}级"} · ${t.quickTags.size}标签", fontSize = 10.sp, color = palette.textTertiary)
+                                }
+                            }
+                            if (t.isArchived) {
+                                TextButton(onClick = { controller.setTopicArchived(t, false) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("恢复", fontSize = 11.sp) }
+                            } else {
+                                TextButton(onClick = { openEditor(t) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("编辑", fontSize = 11.sp) }
+                                if (controller.topics.size > 1) {
+                                    TextButton(onClick = { controller.setTopicArchived(t, true) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("归档", fontSize = 11.sp) }
+                                }
+                            }
+                            if (t.isArchived || controller.topics.size > 1) {
+                                TextButton(
+                                    onClick = {
+                                        if (confirmDeleteId != t.id) confirmDeleteId = t.id
+                                        else { controller.deleteTopic(t.id); confirmDeleteId = null }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                ) { Text(if (confirmDeleteId == t.id) "确认删" else "删除", fontSize = 11.sp, color = palette.danger) }
+                            }
                         }
                     }
-                }
-                HorizontalDivider(color = palette.borderSubtle)
-                OutlinedTextField(value = name, onValueChange = { name = it }, placeholder = { Text("新增事件名称") }, singleLine = true)
-                OutlinedTextField(value = tagsRaw, onValueChange = { tagsRaw = it }, placeholder = { Text("常用标签（顿号分隔）") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1 to "仅计次", 3 to "3级", 5 to "5级").forEach { (v, l) -> PillChip(l, scale == v, palette) { scale = v } }
+                    OutlinedButton(onClick = { openEditor(null) }, modifier = Modifier.fillMaxWidth()) { Text("＋ 新增事件") }
+                } else {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(palette.bgSubtle), contentAlignment = Alignment.Center) {
+                            TopicIconView(icon, 22.dp)
+                        }
+                        OutlinedTextField(
+                            value = customIconText,
+                            onValueChange = {
+                                customIconText = it
+                                if (it.trim().isNotEmpty()) icon = it.trim().take(2)
+                            },
+                            placeholder = { Text("自定义Emoji", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = { imagePicker.launch("image/*") }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("选图", fontSize = 11.sp) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        presetIcons.forEach { ch ->
+                            PillChip(ch, icon == ch, palette) { icon = ch; customIconText = ch }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("量化记录程度", fontSize = 13.sp, color = palette.textPrimary)
+                            Text(if (quantified) "按分级打分记录" else "仅记录发生，不打分", fontSize = 10.sp, color = palette.textTertiary)
+                        }
+                        Switch(checked = quantified, onCheckedChange = { quantified = it })
+                    }
+                    if (quantified) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(2, 3, 4, 5).forEach { v ->
+                                PillChip("${v}级", scale == v, palette) {
+                                    scale = v
+                                    levelLabels = defaultSeverityLabels(v)
+                                }
+                            }
+                        }
+                        levelLabels.take(scale).forEachIndexed { idx, lbl ->
+                            OutlinedTextField(
+                                value = lbl,
+                                onValueChange = { nv ->
+                                    levelLabels = levelLabels.toMutableList().also { list ->
+                                        while (list.size <= idx) list.add("")
+                                        list[idx] = nv
+                                    }
+                                },
+                                label = { Text("${idx + 1} 级名称", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Text("常用标签（点击删除）", fontSize = 11.sp, color = palette.textTertiary)
+                    if (tags.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            tags.forEach { t ->
+                                PillChip("$t ✕", true, palette) { tags = tags.filterNot { it == t } }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = newTagText, onValueChange = { newTagText = it }, placeholder = { Text("输入新标签", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val parts = newTagText.split(',', '，', '、').map { it.trim() }.filter { it.isNotEmpty() }
+                            if (parts.isNotEmpty()) { tags = (tags + parts).distinct(); newTagText = "" }
+                        }) { Text("添加") }
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        val parsed = tagsRaw.split(',', '，', '、', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-                        controller.createTopic(name, icon, scale, parsed)
-                        name = ""; tagsRaw = ""
-                    } else onDismiss()
-                },
-            ) { Text(if (name.isNotBlank()) "添加" else "完成") }
+            if (isEditing) {
+                Button(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        val finalScale = if (quantified) scale else 1
+                        val finalLabels = if (quantified) levelLabels.take(scale) else emptyList()
+                        val existing = editingTopic
+                        if (existing == null) controller.createTopic(name, icon, finalScale, tags, finalLabels)
+                        else controller.updateTopic(existing, name, icon, finalScale, tags, finalLabels)
+                        isEditing = false
+                    },
+                ) { Text("保存") }
+            } else {
+                Button(onClick = onDismiss) { Text("完成") }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        dismissButton = {
+            TextButton(onClick = { if (isEditing) isEditing = false else onDismiss() }) { Text(if (isEditing) "返回" else "关闭") }
+        },
     )
 }
 
@@ -616,6 +778,8 @@ private fun KpiMini(palette: JiPalette, title: String, value: String, sub: Strin
 fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
     var selectedTopicId by remember { mutableStateOf<String?>(null) }
     var periodType by remember { mutableStateOf("year") }
+    var includeNotes by remember { mutableStateOf(true) }
+    var showDigest by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var generating by remember { mutableStateOf(false) }
 
@@ -700,21 +864,46 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
 
         item {
             JiCard(palette) {
+                val notedCount = topicEntries.count { it.entry.note.trim().isNotEmpty() }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("AI 总结", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary)
-                    Button(
-                        enabled = !generating && activeTopic != null,
-                        onClick = {
-                            val t = activeTopic ?: return@Button
-                            generating = true
-                            controller.generateAiReport(t, periodType, periodKey, topicEntries, crossLinks) {
-                                generating = false
-                                notice = it
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                        shape = RoundedCornerShape(999.dp),
-                    ) { Text(if (generating) "生成中…" else "生成总结", fontSize = 12.sp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { showDigest = !showDigest }) { Text(if (showDigest) "收起摘要" else "查看摘要", fontSize = 12.sp) }
+                        Button(
+                            enabled = !generating && activeTopic != null,
+                            onClick = {
+                                val t = activeTopic ?: return@Button
+                                generating = true
+                                controller.generateAiReport(t, periodType, periodKey, topicEntries, crossLinks, includeNotes) {
+                                    generating = false
+                                    notice = it
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text(if (generating) "生成中…" else "生成总结", fontSize = 12.sp) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (corr.isSufficientSample) "当前 ${corr.sampleCount} 条，已达建议样本量"
+                    else "建议累计 ${JiAnalytics.MIN_SAMPLE_FOR_INSIGHTS} 条以上规律更稳健（当前 ${corr.sampleCount} 条，可先试跑）",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("包含备注参与分析（$notedCount 条）", fontSize = 12.sp, color = palette.textSecondary)
+                    Switch(checked = includeNotes, onCheckedChange = { includeNotes = it })
+                }
+                if (showDigest && activeTopic != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        JiAnalytics.buildDigestJson(activeTopic.name, periodType, periodKey, topicEntries, controller.baselines, crossLinks, includeNotes, activeTopic.severityScale > 1),
+                        fontSize = 10.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bgApp).padding(8.dp),
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

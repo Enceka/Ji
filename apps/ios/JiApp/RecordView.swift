@@ -1,4 +1,5 @@
 import JiCore
+import PhotosUI
 import SwiftUI
 
 struct RecordView: View {
@@ -105,8 +106,7 @@ struct RecordView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Text(topic.icon)
-                                        .font(.callout)
+                                    TopicIconView(icon: topic.icon, size: 18)
                                         .frame(width: 28, height: 28)
                                         .background(JiTheme.bgSubtle)
                                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -159,6 +159,7 @@ struct RecordView: View {
                     ForEach(state.allEntries.prefix(80)) { item in
                         EntryCardRow(
                             item: item,
+                            severityLabels: state.topicSeverityLabels[item.entry.topicId],
                             isEnriching: state.enrichingEntryIds.contains(item.entry.id),
                             onTap: { editingItem = item },
                             onRetryWeather: { state.triggerEnrichment(entryId: item.entry.id) }
@@ -186,6 +187,7 @@ struct RecordView: View {
 
 private struct EntryCardRow: View {
     let item: EntryWithContext
+    let severityLabels: [String]?
     let isEnriching: Bool
     let onTap: () -> Void
     let onRetryWeather: () -> Void
@@ -212,11 +214,13 @@ private struct EntryCardRow: View {
                 Circle()
                     .fill(JiTheme.severityColor(sev))
                     .frame(width: 8, height: 8)
-                Text("\(item.topic?.icon ?? "✦") \(item.topic?.name ?? "事件")")
+                TopicIconView(icon: item.topic?.icon ?? "✦", size: 16)
+                Text(item.topic?.name ?? "事件")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(JiTheme.textPrimary)
                 if (item.topic?.severityScale ?? 5) > 1 {
-                    Text("\(sev)级·\(JiTheme.severityLabel(sev))")
+                    let scale = item.topic?.severityScale ?? 5
+                    Text("\(sev)级·\(JiTheme.severityLabel(sev, scale: scale, customLabels: severityLabels))")
                         .font(.caption2)
                         .foregroundStyle(JiTheme.textSecondary)
                         .padding(.horizontal, 8)
@@ -329,11 +333,14 @@ struct QuickRecordSheet: View {
     @State private var customDate: Date = Date()
     @State private var severity: Int = 3
     @State private var selectedTags: Set<String> = []
+    @State private var customTagInput: String = ""
     @State private var note: String = ""
     @State private var overrideCity: PresetCity? = nil
     @State private var cityPickerPresented = false
 
     var body: some View {
+        let customLabels = state.topicSeverityLabels[topic.id]
+        let allTags = Array(NSOrderedSet(array: topic.quickTags + Array(selectedTags))).compactMap { $0 as? String }
         NavigationStack {
             Form {
                 Section("时间") {
@@ -353,18 +360,18 @@ struct QuickRecordSheet: View {
                     Section("程度") {
                         Picker("程度", selection: $severity) {
                             ForEach(1...topic.severityScale, id: \.self) { lv in
-                                Text("\(lv) · \(JiTheme.severityLabel(lv))").tag(lv)
+                                Text("\(lv)·\(JiTheme.severityLabel(lv, scale: topic.severityScale, customLabels: customLabels))").tag(lv)
                             }
                         }
                         .pickerStyle(.segmented)
                     }
                 }
 
-                if !topic.quickTags.isEmpty {
-                    Section("标签") {
+                Section("标签") {
+                    if !allTags.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(topic.quickTags, id: \.self) { tag in
+                                ForEach(allTags, id: \.self) { tag in
                                     let active = selectedTags.contains(tag)
                                     Button(tag) {
                                         if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
@@ -379,10 +386,21 @@ struct QuickRecordSheet: View {
                             }
                         }
                     }
+                    HStack {
+                        TextField("补充临时标签（如睡姿、环境细节）", text: $customTagInput)
+                        Button("添加") {
+                            let t = customTagInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !t.isEmpty {
+                                selectedTags.insert(t)
+                                customTagInput = ""
+                            }
+                        }
+                        .disabled(customTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                 }
 
-                Section("备注与城市") {
-                    TextField("选填，一句话记录当时情况", text: $note)
+                Section("备注（可参与 AI 规律分析）") {
+                    TextField("选填，一句话记录当时状态或诱因", text: $note)
                     Button {
                         cityPickerPresented = true
                     } label: {
@@ -395,7 +413,7 @@ struct QuickRecordSheet: View {
                     }
                 }
             }
-            .navigationTitle("\(topic.icon) \(topic.name)")
+            .navigationTitle(topic.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -546,29 +564,43 @@ struct TopicManageSheet: View {
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
-    @State private var icon = "🌿"
-    @State private var scale = 5
-    @State private var tagsRaw = ""
-
-    private let icons = ["🌬️", "☁️", "☕", "🌙", "🏃", "💊", "🌿", "✦"]
+    @State private var editingTopic: EventTopic? = nil
+    @State private var addingNew = false
+    @State private var confirmDeleteId: String? = nil
 
     var body: some View {
         NavigationStack {
             List {
                 Section("常用事件") {
                     ForEach(state.topics) { t in
-                        HStack {
-                            Text("\(t.icon) \(t.name)")
+                        HStack(spacing: 10) {
+                            TopicIconView(icon: t.icon, size: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.name).font(.subheadline.weight(.medium))
+                                Text("\(t.severityScale <= 1 ? "不量化" : "\(t.severityScale) 级") · \(t.quickTags.count) 个标签")
+                                    .font(.caption2)
+                                    .foregroundStyle(JiTheme.textTertiary)
+                            }
                             Spacer()
-                            Text(t.severityScale <= 1 ? "仅计次" : "\(t.severityScale) 级")
+                            Button("编辑") { editingTopic = t }
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .buttonStyle(.borderless)
                             if state.topics.count > 1 {
-                                Button("归档") {
-                                    state.updateTopic(t, isArchived: true)
+                                Button("归档") { state.updateTopic(t, isArchived: true) }
+                                    .font(.caption)
+                                    .foregroundStyle(JiTheme.textSecondary)
+                                    .buttonStyle(.borderless)
+                                Button(confirmDeleteId == t.id ? "确认删" : "删除") {
+                                    if confirmDeleteId != t.id {
+                                        confirmDeleteId = t.id
+                                    } else {
+                                        state.deleteTopic(t.id)
+                                        confirmDeleteId = nil
+                                    }
                                 }
                                 .font(.caption)
+                                .foregroundStyle(JiTheme.danger)
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -578,43 +610,36 @@ struct TopicManageSheet: View {
                 if !archived.isEmpty {
                     Section("已归档") {
                         ForEach(archived) { t in
-                            HStack {
-                                Text("\(t.icon) \(t.name)")
-                                    .foregroundStyle(JiTheme.textTertiary)
+                            HStack(spacing: 10) {
+                                TopicIconView(icon: t.icon, size: 20)
+                                Text(t.name).foregroundStyle(JiTheme.textTertiary)
                                 Spacer()
-                                Button("恢复") {
-                                    state.updateTopic(t, isArchived: false)
+                                Button("恢复") { state.updateTopic(t, isArchived: false) }
+                                    .font(.caption)
+                                    .buttonStyle(.borderless)
+                                Button(confirmDeleteId == t.id ? "确认删" : "删除") {
+                                    if confirmDeleteId != t.id {
+                                        confirmDeleteId = t.id
+                                    } else {
+                                        state.deleteTopic(t.id)
+                                        confirmDeleteId = nil
+                                    }
                                 }
                                 .font(.caption)
+                                .foregroundStyle(JiTheme.danger)
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
                 }
 
-                Section("新增事件") {
-                    TextField("事件名称", text: $name)
-                    Picker("图标", selection: $icon) {
-                        ForEach(icons, id: \.self) { Text($0).tag($0) }
+                Section {
+                    Button {
+                        addingNew = true
+                    } label: {
+                        Label("新增事件", systemImage: "plus.circle.fill")
+                            .fontWeight(.semibold)
                     }
-                    .pickerStyle(.segmented)
-                    Picker("程度档位", selection: $scale) {
-                        Text("仅计次").tag(1)
-                        Text("3 级").tag(3)
-                        Text("5 级").tag(5)
-                    }
-                    .pickerStyle(.segmented)
-                    TextField("常用标签（顿号或逗号分隔）", text: $tagsRaw)
-                    Button("添加事件") {
-                        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                        let tags = tagsRaw
-                            .components(separatedBy: CharacterSet(charactersIn: ",，、 "))
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .filter { !$0.isEmpty }
-                        state.createTopic(name: name, icon: icon, severityScale: scale, quickTags: tags)
-                        name = ""
-                        tagsRaw = ""
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .navigationTitle("管理事件")
@@ -622,6 +647,216 @@ struct TopicManageSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
+                }
+            }
+            .sheet(item: $editingTopic) { topic in
+                TopicEditorSheet(existing: topic)
+                    .environmentObject(state)
+            }
+            .sheet(isPresented: $addingNew) {
+                TopicEditorSheet(existing: nil)
+                    .environmentObject(state)
+            }
+        }
+    }
+}
+
+private struct TopicEditorSheet: View {
+    @EnvironmentObject private var state: JiAppState
+    @Environment(\.dismiss) private var dismiss
+
+    let existing: EventTopic?
+
+    @State private var name = ""
+    @State private var icon = "🌿"
+    @State private var customIconText = ""
+    @State private var pickedPhoto: PhotosPickerItem? = nil
+    @State private var quantified = false
+    @State private var scale = 3
+    @State private var levelLabels: [String] = ["轻微", "中度", "严重"]
+    @State private var tags: [String] = []
+    @State private var newTagText = ""
+
+    private let icons = ["🌬️", "☁️", "☕", "🌙", "😴", "🏃", "💊", "🌿", "🌧️", "✦"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本信息") {
+                    TextField("事件名称（如噩梦、偏头痛…）", text: $name)
+                }
+
+                Section("图标（Emoji 或相册图片）") {
+                    HStack(spacing: 12) {
+                        TopicIconView(icon: icon, size: 32)
+                            .frame(width: 40, height: 40)
+                            .background(JiTheme.bgSubtle)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        TextField("输入任意 Emoji 或 1 个字", text: $customIconText)
+                            .onChange(of: customIconText) { _, val in
+                                let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmed.isEmpty {
+                                    icon = String(trimmed.prefix(2))
+                                }
+                            }
+                        PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                            Text("选图片")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(JiTheme.accentSoft)
+                                .foregroundStyle(JiTheme.accentText)
+                                .clipShape(Capsule())
+                        }
+                        .onChange(of: pickedPhoto) { _, item in
+                            guard let item else { return }
+                            Task {
+                                if let data = try? await item.loadTransferable(type: Data.self),
+                                   let uri = JiTheme.compressImageDataToDataUri(data) {
+                                    icon = uri
+                                    customIconText = ""
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(icons, id: \.self) { ch in
+                                Button(ch) {
+                                    icon = ch
+                                    customIconText = ch
+                                }
+                                .padding(6)
+                                .background(icon == ch ? JiTheme.accentSoft : JiTheme.bgSubtle)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+                    }
+                }
+
+                Section("程度记录方式") {
+                    Toggle("量化记录程度", isOn: $quantified)
+                    if quantified {
+                        Picker("档位数", selection: $scale) {
+                            Text("2 级").tag(2)
+                            Text("3 级").tag(3)
+                            Text("4 级").tag(4)
+                            Text("5 级").tag(5)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: scale) { _, next in
+                            levelLabels = JiTheme.defaultSeverityLabels(scale: next)
+                        }
+
+                        ForEach(0..<scale, id: \.self) { idx in
+                            HStack {
+                                Text("\(idx + 1) 级")
+                                    .font(.caption)
+                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .frame(width: 36, alignment: .leading)
+                                TextField("\(idx + 1) 级名称", text: Binding(
+                                    get: { idx < levelLabels.count ? levelLabels[idx] : "\(idx + 1)级" },
+                                    set: { val in
+                                        while levelLabels.count <= idx { levelLabels.append("") }
+                                        levelLabels[idx] = val
+                                    }
+                                ))
+                            }
+                        }
+                    } else {
+                        Text("仅记录发生时间、标签与备注，不打分")
+                            .font(.caption)
+                            .foregroundStyle(JiTheme.textTertiary)
+                    }
+                }
+
+                Section("常用标签（点击删除）") {
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(tags, id: \.self) { tag in
+                                    Button("\(tag) ✕") {
+                                        tags.removeAll { $0 == tag }
+                                    }
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(JiTheme.accentSoft)
+                                    .foregroundStyle(JiTheme.accentText)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                    HStack {
+                        TextField("输入新标签", text: $newTagText)
+                        Button("添加") {
+                            let parts = newTagText
+                                .components(separatedBy: CharacterSet(charactersIn: ",，、"))
+                                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                .filter { !$0.isEmpty }
+                            for p in parts where !tags.contains(p) { tags.append(p) }
+                            newTagText = ""
+                        }
+                        .disabled(newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .navigationTitle(existing == nil ? "新增事件" : "编辑事件")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        let finalScale = quantified ? scale : 1
+                        let finalLabels = quantified ? Array(levelLabels.prefix(scale)) : []
+                        if let existing {
+                            state.updateTopic(
+                                existing,
+                                name: trimmed,
+                                icon: icon,
+                                severityScale: finalScale,
+                                quickTags: tags,
+                                severityLabels: finalLabels
+                            )
+                        } else {
+                            state.createTopic(
+                                name: trimmed,
+                                icon: icon,
+                                severityScale: finalScale,
+                                quickTags: tags,
+                                severityLabels: finalLabels
+                            )
+                        }
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                if let existing {
+                    name = existing.name
+                    icon = existing.icon
+                    customIconText = existing.icon.hasPrefix("data:image/") ? "" : existing.icon
+                    quantified = existing.severityScale > 1
+                    scale = quantified ? existing.severityScale : 3
+                    let saved = state.topicSeverityLabels[existing.id]
+                    let defs = JiTheme.defaultSeverityLabels(scale: scale)
+                    levelLabels = (0..<scale).map { i in
+                        if let saved, i < saved.count, !saved[i].isEmpty { return saved[i] }
+                        return i < defs.count ? defs[i] : "\(i + 1)级"
+                    }
+                    tags = existing.quickTags
+                } else {
+                    quantified = false
+                    scale = 3
+                    levelLabels = JiTheme.defaultSeverityLabels(scale: 3)
                 }
             }
         }

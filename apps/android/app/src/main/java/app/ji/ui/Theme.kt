@@ -1,11 +1,29 @@
 package app.ji.ui
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.ByteArrayOutputStream
+import java.util.Base64
 
 data class JiPalette(
     val bgApp: Color,
@@ -75,14 +93,59 @@ val DarkJiPalette = JiPalette(
     ),
 )
 
-fun severityLabel(level: Int): String = when (level) {
-    1 -> "轻微"
-    2 -> "偏轻"
-    3 -> "中度"
-    4 -> "较重"
-    5 -> "严重"
-    else -> "${level}级"
+fun defaultSeverityLabels(scale: Int): List<String> = when {
+    scale <= 1 -> emptyList()
+    scale == 2 -> listOf("轻度", "明显")
+    scale == 3 -> listOf("轻微", "中度", "严重")
+    scale == 4 -> listOf("轻微", "中度", "较重", "严重")
+    else -> listOf("轻微", "偏轻", "中度", "较重", "严重")
 }
+
+fun severityLabel(level: Int, scale: Int = 5, customLabels: List<String>? = null): String {
+    if (customLabels != null && level in 1..customLabels.size) {
+        val c = customLabels[level - 1].trim()
+        if (c.isNotEmpty()) return c
+    }
+    val defs = defaultSeverityLabels(scale)
+    return if (level in 1..defs.size) defs[level - 1] else "${level}级"
+}
+
+@Composable
+fun TopicIconView(icon: String?, sizeDp: Dp = 18.dp) {
+    val raw = icon?.takeIf { it.isNotBlank() } ?: "✦"
+    if (raw.startsWith("data:image/")) {
+        val bmp = remember(raw) {
+            runCatching {
+                val b64 = raw.substringAfter(",")
+                val bytes = Base64.getDecoder().decode(b64)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(sizeDp).clip(RoundedCornerShape(sizeDp * 0.28f)),
+            )
+            return
+        }
+    }
+    Text(raw, fontSize = (sizeDp.value * 0.85f).sp)
+}
+
+fun compressImageUriToDataUri(context: Context, uri: Uri, maxDim: Int = 96): String? = runCatching {
+    val input = context.contentResolver.openInputStream(uri) ?: return null
+    val src = input.use { BitmapFactory.decodeStream(it) } ?: return null
+    val side = minOf(src.width, src.height)
+    val sx = (src.width - side) / 2
+    val sy = (src.height - side) / 2
+    val square = Bitmap.createBitmap(src, sx, sy, side, side)
+    val scaled = Bitmap.createScaledBitmap(square, maxDim, maxDim, true)
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+    "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(out.toByteArray())
+}.getOrNull()
 
 @Composable
 fun JiTheme(

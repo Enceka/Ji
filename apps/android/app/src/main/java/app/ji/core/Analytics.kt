@@ -506,13 +506,55 @@ object JiAnalytics {
         entries: List<EntryWithContext>,
         baselines: List<DailyWeatherBaseline>,
         crossLinks: List<CrossTopicLink>,
+        includeNotes: Boolean = true,
+        quantified: Boolean = true,
     ): String {
         val corr = analyzeLocalCorrelations(entries, baselines)
+        val notedEntries = entries.filter { it.entry.note.trim().isNotEmpty() }
+        val notedPool = if (includeNotes) {
+            notedEntries.sortedByDescending { it.entry.occurredAt }.take(12)
+        } else {
+            emptyList()
+        }
+        val chosenIds = notedPool.map { it.entry.id }.toSet()
+        val fallbackPool = if (notedPool.size >= 6) {
+            emptyList()
+        } else {
+            entries
+                .filter { it.entry.id !in chosenIds }
+                .sortedWith(compareByDescending<EntryWithContext> { it.entry.severity }.thenByDescending { it.entry.occurredAt })
+                .take(6 - notedPool.size)
+        }
+
+        val notableSamples = (notedPool + fallbackPool).map { item ->
+            val w = MergedWeatherView.merge(item.contexts)
+            val wParts = mutableListOf<String>()
+            w?.temperatureC?.let { wParts.add("${round(it).toInt()}°C") }
+            w?.humidityPct?.let { wParts.add("湿${round(it).toInt()}%") }
+            w?.tempDelta24hC?.let { wParts.add("差${round(it).toInt()}°C") }
+            w?.pm25?.let { wParts.add("PM${round(it).toInt()}") }
+            val rawNote = item.entry.note.trim()
+            val clipped = if (rawNote.length > 48) rawNote.take(47) + "…" else rawNote
+
+            JSONObject().apply {
+                put("date", DateKeyUtils.formatLocalDateKey(item.entry.occurredAt))
+                if (quantified) put("severity", item.entry.severity)
+                put("tags", JSONArray(item.entry.tags.take(3)))
+                put("note", if (includeNotes) clipped else "")
+                if (wParts.isNotEmpty()) put("weather", wParts.joinToString(" "))
+            }
+        }
+
         return JSONObject().apply {
             put("topicName", topicName)
             put("periodType", periodType)
             put("periodKey", periodKey)
+            put("quantified", quantified)
+            put("recommendedMinSamples", MIN_SAMPLE_FOR_INSIGHTS)
+            put("isSufficientSample", corr.isSufficientSample)
+            put("includeNotes", includeNotes)
             put("sampleCount", corr.sampleCount)
+            put("notedEntriesCount", notedEntries.size)
             put("weatherCoveredCount", corr.weatherCoveredCount)
             put("baselineDaysCount", corr.baselineDaysCount)
             put("riskLifts", JSONArray(corr.riskLifts.map {
@@ -545,6 +587,7 @@ object JiAnalytics {
                     put("relativeRisk", it.relativeRisk ?: JSONObject.NULL)
                 }
             }))
+            put("notableSamples", JSONArray(notableSamples))
         }.toString(2)
     }
 

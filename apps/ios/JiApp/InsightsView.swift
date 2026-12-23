@@ -6,6 +6,7 @@ struct InsightsView: View {
 
     @State private var selectedTopicId: String? = nil
     @State private var periodType: ReportPeriodType = .year
+    @State private var includeNotes = true
     @State private var showDigest = false
     @State private var selectedReportId: String? = nil
     @State private var generating = false
@@ -81,9 +82,14 @@ struct InsightsView: View {
                         HStack(spacing: 8) {
                             ForEach(state.topics) { t in
                                 let active = activeTopic?.id == t.id
-                                Button("\(t.icon) \(t.name)") {
+                                Button {
                                     selectedTopicId = t.id
                                     selectedReportId = nil
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        TopicIconView(icon: t.icon, size: 15)
+                                        Text(t.name)
+                                    }
                                 }
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)
@@ -212,6 +218,7 @@ struct InsightsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    let notedCount = pd.entries.filter { !$0.entry.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                     HStack {
                         Text("AI 总结").font(.subheadline.weight(.semibold))
                         Spacer()
@@ -231,7 +238,8 @@ struct InsightsView: View {
                                         periodType: periodType,
                                         periodKey: pd.periodKey,
                                         entries: pd.entries,
-                                        crossTopicLinks: crossLinks
+                                        crossTopicLinks: crossLinks,
+                                        includeNotes: includeNotes
                                     )
                                     selectedReportId = rep.id
                                     notice = "已生成并保存分析总结"
@@ -249,6 +257,15 @@ struct InsightsView: View {
                         .disabled(generating || activeTopic == nil)
                     }
 
+                    Text(corr.isSufficientSample
+                         ? "当前 \(corr.sampleCount) 条，已达建议样本量"
+                         : "建议累计 \(JiAnalytics.minSampleForInsights) 条以上规律更稳健（当前 \(corr.sampleCount) 条，可先试跑）")
+                        .font(.caption)
+                        .foregroundStyle(JiTheme.textSecondary)
+
+                    Toggle("包含备注参与分析（\(notedCount) 条）", isOn: $includeNotes)
+                        .font(.caption)
+
                     if showDigest, let topic = activeTopic {
                         Text(JiAnalytics.buildAnalysisDigestJson(
                             topicName: topic.name,
@@ -256,7 +273,9 @@ struct InsightsView: View {
                             periodKey: pd.periodKey,
                             entries: pd.entries,
                             baselines: state.weatherBaselines,
-                            crossTopicLinks: crossLinks
+                            crossTopicLinks: crossLinks,
+                            includeNotes: includeNotes,
+                            quantified: topic.severityScale > 1
                         ))
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(JiTheme.textSecondary)

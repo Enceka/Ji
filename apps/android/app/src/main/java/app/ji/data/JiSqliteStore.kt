@@ -246,6 +246,11 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
         writableDatabase.insertWithOnConflict("event_topics", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun softDeleteTopic(id: String, nowMs: Long = System.currentTimeMillis()) {
+        val existing = listTopics(includeArchived = true, includeDeleted = false).firstOrNull { it.id == id } ?: return
+        upsertTopic(existing.copy(deletedAt = nowMs, updatedAt = nowMs, deviceId = getDeviceId(), syncVersion = existing.syncVersion + 1))
+    }
+
     fun listEntries(limit: Int = 5000, includeDeleted: Boolean = false): List<EventEntry> {
         val where = if (includeDeleted) "" else "WHERE deleted_at IS NULL"
         val out = mutableListOf<EventEntry>()

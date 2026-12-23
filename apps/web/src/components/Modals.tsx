@@ -1,16 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  compressImageFileToDataUri,
+  defaultSeverityLabels,
+  isImageIcon,
+  TopicIcon,
+} from '@/components/TopicIcon';
 import type { EntryWithContext, EventTopic } from '@/db/types';
 import { PRESET_CITIES, searchCities, type PresetCity } from '@/domain/context/cities';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
 import { formatLocalDateKey, type UpdateTopicInput } from '@/domain/recording/recordingService';
-
-const SEV_LABELS: Record<number, string> = {
-  1: '轻微',
-  2: '偏轻',
-  3: '中度',
-  4: '较重',
-  5: '严重',
-};
 
 const DAY_SLOTS = [
   { label: '晨起', hour: 8 },
@@ -19,7 +17,7 @@ const DAY_SLOTS = [
   { label: '深夜', hour: 23 },
 ] as const;
 
-const ICON_CHOICES = ['🌬️', '☁️', '☕', '🌙', '🏃', '💊', '🌿', '✦'];
+const ICON_CHOICES = ['🌬️', '☁️', '☕', '🌙', '😴', '🏃', '💊', '🌿', '🌧️', '✦'];
 
 export type QuickTimePreset = 'now' | 'morning' | 'yesterday' | 'custom';
 
@@ -29,8 +27,15 @@ function parseDateHour(dateKey: string, hour: number): number {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hour, 0, 0, 0).getTime();
 }
 
+function getLevelLabel(scale: number, lv: number, customLabels?: string[]): string {
+  if (customLabels && customLabels[lv - 1]?.trim()) return customLabels[lv - 1].trim();
+  const defs = defaultSeverityLabels(scale);
+  return defs[lv - 1] ?? `${lv}级`;
+}
+
 export function QuickRecordModal({
   topic,
+  severityLabels,
   initialPreset = 'now',
   customMs,
   defaultCity,
@@ -38,6 +43,7 @@ export function QuickRecordModal({
   onSubmit,
 }: {
   topic: EventTopic | null;
+  severityLabels?: string[];
   initialPreset?: QuickTimePreset;
   customMs?: number;
   defaultCity: PresetCity;
@@ -57,6 +63,7 @@ export function QuickRecordModal({
   const [hour, setHour] = useState(9);
   const [severity, setSeverity] = useState(3);
   const [tags, setTags] = useState<string[]>([]);
+  const [customTagInput, setCustomTagInput] = useState('');
   const [note, setNote] = useState('');
   const [overrideCity, setOverrideCity] = useState<PresetCity | null>(null);
   const [cityQuery, setCityQuery] = useState('');
@@ -69,8 +76,9 @@ export function QuickRecordModal({
     setPreset(initialPreset);
     setDateKey(formatLocalDateKey(customMs ?? Date.now() - 2 * 86400000));
     setHour(9);
-    setSeverity(Math.min(3, Math.max(1, topic.severityScale)));
+    setSeverity(topic.severityScale <= 1 ? 1 : Math.ceil(topic.severityScale / 2));
     setTags([]);
+    setCustomTagInput('');
     setNote('');
     setOverrideCity(null);
     setCityQuery('');
@@ -83,6 +91,14 @@ export function QuickRecordModal({
   const isBackfill = preset === 'yesterday' || preset === 'custom';
   const levels = Array.from({ length: Math.max(1, topic.severityScale) }, (_, i) => i + 1);
   const activeCity = overrideCity ?? defaultCity;
+  const selectableTags = Array.from(new Set([...topic.quickTags, ...tags]));
+
+  const addCustomTag = () => {
+    const t = customTagInput.trim();
+    if (!t) return;
+    if (!tags.includes(t)) setTags((prev) => [...prev, t]);
+    setCustomTagInput('');
+  };
 
   const handleSave = async () => {
     if (saving) return;
@@ -117,8 +133,8 @@ export function QuickRecordModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="entry-top" style={{ marginBottom: 12 }}>
-          <strong>
-            {topic.icon} {topic.name}
+          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <TopicIcon icon={topic.icon} size={20} /> {topic.name}
           </strong>
           <button className="btn-pill muted" onClick={onClose}>
             ✕
@@ -171,7 +187,10 @@ export function QuickRecordModal({
         {topic.severityScale > 1 && (
           <div className="field">
             <label>程度</label>
-            <div className="sev-grid">
+            <div
+              className="sev-grid"
+              style={{ gridTemplateColumns: `repeat(${levels.length}, 1fr)` }}
+            >
               {levels.map((lv) => (
                 <button
                   key={lv}
@@ -179,18 +198,18 @@ export function QuickRecordModal({
                   onClick={() => setSeverity(lv)}
                 >
                   <strong>{lv}</strong>
-                  <span>{SEV_LABELS[lv] ?? `${lv}级`}</span>
+                  <span>{getLevelLabel(topic.severityScale, lv, severityLabels)}</span>
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {topic.quickTags.length > 0 && (
-          <div className="field">
-            <label>标签</label>
-            <div className="chip-row">
-              {topic.quickTags.map((t) => (
+        <div className="field">
+          <label>标签</label>
+          {selectableTags.length > 0 && (
+            <div className="chip-row" style={{ marginBottom: 6 }}>
+              {selectableTags.map((t) => (
                 <button
                   key={t}
                   className={`chip ${tags.includes(t) ? 'active' : ''}`}
@@ -204,16 +223,33 @@ export function QuickRecordModal({
                 </button>
               ))}
             </div>
+          )}
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              className="input"
+              value={customTagInput}
+              onChange={(e) => setCustomTagInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addCustomTag();
+                }
+              }}
+              placeholder="补充临时标签，如睡姿、环境细节…"
+            />
+            <button className="btn-ghost" onClick={addCustomTag}>
+              添加
+            </button>
           </div>
-        )}
+        </div>
 
         <div className="field">
-          <label>备注</label>
+          <label>备注（可参与 AI 规律分析）</label>
           <input
             className="input"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="选填，一句话记录当时情况"
+            placeholder="选填，一句话记录当时状态或诱因"
           />
         </div>
 
@@ -244,7 +280,7 @@ export function QuickRecordModal({
                 className="input"
                 value={cityQuery}
                 onChange={(e) => setCityQuery(e.target.value)}
-                placeholder="输入城市名搜索"
+                placeholder="输入城市或区县名称"
               />
               <button
                 className="btn-ghost"
@@ -276,7 +312,12 @@ export function QuickRecordModal({
           <button className="btn-ghost" onClick={onClose}>
             取消
           </button>
-          <button className="btn-primary" style={{ flex: 1 }} disabled={saving} onClick={() => void handleSave()}>
+          <button
+            className="btn-primary"
+            style={{ flex: 1 }}
+            disabled={saving}
+            onClick={() => void handleSave()}
+          >
             {saving ? '保存中…' : '保存'}
           </button>
         </div>
@@ -287,12 +328,14 @@ export function QuickRecordModal({
 
 export function EntryDetailModal({
   item,
+  severityLabels,
   onClose,
   onSave,
   onRefetch,
   onDelete,
 }: {
   item: EntryWithContext | null;
+  severityLabels?: string[];
   onClose: () => void;
   onSave: (
     entryId: string,
@@ -336,7 +379,7 @@ export function EntryDetailModal({
       const changed = formatLocalDateKey(nextMs) !== formatLocalDateKey(item.entry.occurredAt);
       await onSave(
         item.entry.id,
-        { occurredAt: nextMs, severity, tags, note },
+        { occurredAt: nextMs, severity: scale <= 1 ? 1 : severity, tags, note },
         changed || overrideCityKey !== null,
         overrideCityKey
       );
@@ -350,7 +393,9 @@ export function EntryDetailModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="entry-top" style={{ marginBottom: 12 }}>
-          <strong>{item.topic?.icon ?? '✦'} 编辑记录</strong>
+          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <TopicIcon icon={item.topic?.icon} size={20} /> 编辑记录
+          </strong>
           <button className="btn-pill muted" onClick={onClose}>
             ✕
           </button>
@@ -358,13 +403,18 @@ export function EntryDetailModal({
 
         <div className="field">
           <label>日期</label>
-          <input type="date" className="input" value={dateKey} onChange={(e) => setDateKey(e.target.value)} />
+          <input
+            type="date"
+            className="input"
+            value={dateKey}
+            onChange={(e) => setDateKey(e.target.value)}
+          />
         </div>
 
         {scale > 1 && (
           <div className="field">
             <label>程度</label>
-            <div className="sev-grid">
+            <div className="sev-grid" style={{ gridTemplateColumns: `repeat(${scale}, 1fr)` }}>
               {Array.from({ length: scale }, (_, i) => i + 1).map((lv) => (
                 <button
                   key={lv}
@@ -372,7 +422,7 @@ export function EntryDetailModal({
                   onClick={() => setSeverity(lv)}
                 >
                   <strong>{lv}</strong>
-                  <span>{SEV_LABELS[lv] ?? `${lv}级`}</span>
+                  <span>{getLevelLabel(scale, lv, severityLabels)}</span>
                 </button>
               ))}
             </div>
@@ -440,14 +490,18 @@ export function EntryDetailModal({
             <div className="chip-row">
               {weather.locationLabel && <span className="ctx-chip">{weather.locationLabel}</span>}
               {weather.weatherText && <span className="ctx-chip">{weather.weatherText}</span>}
-              {weather.temperatureC != null && <span className="ctx-chip">{weather.temperatureC}°C</span>}
+              {weather.temperatureC != null && (
+                <span className="ctx-chip">{weather.temperatureC}°C</span>
+              )}
               {weather.humidityPct != null && (
                 <span className="ctx-chip">湿度 {Math.round(weather.humidityPct)}%</span>
               )}
               {weather.tempDelta24hC != null && (
                 <span className="ctx-chip">温差 {weather.tempDelta24hC}°C</span>
               )}
-              {weather.pm25 != null && <span className="ctx-chip">PM2.5 {Math.round(weather.pm25)}</span>}
+              {weather.pm25 != null && (
+                <span className="ctx-chip">PM2.5 {Math.round(weather.pm25)}</span>
+              )}
             </div>
           ) : (
             <span style={{ color: 'var(--text-tertiary)' }}>暂无天气，点击重拉天气补充</span>
@@ -473,7 +527,12 @@ export function EntryDetailModal({
           >
             {confirmDelete ? '确认删除' : '删除'}
           </button>
-          <button className="btn-primary" style={{ flex: 1 }} disabled={busy} onClick={() => void handleSave()}>
+          <button
+            className="btn-primary"
+            style={{ flex: 1 }}
+            disabled={busy}
+            onClick={() => void handleSave()}
+          >
             保存
           </button>
         </div>
@@ -485,42 +544,121 @@ export function EntryDetailModal({
 export function TopicManageModal({
   visible,
   topics,
+  topicSeverityLabels = {},
   onClose,
   onUpdate,
   onCreate,
+  onDelete,
 }: {
   visible: boolean;
   topics: EventTopic[];
+  topicSeverityLabels?: Record<string, string[]>;
   onClose: () => void;
-  onUpdate: (id: string, patch: UpdateTopicInput) => Promise<void>;
-  onCreate: (input: {
-    name: string;
-    icon: string;
-    severityScale: number;
-    quickTags: string[];
-  }) => Promise<void>;
+  onUpdate: (id: string, patch: UpdateTopicInput, severityLabels?: string[]) => Promise<void>;
+  onCreate: (
+    input: {
+      name: string;
+      icon: string;
+      severityScale: number;
+      quickTags: string[];
+    },
+    severityLabels?: string[]
+  ) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }) {
+  const imgInputRef = useRef<HTMLInputElement | null>(null);
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('🌿');
+  const [customIconText, setCustomIconText] = useState('');
+  const [quantified, setQuantified] = useState(true);
   const [scale, setScale] = useState(5);
-  const [tagsRaw, setTagsRaw] = useState('');
+  const [levelLabels, setLevelLabels] = useState<string[]>(defaultSeverityLabels(5));
+  const [tags, setTags] = useState<string[]>([]);
+  const [newTagText, setNewTagText] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   if (!visible) return null;
 
   const active = topics.filter((t) => !t.isArchived);
   const archived = topics.filter((t) => t.isArchived);
 
-  const handleSave = async () => {
-    if (!name.trim()) return;
-    const quickTags = tagsRaw
-      .split(/[,，、\s]+/)
+  const openEditor = (topic: EventTopic | 'new') => {
+    setConfirmDeleteId(null);
+    setNewTagText('');
+    if (topic === 'new') {
+      setEditingId('new');
+      setName('');
+      setIcon('🌿');
+      setCustomIconText('');
+      setQuantified(false);
+      setScale(3);
+      setLevelLabels(defaultSeverityLabels(3));
+      setTags([]);
+    } else {
+      setEditingId(topic.id);
+      setName(topic.name);
+      setIcon(topic.icon);
+      setCustomIconText(isImageIcon(topic.icon) ? '' : topic.icon);
+      const isQuant = topic.severityScale > 1;
+      const nextScale = isQuant ? topic.severityScale : 3;
+      setQuantified(isQuant);
+      setScale(nextScale);
+      const saved = topicSeverityLabels[topic.id];
+      const defs = defaultSeverityLabels(nextScale);
+      setLevelLabels(
+        Array.from({ length: nextScale }, (_, idx) => saved?.[idx] || defs[idx] || `${idx + 1}级`)
+      );
+      setTags(topic.quickTags);
+    }
+  };
+
+  const changeScale = (nextScale: number) => {
+    setScale(nextScale);
+    const defs = defaultSeverityLabels(nextScale);
+    setLevelLabels(Array.from({ length: nextScale }, (_, idx) => defs[idx] ?? `${idx + 1}级`));
+  };
+
+  const addTag = () => {
+    const parts = newTagText
+      .split(/[,，、]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    if (parts.length === 0) return;
+    setTags((prev) => Array.from(new Set([...prev, ...parts])));
+    setNewTagText('');
+  };
+
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const uri = await compressImageFileToDataUri(file, 96);
+      setIcon(uri);
+      setCustomIconText('');
+    } catch {
+      // ignore invalid image
+    }
+  };
+
+  const handleSave = async () => {
+    if (!name.trim()) return;
+    const finalScale = quantified ? scale : 1;
+    const finalLabels = quantified ? levelLabels.slice(0, scale) : [];
+    const finalIcon = icon.trim() || '✦';
+
     if (editingId === 'new') {
-      await onCreate({ name: name.trim(), icon, severityScale: scale, quickTags });
+      await onCreate(
+        { name: name.trim(), icon: finalIcon, severityScale: finalScale, quickTags: tags },
+        finalLabels
+      );
     } else if (editingId) {
-      await onUpdate(editingId, { name: name.trim(), icon, severityScale: scale, quickTags });
+      await onUpdate(
+        editingId,
+        { name: name.trim(), icon: finalIcon, severityScale: finalScale, quickTags: tags },
+        finalLabels
+      );
     }
     setEditingId(null);
   };
@@ -542,44 +680,146 @@ export function TopicManageModal({
           <>
             <div className="field">
               <label>名称</label>
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+              <input
+                className="input"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="如噩梦、偏头痛、鼻塞…"
+              />
             </div>
+
             <div className="field">
-              <label>图标</label>
+              <label>图标（点选 Emoji、手动输入或上传图片）</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <span className="topic-icon" style={{ width: 36, height: 36 }}>
+                  <TopicIcon icon={icon} size={24} />
+                </span>
+                <input
+                  className="input"
+                  style={{ flex: 1 }}
+                  value={customIconText}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setCustomIconText(v);
+                    if (v.trim()) setIcon(Array.from(v.trim()).slice(0, 2).join(''));
+                  }}
+                  placeholder="输入任意 Emoji 或 1 个字"
+                />
+                <button className="btn-ghost" onClick={() => imgInputRef.current?.click()}>
+                  上传图片
+                </button>
+                <input
+                  ref={imgInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleImagePick(e)}
+                />
+              </div>
               <div className="chip-row">
                 {ICON_CHOICES.map((ch) => (
                   <button
                     key={ch}
                     className={`chip ${icon === ch ? 'active' : ''}`}
-                    onClick={() => setIcon(ch)}
+                    onClick={() => {
+                      setIcon(ch);
+                      setCustomIconText(ch);
+                    }}
                   >
                     {ch}
                   </button>
                 ))}
               </div>
             </div>
+
             <div className="field">
-              <label>程度档位</label>
-              <div className="chip-row">
-                {[
-                  [1, '仅计次'],
-                  [3, '3 级'],
-                  [5, '5 级'],
-                ].map(([v, label]) => (
-                  <button
-                    key={String(v)}
-                    className={`chip ${scale === v ? 'active' : ''}`}
-                    onClick={() => setScale(Number(v))}
+              <label>程度记录方式</label>
+              <div className="chip-row" style={{ marginBottom: quantified ? 8 : 0 }}>
+                <button
+                  className={`chip ${!quantified ? 'active' : ''}`}
+                  onClick={() => setQuantified(false)}
+                >
+                  不量化（仅记录发生）
+                </button>
+                <button
+                  className={`chip ${quantified ? 'active' : ''}`}
+                  onClick={() => setQuantified(true)}
+                >
+                  量化分级
+                </button>
+              </div>
+              {quantified && (
+                <>
+                  <div className="chip-row" style={{ marginBottom: 8 }}>
+                    {[2, 3, 4, 5].map((v) => (
+                      <button
+                        key={v}
+                        className={`chip ${scale === v ? 'active' : ''}`}
+                        onClick={() => changeScale(v)}
+                      >
+                        {v} 级
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: `repeat(${Math.min(scale, 3)}, 1fr)`,
+                      gap: 6,
+                    }}
                   >
-                    {label}
-                  </button>
-                ))}
+                    {levelLabels.slice(0, scale).map((lbl, idx) => (
+                      <input
+                        key={idx}
+                        className="input"
+                        value={lbl}
+                        onChange={(e) =>
+                          setLevelLabels((prev) =>
+                            prev.map((x, i) => (i === idx ? e.target.value : x))
+                          )
+                        }
+                        placeholder={`${idx + 1}级`}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="field">
+              <label>常用标签（点击 × 删除）</label>
+              {tags.length > 0 && (
+                <div className="chip-row" style={{ marginBottom: 8 }}>
+                  {tags.map((t) => (
+                    <button
+                      key={t}
+                      className="chip active"
+                      onClick={() => setTags((prev) => prev.filter((x) => x !== t))}
+                    >
+                      {t} ✕
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="input"
+                  value={newTagText}
+                  onChange={(e) => setNewTagText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addTag();
+                    }
+                  }}
+                  placeholder="输入标签后点添加"
+                />
+                <button className="btn-ghost" onClick={addTag}>
+                  添加
+                </button>
               </div>
             </div>
-            <div className="field">
-              <label>常用标签（逗号或顿号分隔）</label>
-              <input className="input" value={tagsRaw} onChange={(e) => setTagsRaw(e.target.value)} />
-            </div>
+
             <div style={{ display: 'flex', gap: 10 }}>
               <button className="btn-ghost" onClick={() => setEditingId(null)}>
                 返回
@@ -594,33 +834,43 @@ export function TopicManageModal({
             {active.map((t) => (
               <div key={t.id} className="setting-row">
                 <div className="setting-info">
-                  <div className="setting-title">
-                    {t.icon} {t.name}
+                  <div className="setting-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <TopicIcon icon={t.icon} size={18} /> {t.name}
                   </div>
                   <div className="setting-desc">
-                    {t.severityScale <= 1 ? '仅计次' : `${t.severityScale} 级`}
+                    {t.severityScale <= 1 ? '不量化' : `${t.severityScale} 级`} · {t.quickTags.length} 个标签
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    className="btn-pill"
-                    onClick={() => {
-                      setEditingId(t.id);
-                      setName(t.name);
-                      setIcon(t.icon);
-                      setScale(t.severityScale);
-                      setTagsRaw(t.quickTags.join('、'));
-                    }}
-                  >
+                <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                  <button className="btn-pill" onClick={() => openEditor(t)}>
                     编辑
                   </button>
                   {active.length > 1 && (
-                    <button
-                      className="btn-pill muted"
-                      onClick={() => void onUpdate(t.id, { isArchived: true })}
-                    >
-                      归档
-                    </button>
+                    <>
+                      <button
+                        className="btn-pill muted"
+                        onClick={() => void onUpdate(t.id, { isArchived: true })}
+                      >
+                        归档
+                      </button>
+                      <button
+                        className="btn-pill"
+                        style={{
+                          background: confirmDeleteId === t.id ? 'var(--danger)' : 'var(--bg-subtle)',
+                          color: confirmDeleteId === t.id ? '#fff' : 'var(--danger)',
+                        }}
+                        onClick={async () => {
+                          if (confirmDeleteId !== t.id) {
+                            setConfirmDeleteId(t.id);
+                            return;
+                          }
+                          await onDelete(t.id);
+                          setConfirmDeleteId(null);
+                        }}
+                      >
+                        {confirmDeleteId === t.id ? '确认删' : '删除'}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -630,15 +880,42 @@ export function TopicManageModal({
                 <div className="section-row">已归档</div>
                 {archived.map((t) => (
                   <div key={t.id} className="setting-row">
-                    <span style={{ color: 'var(--text-tertiary)', fontSize: 14 }}>
-                      {t.icon} {t.name}
-                    </span>
-                    <button
-                      className="btn-pill muted"
-                      onClick={() => void onUpdate(t.id, { isArchived: false })}
+                    <span
+                      style={{
+                        color: 'var(--text-tertiary)',
+                        fontSize: 14,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 7,
+                      }}
                     >
-                      恢复
-                    </button>
+                      <TopicIcon icon={t.icon} size={18} /> {t.name}
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="btn-pill muted"
+                        onClick={() => void onUpdate(t.id, { isArchived: false })}
+                      >
+                        恢复
+                      </button>
+                      <button
+                        className="btn-pill"
+                        style={{
+                          background: confirmDeleteId === t.id ? 'var(--danger)' : 'var(--bg-subtle)',
+                          color: confirmDeleteId === t.id ? '#fff' : 'var(--danger)',
+                        }}
+                        onClick={async () => {
+                          if (confirmDeleteId !== t.id) {
+                            setConfirmDeleteId(t.id);
+                            return;
+                          }
+                          await onDelete(t.id);
+                          setConfirmDeleteId(null);
+                        }}
+                      >
+                        {confirmDeleteId === t.id ? '确认删' : '删除'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </>
@@ -646,13 +923,7 @@ export function TopicManageModal({
             <button
               className="btn-primary"
               style={{ width: '100%', marginTop: 14 }}
-              onClick={() => {
-                setEditingId('new');
-                setName('');
-                setIcon('🌿');
-                setScale(5);
-                setTagsRaw('');
-              }}
+              onClick={() => openEditor('new')}
             >
               ＋ 新增事件
             </button>

@@ -36,6 +36,7 @@ export function SettingsPage() {
   const {
     topics,
     allTopics,
+    topicSeverityLabels,
     defaultCity,
     geocodingConfig,
     autoWeatherEnabled,
@@ -47,6 +48,7 @@ export function SettingsPage() {
     syncing,
     createTopic,
     updateTopic,
+    deleteTopic,
     setDefaultCity,
     saveGeocodingConfig,
     detectCurrentLocation,
@@ -719,11 +721,13 @@ export function SettingsPage() {
       <TopicManageModal
         visible={manageOpen}
         topics={allTopics}
+        topicSeverityLabels={topicSeverityLabels}
         onClose={() => setManageOpen(false)}
         onUpdate={updateTopic}
-        onCreate={async (input) => {
-          await createTopic(input);
+        onCreate={async (input, labels) => {
+          await createTopic(input, labels);
         }}
+        onDelete={deleteTopic}
       />
     </div>
   );

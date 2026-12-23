@@ -14,9 +14,9 @@ Status: implemented
    - `aggregators.ts` 提供月度（环比、均强、最长无事、日历矩阵）、季度（3 月趋势、环比、平均湿度、时段分布）与年度（365 天热力图、12 月趋势、高发月份、最长无事）纯函数聚合；
    - `correlations.ts` 按湿度（`<35%` / `>60%`）、24 小时温差（`>10°C`）、PM2.5（`>75`）、低温（`<5°C`）与标签共现自动分箱统计，并在样本量 `< 15` 条时提示样本仍在积累。
 2. **第二层：脱敏摘要与 BYOK 客户端（`src/domain/ai/`、`src/platform/secureConfig*.ts`）**：
-   - `digestBuilder.ts` 将所选周期内全部记录压缩为紧凑 `AnalysisDigest` JSON，**强制剥离精确经纬度（`latitude` / `longitude`）**仅保留城市名与标量统计，并截断代表备注使 1,000 条记录的摘要体量稳定低于 3,000 字符；
-   - `llmClient.ts` 直连用户自填的 OpenAI-compatible `POST /chat/completions` 接口，401/429/断网/非法响应均转化为可读中文 `AiAnalysisError`，成功结果持久化入 `analysis_reports` 表；
-   - API 密钥在移动端通过 `expo-secure-store`（`src/platform/secureConfig.ts`）存入系统安全区，Web 端通过 `.web.ts` 平台文件隔离。
+   - `digestBuilder.ts`（以及 iOS `Analytics.swift`、Android `Analytics.kt`）将所选周期内全部记录压缩为紧凑摘要 JSON，**强制剥离精确经纬度（`latitude` / `longitude`）**仅保留城市名与标量统计；默认开启 `includeNotes` 优先收录最多 12 条近期带备注记录（单条截断 48 字），并显式携带 `quantified`、`recommendedMinSamples=15`、`isSufficientSample`，既让模型能从自由备注（如睡姿、饮食、室内体感）中提炼共性线索、对不量化事件不强行评分、对小样本给出温和提醒，又使 1,000 条记录的摘要体量稳定低于 3,000 字符；
+   - 客户端直连用户自填的 OpenAI-compatible `POST /chat/completions` 接口，支持推理模型（`reasoning_content`）连接测试、本机/局域网私网地址免填 API Key，以及用户可配的超时时长（10–600 秒，默认 120 秒）；401/429/超时/断网/非法响应均转化为可读中文错误，成功结果持久化入 `analysis_reports` 表；
+   - API 密钥在 iOS 存入系统 Keychain、Android 存入私有 SharedPreferences、Web 端隔离存储。
 3. **数据可携性（`src/domain/portability/portabilityService.ts`）**：提供 UTF-8 BOM CSV 导出与基于 `SyncEnvelope` 的 JSON 备份导出/跨设备合并导入。
 
 ## Alternatives considered

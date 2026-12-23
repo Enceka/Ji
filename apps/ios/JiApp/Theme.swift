@@ -38,14 +38,68 @@ public enum JiTheme {
         }
     }
 
-    public static func severityLabel(_ level: Int) -> String {
-        switch level {
-        case 1: return "轻微"
-        case 2: return "偏轻"
-        case 3: return "中度"
-        case 4: return "较重"
-        case 5: return "严重"
-        default: return "\(level)级"
+    public static func severityLabel(_ level: Int, scale: Int = 5, customLabels: [String]? = nil) -> String {
+        if let customLabels, level >= 1, level <= customLabels.count {
+            let trimmed = customLabels[level - 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        let defs = defaultSeverityLabels(scale: scale)
+        if level >= 1, level <= defs.count { return defs[level - 1] }
+        return "\(level)级"
+    }
+
+    public static func defaultSeverityLabels(scale: Int) -> [String] {
+        switch scale {
+        case ...1: return []
+        case 2: return ["轻度", "明显"]
+        case 3: return ["轻微", "中度", "严重"]
+        case 4: return ["轻微", "中度", "较重", "严重"]
+        default: return ["轻微", "偏轻", "中度", "较重", "严重"]
+        }
+    }
+
+    public static func compressImageDataToDataUri(_ data: Data, maxDim: CGFloat = 96) -> String? {
+        guard let image = UIImage(data: data) else { return nil }
+        let side = min(image.size.width, image.size.height)
+        let originX = (image.size.width - side) / 2.0
+        let originY = (image.size.height - side) / 2.0
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: maxDim, height: maxDim))
+        let resized = renderer.image { _ in
+            let scaleRatio = maxDim / max(1, side)
+            image.draw(in: CGRect(
+                x: -originX * scaleRatio,
+                y: -originY * scaleRatio,
+                width: image.size.width * scaleRatio,
+                height: image.size.height * scaleRatio
+            ))
+        }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.8) else { return nil }
+        return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+    }
+}
+
+public struct TopicIconView: View {
+    public let icon: String
+    public var size: CGFloat = 20
+
+    public init(icon: String, size: CGFloat = 20) {
+        self.icon = icon
+        self.size = size
+    }
+
+    public var body: some View {
+        if icon.hasPrefix("data:image/"),
+           let commaIdx = icon.firstIndex(of: ","),
+           let data = Data(base64Encoded: String(icon[icon.index(after: commaIdx)...])),
+           let uiImg = UIImage(data: data) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: max(4, size * 0.28), style: .continuous))
+        } else {
+            Text(icon.isEmpty ? "✦" : icon)
+                .font(.system(size: size * 0.85))
         }
     }
 }

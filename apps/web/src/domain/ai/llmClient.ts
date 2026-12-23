@@ -200,6 +200,8 @@ export class AnalysisService {
     entries: EntryWithContext[];
     baselines?: DailyWeatherBaseline[];
     crossTopicLinks?: CrossTopicLink[];
+    includeNotes?: boolean;
+    quantified?: boolean;
     config: AiClientConfig;
     nowMs?: number;
   }): Promise<AnalysisReport> {
@@ -211,6 +213,8 @@ export class AnalysisService {
       entries: params.entries,
       baselines: params.baselines,
       crossTopicLinks: params.crossTopicLinks,
+      includeNotes: params.includeNotes ?? true,
+      quantified: params.quantified,
       nowMs,
     });
 

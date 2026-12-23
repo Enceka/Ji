@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { TopicIcon } from '@/components/TopicIcon';
 import { QuickRecordModal } from '@/components/Modals';
 import {
   buildMonthSummary,
@@ -14,7 +15,7 @@ const WEEK_HEADERS = ['一', '二', '三', '四', '五', '六', '日'];
 const SEV_BG = ['var(--sev-0)', 'var(--sev-1)', 'var(--sev-2)', 'var(--sev-3)', 'var(--sev-4)', 'var(--sev-5)'];
 
 export function ReviewPage() {
-  const { topics, allEntries, defaultCity, recordEvent } = useWebApp();
+  const { topics, topicSeverityLabels, allEntries, defaultCity, recordEvent } = useWebApp();
   const now = useMemo(() => new Date(), []);
 
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
@@ -96,9 +97,10 @@ export function ReviewPage() {
             <button
               key={t.id}
               className={`chip ${activeTopic?.id === t.id ? 'active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
               onClick={() => setSelectedTopicId(t.id)}
             >
-              {t.icon} {t.name}
+              <TopicIcon icon={t.icon} size={15} /> {t.name}
             </button>
           ))}
         </div>
@@ -404,6 +406,7 @@ export function ReviewPage() {
 
       <QuickRecordModal
         topic={backfillMs != null ? activeTopic : null}
+        severityLabels={activeTopic ? topicSeverityLabels[activeTopic.id] : undefined}
         initialPreset="custom"
         customMs={backfillMs ?? undefined}
         defaultCity={defaultCity}

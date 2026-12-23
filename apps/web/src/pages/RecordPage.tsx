@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { EntryDetailModal, QuickRecordModal, TopicManageModal, type QuickTimePreset } from '@/components/Modals';
+import { defaultSeverityLabels, TopicIcon } from '@/components/TopicIcon';
 import type { EntryWithContext, EventTopic } from '@/db/types';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
 import { useWebApp } from '@/state/WebAppContext';
@@ -39,6 +40,7 @@ export function RecordPage() {
   const {
     topics,
     allTopics,
+    topicSeverityLabels,
     monthCounts,
     recentEntries,
     yesterdayPrompt,
@@ -49,6 +51,7 @@ export function RecordPage() {
     retryEnrichment,
     createTopic,
     updateTopic,
+    deleteTopic,
     deleteEntry,
     dismissYesterdayPrompt,
   } = useWebApp();
@@ -114,7 +117,9 @@ export function RecordPage() {
             onClick={() => openQuick(t, 'now')}
           >
             <div className="topic-head">
-              <span className="topic-icon">{t.icon}</span>
+              <span className="topic-icon">
+                <TopicIcon icon={t.icon} size={18} />
+              </span>
               <span className="topic-plus">＋</span>
             </div>
             <div className="topic-name">{t.name}</div>
@@ -154,12 +159,15 @@ export function RecordPage() {
               <div className="entry-top">
                 <div className="entry-title-group">
                   <span className="sev-dot" style={{ background: SEV_COLORS[sev] }} />
-                  <strong>
-                    {item.topic?.icon ?? '✦'} {item.topic?.name ?? '事件'}
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <TopicIcon icon={item.topic?.icon} size={16} /> {item.topic?.name ?? '事件'}
                   </strong>
                   {(item.topic?.severityScale ?? 5) > 1 && (
                     <span className="badge">
-                      {sev}级·{SEV_LABELS[sev]}
+                      {sev}级·
+                      {topicSeverityLabels[item.entry.topicId]?.[sev - 1] ??
+                        defaultSeverityLabels(item.topic?.severityScale ?? 5)[sev - 1] ??
+                        SEV_LABELS[sev]}
                     </span>
                   )}
                   {item.entry.isBackfill && <span className="badge warm">补记</span>}
@@ -228,6 +236,7 @@ export function RecordPage() {
 
       <QuickRecordModal
         topic={quickTopic}
+        severityLabels={quickTopic ? topicSeverityLabels[quickTopic.id] : undefined}
         initialPreset={quickPreset}
         defaultCity={defaultCity}
         onClose={() => setQuickTopic(null)}
@@ -238,6 +247,7 @@ export function RecordPage() {
 
       <EntryDetailModal
         item={detailEntry}
+        severityLabels={detailEntry ? topicSeverityLabels[detailEntry.entry.topicId] : undefined}
         onClose={() => setDetailEntry(null)}
         onSave={async (id, patch, refetch, city) => {
           await updateEntry(id, patch, refetch, city);
@@ -249,11 +259,13 @@ export function RecordPage() {
       <TopicManageModal
         visible={manageOpen}
         topics={allTopics}
+        topicSeverityLabels={topicSeverityLabels}
         onClose={() => setManageOpen(false)}
         onUpdate={updateTopic}
-        onCreate={async (input) => {
-          await createTopic(input);
+        onCreate={async (input, labels) => {
+          await createTopic(input, labels);
         }}
+        onDelete={deleteTopic}
       />
     </div>
   );
