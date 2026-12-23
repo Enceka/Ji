@@ -687,9 +687,19 @@ public enum JiAnalytics {
         let corr = analyzeLocalCorrelations(entries: entries, baselines: baselines)
         let notedEntries = entries.filter { !$0.entry.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-        let notedPool: [EntryWithContext] = includeNotes
-            ? Array(notedEntries.sorted { $0.entry.occurredAt > $1.entry.occurredAt }.prefix(12))
-            : []
+        let notedAsc = notedEntries.sorted { $0.entry.occurredAt < $1.entry.occurredAt }
+        var notedPool: [EntryWithContext] = []
+        if includeNotes {
+            if notedAsc.count <= 12 {
+                notedPool = notedAsc
+            } else {
+                let limit = 12
+                for i in 0..<limit {
+                    let idx = Int((Double(i * (notedAsc.count - 1)) / Double(limit - 1)).rounded())
+                    notedPool.append(notedAsc[idx])
+                }
+            }
+        }
         let chosenIds = Set(notedPool.map(\.entry.id))
         let fallbackPool: [EntryWithContext] = notedPool.count >= 6
             ? []

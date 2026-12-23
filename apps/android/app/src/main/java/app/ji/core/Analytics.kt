@@ -511,10 +511,17 @@ object JiAnalytics {
     ): String {
         val corr = analyzeLocalCorrelations(entries, baselines)
         val notedEntries = entries.filter { it.entry.note.trim().isNotEmpty() }
-        val notedPool = if (includeNotes) {
-            notedEntries.sortedByDescending { it.entry.occurredAt }.take(12)
-        } else {
+        val notedAsc = notedEntries.sortedBy { it.entry.occurredAt }
+        val notedPool = if (!includeNotes) {
             emptyList()
+        } else if (notedAsc.size <= 12) {
+            notedAsc
+        } else {
+            val limit = 12
+            (0 until limit).map { i ->
+                val idx = round(i.toDouble() * (notedAsc.size - 1) / (limit - 1)).toInt()
+                notedAsc[idx]
+            }
         }
         val chosenIds = notedPool.map { it.entry.id }.toSet()
         val fallbackPool = if (notedPool.size >= 6) {

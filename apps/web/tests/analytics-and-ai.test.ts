@@ -149,6 +149,9 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
     expect(serialized).not.toContain('116.4074');
     expect(digest.cities).toEqual(['北京']);
     expect(digest.totalEntries).toBe(1000);
+    // Stratified note sampling should span from earliest to latest entries rather than only the last 12
+    expect(digest.notableSamples.length).toBe(12);
+    expect(digest.notableSamples[0].date < digest.notableSamples[11].date).toBe(true);
   });
 
   it('persists AI analysis report on success and surfaces friendly Chinese errors on 401/network/invalid JSON', async () => {

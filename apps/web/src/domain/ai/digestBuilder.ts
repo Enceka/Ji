@@ -133,13 +133,24 @@ export function buildAnalysisDigest(params: {
       .map((m) => ({ month: m.month, count: m.count }));
   }
 
-  // 优先收录有备注的近期记录（最多 12 条，每条备注最多 48 字），若不足则用高严重度样本补足至 6 条
-  const notedPool = includeNotes
-    ? [...entries]
-        .filter((x) => x.entry.note.trim().length > 0)
-        .sort((a, b) => b.entry.occurredAt - a.entry.occurredAt)
-        .slice(0, 12)
-    : [];
+  // 优先收录有备注的记录（最多 12 条，每条最多 48 字）：
+  // 当有备注记录超过 12 条时，按时间正序做均匀分层抽样（覆盖最早到最新各季节/阶段），避免只看到最近几天；
+  // 若不足 6 条，再补充高严重度样本至 6 条。
+  let notedPool: EntryWithContext[] = [];
+  if (includeNotes) {
+    const notedAsc = [...entries]
+      .filter((x) => x.entry.note.trim().length > 0)
+      .sort((a, b) => a.entry.occurredAt - b.entry.occurredAt);
+    if (notedAsc.length <= 12) {
+      notedPool = notedAsc;
+    } else {
+      const limit = 12;
+      for (let i = 0; i < limit; i += 1) {
+        const idx = Math.round((i * (notedAsc.length - 1)) / (limit - 1));
+        notedPool.push(notedAsc[idx]);
+      }
+    }
+  }
 
   const chosenIds = new Set(notedPool.map((x) => x.entry.id));
   const fallbackPool =
