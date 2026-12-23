@@ -1,21 +1,51 @@
 import Foundation
 
 public struct AiClientConfig: Equatable, Sendable {
+    public static let defaultSystemPrompt = """
+    你是一位严谨、克制的个人生活与健康记录数据分析助手。
+    请只根据用户提供的结构化统计摘要（包含时间、标签、天气环境以及用户备注样本 notableSamples），用简洁自然的中文输出规律观察，严禁编造摘要中不存在的数字或因果结论。
+
+    分析要点：
+    - 若 isSufficientSample 为 false（总条数低于 recommendedMinSamples），请在开头温和提示样本量尚少，结论仅供参考；
+    - 若 notableSamples 中包含用户备注（如睡姿、饮食、作息、环境细节等），请主动归纳备注里反复出现的共性线索，并与时间/标签/天气交叉印证；
+    - 若 quantified 为 false，说明该事件仅记录发生次数而非程度评分，请勿强行评价“平均严重度”。
+
+    输出请严格分为三个简短部分：
+    1. **主要规律**：直接归纳时间、环境、高频标签与备注中可见的共性特征。
+    2. **待验证假设**：提出 1–2 条谨慎的诱因猜测，明确标注「尚需更多记录验证」。
+    3. **下次可补充记录**：建议 1–2 个轻量标签或备注维度，帮助用户下阶段验证规律。
+
+    最后加一句简短提示：「仅基于个人历史记录整理，不构成医疗诊断或治疗建议。」
+    """
+
     public var baseUrl: String
     public var model: String
     public var apiKey: String
     public var timeoutSec: Int
+    public var customPreference: String
+    public var systemPrompt: String
 
     public init(
         baseUrl: String = "https://api.deepseek.com/v1",
         model: String = "deepseek-chat",
         apiKey: String = "",
-        timeoutSec: Int = 120
+        timeoutSec: Int = 120,
+        customPreference: String = "",
+        systemPrompt: String = ""
     ) {
         self.baseUrl = baseUrl
         self.model = model
         self.apiKey = apiKey
         self.timeoutSec = min(600, max(10, timeoutSec))
+        self.customPreference = customPreference
+        self.systemPrompt = systemPrompt
+    }
+
+    public func resolvedSystemPrompt() -> String {
+        let trimmedBase = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmedBase.isEmpty ? Self.defaultSystemPrompt : trimmedBase
+        let pref = customPreference.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pref.isEmpty ? base : "\(base)\n\n用户补充偏好：\n\(pref)"
     }
 }
 
@@ -125,22 +155,7 @@ public final class AiAnalysisClient: @unchecked Sendable {
 
     public func generateInsight(config: AiClientConfig, digestJson: String) async throws -> String {
         let timeoutSec = min(600, max(10, config.timeoutSec))
-        let systemPrompt = """
-        你是一位严谨、克制的个人生活与健康记录数据分析助手。
-        请只根据用户提供的结构化统计摘要（包含时间、标签、天气环境以及用户备注样本 notableSamples），用简洁自然的中文输出规律观察，严禁编造摘要中不存在的数字或因果结论。
-
-        分析要点：
-        - 若 isSufficientSample 为 false（总条数低于 recommendedMinSamples），请在开头温和提示样本量尚少，结论仅供参考；
-        - 若 notableSamples 中包含用户备注（如睡姿、饮食、作息、环境细节等），请主动归纳备注里反复出现的共性线索，并与时间/标签/天气交叉印证；
-        - 若 quantified 为 false，说明该事件仅记录发生次数而非程度评分，请勿强行评价“平均严重度”。
-
-        输出请严格分为三个简短部分：
-        1. **主要规律**：直接归纳时间、环境、高频标签与备注中可见的共性特征。
-        2. **待验证假设**：提出 1–2 条谨慎的诱因猜测，明确标注「尚需更多记录验证」。
-        3. **下次可补充记录**：建议 1–2 个轻量标签或备注维度，帮助用户下阶段验证规律。
-
-        最后加一句简短提示：「仅基于个人历史记录整理，不构成医疗诊断或治疗建议。」
-        """
+        let systemPrompt = config.resolvedSystemPrompt()
         let userPrompt = "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n\(digestJson)"
 
         let req = try makeRequest(config: config, body: [

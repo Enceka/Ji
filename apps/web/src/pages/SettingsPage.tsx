@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TopicManageModal } from '@/components/Modals';
 import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
+import { ANALYSIS_SYSTEM_PROMPT } from '@/domain/ai/promptTemplates';
 import {
   PRESET_CITIES,
   type GeocodingProvider,
@@ -82,6 +83,9 @@ export function SettingsPage() {
   const [model, setModel] = useState(aiConfig.model);
   const [apiKey, setApiKey] = useState(aiConfig.apiKey);
   const [timeoutSecRaw, setTimeoutSecRaw] = useState(String(aiConfig.timeoutSec ?? 120));
+  const [customPref, setCustomPref] = useState(aiConfig.customPreference ?? '');
+  const [systemPrompt, setSystemPrompt] = useState(aiConfig.systemPrompt || ANALYSIS_SYSTEM_PROMPT);
+  const [promptExpanded, setPromptExpanded] = useState(false);
 
   const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
   const [davUser, setDavUser] = useState(webdavConfig.username);
@@ -101,6 +105,8 @@ export function SettingsPage() {
     setModel(aiConfig.model);
     setApiKey(aiConfig.apiKey);
     setTimeoutSecRaw(String(aiConfig.timeoutSec ?? 120));
+    setCustomPref(aiConfig.customPreference ?? '');
+    setSystemPrompt(aiConfig.systemPrompt || ANALYSIS_SYSTEM_PROMPT);
   }, [aiConfig]);
 
   useEffect(() => {
@@ -172,11 +178,15 @@ export function SettingsPage() {
   };
 
   const parsedTimeout = Number(timeoutSecRaw);
+  const normalizedSystemPrompt =
+    systemPrompt.trim() === ANALYSIS_SYSTEM_PROMPT.trim() ? '' : systemPrompt.trim();
   const currentAi = {
     baseUrl,
     model,
     apiKey,
     timeoutSec: Number.isFinite(parsedTimeout) ? parsedTimeout : 120,
+    customPreference: customPref,
+    systemPrompt: normalizedSystemPrompt,
   };
   const currentDav = {
     endpointUrl: davUrl,
@@ -540,6 +550,47 @@ export function SettingsPage() {
                   value={timeoutSecRaw}
                   onChange={(e) => setTimeoutSecRaw(e.target.value)}
                 />
+              </div>
+
+              <div className="field">
+                <label>分析偏好（选填，追加到提示词末尾）</label>
+                <input
+                  className="input"
+                  value={customPref}
+                  onChange={(e) => setCustomPref(e.target.value)}
+                  placeholder="如：更简短直接、重点关注作息与饮食影响…"
+                />
+              </div>
+
+              <div className="field">
+                <div className="entry-top" style={{ marginBottom: 4 }}>
+                  <label style={{ margin: 0 }}>系统提示词</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="btn-pill muted"
+                      onClick={() => setPromptExpanded((v) => !v)}
+                    >
+                      {promptExpanded ? '收起' : '编辑全文'}
+                    </button>
+                    <button
+                      className="btn-pill muted"
+                      onClick={() => {
+                        setSystemPrompt(ANALYSIS_SYSTEM_PROMPT);
+                        setNotice('已恢复默认提示词，点击保存生效');
+                      }}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                </div>
+                {promptExpanded && (
+                  <textarea
+                    className="input"
+                    rows={10}
+                    value={systemPrompt}
+                    onChange={(e) => setSystemPrompt(e.target.value)}
+                  />
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

@@ -106,6 +106,8 @@ class JiAppController(context: Context) {
             model = store.getMeta("ai_model") ?: "deepseek-chat",
             apiKey = prefs.getString("ai_api_key", "") ?: "",
             timeoutSec = (store.getMeta("ai_timeout_sec")?.toIntOrNull() ?: 120).coerceIn(10, 600),
+            customPreference = store.getMeta("ai_custom_preference") ?: "",
+            systemPrompt = store.getMeta("ai_system_prompt") ?: "",
         )
         webdavConfig = WebDavConfig(
             endpointUrl = store.getMeta("webdav_endpoint_url") ?: "",
@@ -315,6 +317,8 @@ class JiAppController(context: Context) {
         store.setMeta("ai_base_url", cfg.baseUrl.trim())
         store.setMeta("ai_model", cfg.model.trim())
         store.setMeta("ai_timeout_sec", clamped.toString())
+        store.setMeta("ai_custom_preference", cfg.customPreference.trim())
+        store.setMeta("ai_system_prompt", cfg.systemPrompt.trim())
         prefs.edit().putString("ai_api_key", cfg.apiKey.trim()).apply()
         reload()
     }

@@ -952,6 +952,11 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var model by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.model) }
     var apiKey by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.apiKey) }
     var timeoutSecRaw by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.timeoutSec.toString()) }
+    var customPref by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.customPreference) }
+    var systemPrompt by remember(controller.aiConfig) {
+        mutableStateOf(controller.aiConfig.systemPrompt.ifBlank { AiClientConfig.DEFAULT_SYSTEM_PROMPT })
+    }
+    var promptExpanded by remember { mutableStateOf(false) }
     var davUrl by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.endpointUrl) }
     var davUser by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.username) }
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
@@ -1214,14 +1219,45 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                             OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = timeoutSecRaw, onValueChange = { timeoutSecRaw = it.filter(Char::isDigit) }, label = { Text("超时时长（秒，10–600）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = customPref,
+                                onValueChange = { customPref = it },
+                                label = { Text("分析偏好（选填）") },
+                                placeholder = { Text("如：更简短直接、关注作息与饮食…", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("系统提示词", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(onClick = { promptExpanded = !promptExpanded }) { Text(if (promptExpanded) "收起" else "编辑全文", fontSize = 12.sp) }
+                                    TextButton(onClick = {
+                                        systemPrompt = AiClientConfig.DEFAULT_SYSTEM_PROMPT
+                                        notice = "已恢复默认提示词，点击保存生效"
+                                    }) { Text("恢复默认", fontSize = 12.sp) }
+                                }
+                            }
+                            if (promptExpanded) {
+                                OutlinedTextField(
+                                    value = systemPrompt,
+                                    onValueChange = { systemPrompt = it },
+                                    minLines = 6,
+                                    maxLines = 12,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
                             val resolvedTimeout = (timeoutSecRaw.toIntOrNull() ?: 120).coerceIn(10, 600)
+                            val storedPrompt = if (systemPrompt.trim() == AiClientConfig.DEFAULT_SYSTEM_PROMPT.trim()) "" else systemPrompt.trim()
+                            val currentCfg = AiClientConfig(baseUrl, model, apiKey, resolvedTimeout, customPref, storedPrompt)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { controller.testAi(AiClientConfig(baseUrl, model, apiKey, resolvedTimeout)) { notice = it } }) { Text("测试连接") }
+                                OutlinedButton(onClick = { controller.testAi(currentCfg) { notice = it } }) { Text("测试连接") }
                                 Button(onClick = {
-                                    controller.saveAi(AiClientConfig(baseUrl, model, apiKey, resolvedTimeout))
+                                    controller.saveAi(currentCfg)
                                     timeoutSecRaw = resolvedTimeout.toString()
-                                    notice = "已保存模型配置"
+                                    notice = "已保存模型与提示词配置"
                                 }) { Text("保存") }
                             }
                         }

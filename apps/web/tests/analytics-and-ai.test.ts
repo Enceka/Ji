@@ -269,6 +269,32 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
       )
     ).rejects.toThrow('180 秒');
 
+    // Custom preference & custom system prompt override
+    let capturedSystem = '';
+    const customPromptClient = new OpenAICompatibleClient(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { messages: Array<{ role: string; content: string }> };
+      capturedSystem = parsed.messages.find((m) => m.role === 'system')?.content ?? '';
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { choices: [{ message: { content: '自定义总结' } }] };
+        },
+      };
+    });
+    await customPromptClient.generateInsight(
+      {
+        baseUrl: 'http://127.0.0.1:18081/v1',
+        apiKey: '',
+        model: 'local/test',
+        systemPrompt: '你是自定义分析助手',
+        customPreference: '输出控制在 100 字以内',
+      },
+      buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
+    );
+    expect(capturedSystem).toContain('你是自定义分析助手');
+    expect(capturedSystem).toContain('输出控制在 100 字以内');
+
     // Invalid JSON
     const badJsonClient = new OpenAICompatibleClient(async () => ({
       ok: true,

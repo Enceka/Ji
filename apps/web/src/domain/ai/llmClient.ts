@@ -10,7 +10,10 @@ import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import type { HttpResponseLike } from '@/domain/context/types';
 import { buildAnalysisDigest, type AnalysisDigest } from './digestBuilder';
 import { isLocalEndpoint } from './presets';
-import { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt } from './promptTemplates';
+import {
+  buildAnalysisUserPrompt,
+  resolveAnalysisSystemPrompt,
+} from './promptTemplates';
 
 export const DEFAULT_AI_TIMEOUT_SEC = 120;
 
@@ -24,6 +27,8 @@ export interface AiClientConfig {
   apiKey: string;
   model: string;
   timeoutSec?: number;
+  customPreference?: string;
+  systemPrompt?: string;
 }
 
 export type PostFetcher = (
@@ -169,11 +174,15 @@ export class OpenAICompatibleClient {
 
   async generateInsight(config: AiClientConfig, digest: AnalysisDigest): Promise<string> {
     const { model } = this.resolveRequestConfig(config);
+    const systemContent = resolveAnalysisSystemPrompt({
+      systemPrompt: config.systemPrompt,
+      customPreference: config.customPreference,
+    });
     const payload = await this.postChat(config, {
       model,
       temperature: 0.3,
       messages: [
-        { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
+        { role: 'system', content: systemContent },
         { role: 'user', content: buildAnalysisUserPrompt(digest) },
       ],
     });

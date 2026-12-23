@@ -15,6 +15,15 @@ export const ANALYSIS_SYSTEM_PROMPT = `你是一位严谨、克制的个人生�
 
 最后加一句简短提示：「仅基于个人历史记录整理，不构成医疗诊断或治疗建议。」`;
 
+export function resolveAnalysisSystemPrompt(options?: {
+  systemPrompt?: string | null;
+  customPreference?: string | null;
+}): string {
+  const base = options?.systemPrompt?.trim() || ANALYSIS_SYSTEM_PROMPT;
+  const pref = options?.customPreference?.trim();
+  return pref ? `${base}\n\n用户补充偏好：\n${pref}` : base;
+}
+
 export function buildAnalysisUserPrompt(digest: AnalysisDigest): string {
   const periodLabel =
     digest.periodType === 'year'

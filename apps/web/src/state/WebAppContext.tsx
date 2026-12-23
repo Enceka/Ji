@@ -78,6 +78,8 @@ const DEFAULT_AI_CONFIG: AiClientConfig = {
   model: 'deepseek-chat',
   apiKey: '',
   timeoutSec: DEFAULT_AI_TIMEOUT_SEC,
+  customPreference: '',
+  systemPrompt: '',
 };
 
 const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
@@ -270,6 +272,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedBaseUrl,
       savedModel,
       savedTimeoutSec,
+      savedCustomPref,
+      savedSystemPrompt,
       savedApiKey,
       savedDavUrl,
       savedDavUser,
@@ -286,6 +290,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.getMeta('ai_base_url'),
       store.getMeta('ai_model'),
       store.getMeta('ai_timeout_sec'),
+      store.getMeta('ai_custom_preference'),
+      store.getMeta('ai_system_prompt'),
       loadSecretApiKey(),
       store.getMeta('webdav_endpoint_url'),
       store.getMeta('webdav_username'),
@@ -330,6 +336,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       model: savedModel ?? DEFAULT_AI_CONFIG.model,
       apiKey: savedApiKey,
       timeoutSec: normalizeTimeoutSec(savedTimeoutSec ? Number(savedTimeoutSec) : null),
+      customPreference: savedCustomPref ?? '',
+      systemPrompt: savedSystemPrompt ?? '',
     });
     setWebdavConfigState({
       endpointUrl: savedDavUrl ?? '',
@@ -590,11 +598,15 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       model: next.model.trim() || DEFAULT_AI_CONFIG.model,
       apiKey: next.apiKey.trim(),
       timeoutSec: normalizeTimeoutSec(next.timeoutSec),
+      customPreference: (next.customPreference ?? '').trim(),
+      systemPrompt: (next.systemPrompt ?? '').trim(),
     };
     await Promise.all([
       store.setMeta('ai_base_url', cleaned.baseUrl),
       store.setMeta('ai_model', cleaned.model),
       store.setMeta('ai_timeout_sec', String(cleaned.timeoutSec)),
+      store.setMeta('ai_custom_preference', cleaned.customPreference ?? ''),
+      store.setMeta('ai_system_prompt', cleaned.systemPrompt ?? ''),
       saveSecretApiKey(cleaned.apiKey),
     ]);
     setAiConfigState(cleaned);

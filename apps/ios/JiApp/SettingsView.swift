@@ -224,6 +224,9 @@ private struct AiSettingsView: View {
     @State private var model = ""
     @State private var apiKey = ""
     @State private var timeoutSecRaw = "120"
+    @State private var customPref = ""
+    @State private var systemPrompt = AiClientConfig.defaultSystemPrompt
+    @State private var promptExpanded = false
     @State private var busy = false
     @State private var notice: String? = nil
 
@@ -276,7 +279,7 @@ private struct AiSettingsView: View {
                 HStack {
                     Button("测试连接") {
                         let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
-                        let cfg = AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey, timeoutSec: t)
+                        let cfg = buildConfig(timeout: t)
                         busy = true
                         Task {
                             defer { busy = false }
@@ -292,12 +295,44 @@ private struct AiSettingsView: View {
                     Spacer()
                     Button("保存") {
                         let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
-                        state.saveAiConfig(AiClientConfig(baseUrl: baseUrl, model: model, apiKey: apiKey, timeoutSec: t))
+                        state.saveAiConfig(buildConfig(timeout: t))
                         timeoutSecRaw = String(min(600, max(10, t)))
                         notice = "已保存模型配置"
                     }
                     .fontWeight(.semibold)
                 }
+            }
+
+            Section("提示词与偏好") {
+                TextField("补充偏好（如更简短、关注作息饮食…）", text: $customPref)
+
+                HStack {
+                    Text("系统提示词")
+                    Spacer()
+                    Button(promptExpanded ? "收起" : "编辑全文") {
+                        promptExpanded.toggle()
+                    }
+                    .font(.caption)
+                    Button("恢复默认") {
+                        systemPrompt = AiClientConfig.defaultSystemPrompt
+                        notice = "已恢复默认提示词，点击保存生效"
+                    }
+                    .font(.caption)
+                    .foregroundStyle(JiTheme.textSecondary)
+                }
+
+                if promptExpanded {
+                    TextEditor(text: $systemPrompt)
+                        .font(.caption)
+                        .frame(minHeight: 180)
+                }
+
+                Button("保存提示词与配置") {
+                    let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
+                    state.saveAiConfig(buildConfig(timeout: t))
+                    notice = "已保存提示词与模型配置"
+                }
+                .fontWeight(.semibold)
             }
         }
         .navigationTitle("AI 分析")
@@ -307,7 +342,22 @@ private struct AiSettingsView: View {
             model = state.aiConfig.model
             apiKey = state.aiConfig.apiKey
             timeoutSecRaw = String(state.aiConfig.timeoutSec)
+            customPref = state.aiConfig.customPreference
+            systemPrompt = state.aiConfig.systemPrompt.isEmpty ? AiClientConfig.defaultSystemPrompt : state.aiConfig.systemPrompt
         }
+    }
+
+    private func buildConfig(timeout: Int) -> AiClientConfig {
+        let trimmedPrompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedPrompt = trimmedPrompt == AiClientConfig.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines) ? "" : trimmedPrompt
+        return AiClientConfig(
+            baseUrl: baseUrl,
+            model: model,
+            apiKey: apiKey,
+            timeoutSec: timeout,
+            customPreference: customPref,
+            systemPrompt: storedPrompt
+        )
     }
 }
 

@@ -191,6 +191,8 @@ public final class JiAppState: ObservableObject {
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
         let savedModel = (try? store.getMeta("ai_model")) ?? "deepseek-chat"
         let savedTimeoutSec = (try? store.getMeta("ai_timeout_sec")).flatMap { Int($0) } ?? 120
+        let savedCustomPref = (try? store.getMeta("ai_custom_preference")) ?? ""
+        let savedSystemPrompt = (try? store.getMeta("ai_system_prompt")) ?? ""
         let savedDavUrl = (try? store.getMeta("webdav_endpoint_url")) ?? ""
         let savedDavUser = (try? store.getMeta("webdav_username")) ?? ""
         let savedLastSync = (try? store.getMeta("last_sync_at")).flatMap { Int64($0) }
@@ -250,7 +252,9 @@ public final class JiAppState: ObservableObject {
             baseUrl: savedBaseUrl,
             model: savedModel,
             apiKey: KeychainHelper.load(account: "ai_api_key"),
-            timeoutSec: savedTimeoutSec
+            timeoutSec: savedTimeoutSec,
+            customPreference: savedCustomPref,
+            systemPrompt: savedSystemPrompt
         )
         self.webdavConfig = WebDavConfig(
             endpointUrl: savedDavUrl,
@@ -481,6 +485,8 @@ public final class JiAppState: ObservableObject {
         try? store.setMeta("ai_base_url", value: config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines))
         try? store.setMeta("ai_model", value: config.model.trimmingCharacters(in: .whitespacesAndNewlines))
         try? store.setMeta("ai_timeout_sec", value: String(clamped))
+        try? store.setMeta("ai_custom_preference", value: config.customPreference.trimmingCharacters(in: .whitespacesAndNewlines))
+        try? store.setMeta("ai_system_prompt", value: config.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
         KeychainHelper.save(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "ai_api_key")
         reload()
     }
