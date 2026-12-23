@@ -1,0 +1,266 @@
+{
+  "description": "Control-group relative risk lift golden vector (humidity < 35% -> RR = 5.0)",
+  "baselines": [
+    {
+      "dateKey": "2026-11-01",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-02",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-03",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-04",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-05",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-06",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-07",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-08",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-09",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-10",
+      "tempMinC": 1,
+      "tempMaxC": 13,
+      "tempDeltaC": 12,
+      "humidityMeanPct": 25,
+      "pm25Mean": 90
+    },
+    {
+      "dateKey": "2026-11-11",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-12",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-13",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-14",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-15",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-16",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-17",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-18",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-19",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-20",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-21",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-22",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-23",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-24",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-25",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-26",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-27",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-28",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-29",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    },
+    {
+      "dateKey": "2026-11-30",
+      "tempMinC": 12,
+      "tempMaxC": 18,
+      "tempDeltaC": 6,
+      "humidityMeanPct": 55,
+      "pm25Mean": 30
+    }
+  ],
+  "eventDateKeys": [
+    "2026-11-01",
+    "2026-11-02",
+    "2026-11-03",
+    "2026-11-04",
+    "2026-11-05",
+    "2026-11-15",
+    "2026-11-25"
+  ],
+  "expected": {
+    "humidity_lt_35": {
+      "exposedDays": 10,
+      "exposedEventDays": 5,
+      "exposedRate": 0.5,
+      "controlDays": 20,
+      "controlEventDays": 2,
+      "controlRate": 0.1,
+      "relativeRisk": 5,
+      "highlight": true
+    }
+  }
+}

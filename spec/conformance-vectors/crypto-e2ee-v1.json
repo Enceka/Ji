@@ -1,0 +1,66 @@
+{
+  "description": "Cross-platform ji-e2ee-v1 PBKDF2-SHA256 + AES-256-GCM golden vector",
+  "passphrase": "ji-conformance-passphrase-2026",
+  "wrongPassphrase": "wrong-passphrase-value",
+  "encryptedPackage": {
+    "format": "ji-e2ee-v1",
+    "kdf": "PBKDF2-SHA256",
+    "iterations": 120000,
+    "cipher": "AES-256-GCM",
+    "saltB64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+    "ivB64": "FRYXGBkaGxwdHh8g",
+    "ciphertextB64": "r7Xs4L5+xyXoDIWBw5lkb+mX6DF3MDrWdGXWxeLYkn9qBQwEUO6QjZtYsHri2G2HRHI8W1v+VkESMWboxR2YuF98PZP07TKgcH/CwZJA4CNpUEePT/eNc710+k0ss7fj+gXaTtoS+AJ+GmvVN1vmkzJ/CHyY9xZ8GdLIyPg9pgoxhMcJVdHxiGX5RFNELoL46CN5muqvKkGBmNIN0t8giq93ORlbHKg26BhvI+tthp6c7S6JEFsIW7pZ3tYGMUjE1F/E43Egdka0iwtehDhDWzU+Hv4ZoJp+Y15fkYfjX0wPUWljZSGpwCGt7bEem7Y2R5fE3WpTyeuD/BI9dcr4aVHysDoa2frw9JZkANlEGe+sva6whDHLaOaXsThmtvPfDkdvJBONXvKzWe/N0Y+lxH7334UaxdyhM70SMsVBrDma7CxBrJLYYgtHYGBCv/OKfUB9YI3t1KQMpVw/xEDiTcRVNQcoCUGOiVCPincM1Ah0j2pxChST6U2uYoUithH+l2ite6oX4/eSdHJtjd+KiGhuv6+4r24BO79jXvF8UUExUVO3ncfD6RZDj6KUoVZtBVboIkL4COavljpTqtJPk96/v4xagWmFDY6EIC2DWLowg7vO/bbrvlTU0nC3TgQYvyH17KvMrf3mUfqggp5ZJuZIiCLRQ6nj6g1WeWWQkYvT2G6Xf+yGEXRk/Wgqj/6dFS9xwjRXC+LcafnwLXxQyYtgS46hawRZH7Ds4XHN81IbBHOwZqrGBj2tv6kpfFpRBNRjiTt4PA2I3wF7KAYr8/uo9OjAR2WZ6Zntnkf7vyacaPR+J9ozLzorTaXO2cQ9MmYihS0XnIGodvXcFzYimv1HrZmviREO7BDShzLEpe/NDybqQ2betWj1SRgABInNBb2tY6ZkqGKet+Di6/KZKCXqP92W5HEKJaKjMtvwstCUoFWApuzP12WafqRCfek009fAMmZCA6e1OpTVPjC5SzlfY67+RWCt7iohLf/VnQm6wD4eh92MOeF2E/tI9ski57Op17J/x/zSZukGo+oTCEm7JmQWDyLB3wOqU0g8Zsnea2e/EfMp5misHc/cCYXTpwxYTyDzOXUV/CJnutuFwES+1t6qW+PILl4FrOawuKH8xfJ6IdzMG2Tc4MEnbEaCgk2IkpV0LS9TwKURps/Rocy6SC6pCltZ9NbqlqLrRmD8QVqZqOFoIRiXvJOMOGxmo99HtHeWMPholM8fkIHNQDJlFmgd7+Ewm+7QJOq9YL+Mp6BdZODri7/IFl4ZlMdj"
+  },
+  "expectedEnvelope": {
+    "schemaVersion": 1,
+    "exportedAt": 1798000000000,
+    "deviceId": "dev-019b4a00-0000-7000-8000-000000000001",
+    "records": {
+      "topics": [
+        {
+          "id": "019b4a00-0000-7000-8000-000000000101",
+          "name": "鼻炎鼻塞",
+          "icon": "🌬️",
+          "colorToken": "accent",
+          "severityScale": 5,
+          "quickTags": [
+            "单侧鼻塞",
+            "晨起喷嚏"
+          ],
+          "enabledProviders": [
+            "open_meteo_weather",
+            "open_meteo_aqi"
+          ],
+          "isArchived": false,
+          "createdAt": 1798000000000,
+          "updatedAt": 1798000000000,
+          "deletedAt": null,
+          "deviceId": "dev-019b4a00-0000-7000-8000-000000000001",
+          "syncVersion": 1
+        }
+      ],
+      "entries": [
+        {
+          "id": "019b4a00-0000-7000-8000-000000000201",
+          "topicId": "019b4a00-0000-7000-8000-000000000101",
+          "occurredAt": 1798000000000,
+          "recordedAt": 1798000000000,
+          "isBackfill": false,
+          "severity": 3,
+          "tags": [
+            "单侧鼻塞"
+          ],
+          "note": "跨端加解密测试记录",
+          "enrichmentStatus": "done",
+          "updatedAt": 1798000000000,
+          "deletedAt": null,
+          "deviceId": "dev-019b4a00-0000-7000-8000-000000000001",
+          "syncVersion": 1
+        }
+      ],
+      "contexts": [],
+      "reminders": [],
+      "reports": []
+    }
+  }
+}

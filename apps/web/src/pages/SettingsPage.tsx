@@ -1,0 +1,430 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { TopicManageModal } from '@/components/Modals';
+import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
+import { getPresetCity, PRESET_CITIES } from '@/domain/context/cities';
+import { useWebApp, type ThemePreference } from '@/state/WebAppContext';
+
+function downloadBlob(filename: string, text: string, mime: string) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const REMINDER_OPTIONS = [
+  { enabled: true, strategy: 'next_day_morning' as const, time: '09:30', label: '次日 09:30' },
+  { enabled: true, strategy: 'same_day_evening' as const, time: '21:00', label: '每晚 21:00' },
+  { enabled: false, strategy: 'next_day_morning' as const, time: '09:30', label: '已关闭' },
+];
+
+export function SettingsPage() {
+  const {
+    allTopics,
+    defaultCityKey,
+    autoWeatherEnabled,
+    themePreference,
+    reminderRule,
+    aiConfig,
+    webdavConfig,
+    lastSyncAt,
+    syncing,
+    createTopic,
+    updateTopic,
+    setDefaultCityKey,
+    setAutoWeatherEnabled,
+    setThemePreference,
+    updateReminderRule,
+    saveAiConfig,
+    testAiConnection,
+    saveWebDavConfig,
+    testWebDavConnection,
+    syncNow,
+    exportBackupEnvelope,
+    importBackupJson,
+    exportCsvText,
+  } = useWebApp();
+
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [cityOpen, setCityOpen] = useState(false);
+
+  const [baseUrl, setBaseUrl] = useState(aiConfig.baseUrl);
+  const [model, setModel] = useState(aiConfig.model);
+  const [apiKey, setApiKey] = useState(aiConfig.apiKey);
+
+  const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
+  const [davUser, setDavUser] = useState(webdavConfig.username);
+  const [davPass, setDavPass] = useState(webdavConfig.password);
+  const [davPhrase, setDavPhrase] = useState(webdavConfig.passphrase ?? '');
+
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setBaseUrl(aiConfig.baseUrl);
+    setModel(aiConfig.model);
+    setApiKey(aiConfig.apiKey);
+  }, [aiConfig]);
+
+  useEffect(() => {
+    setDavUrl(webdavConfig.endpointUrl);
+    setDavUser(webdavConfig.username);
+    setDavPass(webdavConfig.password);
+    setDavPhrase(webdavConfig.passphrase ?? '');
+  }, [webdavConfig]);
+
+  const reminderIndex = !reminderRule?.enabled
+    ? 2
+    : reminderRule.strategy === 'same_day_evening'
+      ? 1
+      : 0;
+
+  const cycleReminder = async () => {
+    const next = REMINDER_OPTIONS[(reminderIndex + 1) % REMINDER_OPTIONS.length];
+    await updateReminderRule({
+      enabled: next.enabled,
+      strategy: next.strategy,
+      triggerTimeHhmm: next.time,
+    });
+    setNotice(`提醒已切换为：${next.label}`);
+  };
+
+  const handleExportJson = async () => {
+    const env = await exportBackupEnvelope();
+    downloadBlob(`ji-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(env, null, 2), 'application/json;charset=utf-8');
+    setNotice('已导出数据备份');
+  };
+
+  const handleExportCsv = () => {
+    downloadBlob(`ji-entries-${new Date().toISOString().slice(0, 10)}.csv`, exportCsvText(), 'text/csv;charset=utf-8');
+    setNotice('已导出表格文件');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await importBackupJson(text);
+      setNotice(`已合并 ${res.entriesMerged} 条记录与 ${res.topicsMerged} 个事件`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '导入失败，请检查文件格式');
+    }
+  };
+
+  const currentAi = { baseUrl, model, apiKey };
+  const currentDav = { endpointUrl: davUrl, username: davUser, password: davPass, passphrase: davPhrase };
+
+  return (
+    <div className="page-inner">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">设置</h1>
+        </div>
+      </div>
+
+      {notice && <div className="notice">{notice}</div>}
+
+      <div className="card">
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">外观</div>
+          </div>
+          <div className="seg">
+            {(
+              [
+                ['system', '跟随'],
+                ['light', '浅色'],
+                ['dark', '深色'],
+              ] as Array<[ThemePreference, string]>
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                className={themePreference === k ? 'active' : ''}
+                onClick={() => void setThemePreference(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">常用事件</div>
+            <div className="setting-desc">编辑名称、程度档位与常用标签</div>
+          </div>
+          <button className="btn-ghost" onClick={() => setManageOpen(true)}>
+            管理
+          </button>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">补记提醒</div>
+            <div className="setting-desc">漏记时温和提醒</div>
+          </div>
+          <button className="btn-ghost" onClick={() => void cycleReminder()}>
+            {REMINDER_OPTIONS[reminderIndex].label}
+          </button>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">自动记录天气</div>
+            <div className="setting-desc">记录后后台补充温湿度与空气质量</div>
+          </div>
+          <button
+            className={autoWeatherEnabled ? 'btn-primary' : 'btn-ghost'}
+            onClick={() => void setAutoWeatherEnabled(!autoWeatherEnabled)}
+          >
+            {autoWeatherEnabled ? '已开启' : '已关闭'}
+          </button>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">常用城市</div>
+            <div className="setting-desc">未授权定位时用于获取天气</div>
+          </div>
+          <button className="btn-ghost" onClick={() => setCityOpen((v) => !v)}>
+            {getPresetCity(defaultCityKey).label} ▾
+          </button>
+        </div>
+
+        {cityOpen && (
+          <div className="chip-row" style={{ paddingTop: 10 }}>
+            {PRESET_CITIES.map((c) => (
+              <button
+                key={c.key}
+                className={`chip ${defaultCityKey === c.key ? 'active' : ''}`}
+                onClick={() => {
+                  void setDefaultCityKey(c.key);
+                  setCityOpen(false);
+                }}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="entry-top" style={{ marginBottom: 10 }}>
+          <strong>AI 分析</strong>
+          <div className="chip-row">
+            {AI_PROVIDER_PRESETS.map((p) => (
+              <button
+                key={p.key}
+                className={`chip ${baseUrl === p.baseUrl ? 'active' : ''}`}
+                onClick={() => {
+                  setBaseUrl(p.baseUrl);
+                  setModel(p.model);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>接口地址</label>
+          <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+        </div>
+
+        <div className="two-col">
+          <div className="field">
+            <label>模型名称</label>
+            <input className="input" value={model} onChange={(e) => setModel(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>API 密钥</label>
+            <input
+              type="password"
+              className="input"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="本地模型可留空"
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button
+            className="btn-ghost"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await testAiConnection(currentAi);
+                setNotice('模型连接正常');
+              } catch (e) {
+                setNotice(e instanceof Error ? e.message : '连接失败');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            测试连接
+          </button>
+          <button
+            className="btn-primary"
+            disabled={busy}
+            onClick={async () => {
+              await saveAiConfig(currentAi);
+              setNotice('已保存模型配置');
+            }}
+          >
+            保存
+          </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <strong style={{ display: 'block', marginBottom: 8 }}>数据与同步</strong>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">数据备份</div>
+            <div className="setting-desc">支持完整备份或合并恢复</div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button className="btn-ghost" onClick={() => void handleExportJson()}>
+              导出 JSON
+            </button>
+            <button className="btn-ghost" onClick={() => fileRef.current?.click()}>
+              导入合并
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleImportFile(e)}
+            />
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <div className="setting-title">表格导出</div>
+            <div className="setting-desc">导出日期、程度、标签与天气明细</div>
+          </div>
+          <button className="btn-ghost" onClick={handleExportCsv}>
+            导出 CSV
+          </button>
+        </div>
+
+        <div style={{ paddingTop: 12 }}>
+          <div className="entry-top" style={{ marginBottom: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 600 }}>WebDAV 云同步</span>
+            {lastSyncAt && (
+              <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                上次同步 {new Date(lastSyncAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+          </div>
+
+          <div className="field">
+            <label>同步地址</label>
+            <input
+              className="input"
+              value={davUrl}
+              onChange={(e) => setDavUrl(e.target.value)}
+              placeholder="https://dav.example.com/ji/sync.json"
+            />
+          </div>
+
+          <div className="two-col">
+            <div className="field">
+              <label>账号</label>
+              <input className="input" value={davUser} onChange={(e) => setDavUser(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>应用密码</label>
+              <input
+                type="password"
+                className="input"
+                value={davPass}
+                onChange={(e) => setDavPass(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label>加密口令（选填，填写后自动端到端加密）</label>
+            <input
+              type="password"
+              className="input"
+              value={davPhrase}
+              onChange={(e) => setDavPhrase(e.target.value)}
+              placeholder="多端保持一致即可"
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button
+              className="btn-ghost"
+              disabled={busy || syncing}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await testWebDavConnection(currentDav);
+                  setNotice('同步地址连接正常');
+                } catch (e) {
+                  setNotice(e instanceof Error ? e.message : '连接失败');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              测试连接
+            </button>
+            <button
+              className="btn-ghost"
+              disabled={busy || syncing}
+              onClick={async () => {
+                await saveWebDavConfig(currentDav);
+                setNotice('已保存同步配置');
+              }}
+            >
+              保存
+            </button>
+            <button
+              className="btn-primary"
+              disabled={busy || syncing}
+              onClick={async () => {
+                setNotice(null);
+                try {
+                  await saveWebDavConfig(currentDav);
+                  const res = await syncNow(currentDav);
+                  setNotice(`同步完成：合入 ${res.merged.entriesMerged} 条记录`);
+                } catch (e) {
+                  setNotice(e instanceof Error ? e.message : '同步失败');
+                }
+              }}
+            >
+              {syncing ? '同步中…' : '立即同步'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <TopicManageModal
+        visible={manageOpen}
+        topics={allTopics}
+        onClose={() => setManageOpen(false)}
+        onUpdate={updateTopic}
+        onCreate={async (input) => {
+          await createTopic(input);
+        }}
+      />
+    </div>
+  );
+}

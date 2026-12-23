@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "entries": {
+    "architecture/2026-12-22-expo-mobile-web-stack.md": {
+      "archivedAt": "2026-12-23",
+      "sha256": "b6f7e10b6fa715f6861abaca5aeaf733fc5f40f1b6ace116421a9a3bf0244908",
+      "supersededBy": ".agents/notes/implemented/architecture/2026-12-23-pure-native-monorepo-and-gpui.md"
+    },
+    "process/2026-12-23-local-native-packaging-cng.md": {
+      "archivedAt": "2026-12-23",
+      "sha256": "2997a8c6f7ae0b352e5c80977b912c169c943f00cc1d47d638a31fd695eaa603",
+      "supersededBy": ".agents/notes/implemented/architecture/2026-12-23-pure-native-monorepo-and-gpui.md"
+    }
+  }
+}

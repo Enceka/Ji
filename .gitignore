@@ -2,31 +2,27 @@
 node_modules/
 .pnpm-store/
 
-# Expo & React Native
-.expo/
+# Web builds
 dist/
-web-build/
-expo-env.d.ts
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
-*.orig.*
+apps/web/dist/
 
-# Native builds
-ios/
-android/
+# Native build outputs & caches
 build-outputs/
+apps/ios/.build/
+apps/ios/build/
+apps/ios/DerivedData/
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+apps/desktop/target/
 
 # Env & secrets
 .env
 .env.local
 .env.*.local
 
-# Generated local artifacts & caches
-board.html
-demo.html
+# Misc caches
 coverage/
 .vitest/
 *.tsbuildinfo

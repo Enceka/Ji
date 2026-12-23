@@ -1,0 +1,33 @@
+{
+  "title": "Ji SyncEnvelope & E2EE Wire Format Specification",
+  "schemaVersion": 1,
+  "defaultWebDavFilename": "ji-sync-v1.json",
+  "conflictResolution": {
+    "strategy": "deterministic_lww",
+    "compareOrder": ["updatedAt DESC", "deviceId DESC"],
+    "softDeleteTombstoneField": "deletedAt",
+    "contextDedupeKey": ["entryId", "providerKey"]
+  },
+  "e2ee": {
+    "format": "ji-e2ee-v1",
+    "kdf": "PBKDF2-SHA256",
+    "iterations": 120000,
+    "saltBytes": 16,
+    "cipher": "AES-256-GCM",
+    "ivBytes": 12,
+    "tagBits": 128,
+    "fields": ["format", "kdf", "iterations", "cipher", "saltB64", "ivB64", "ciphertextB64"]
+  },
+  "envelopeFields": {
+    "schemaVersion": 1,
+    "exportedAt": "int64_utc_ms",
+    "deviceId": "string",
+    "records": {
+      "topics": "EventTopic[]",
+      "entries": "EventEntry[]",
+      "contexts": "ContextSnapshot[]",
+      "reminders": "ReminderRule[]",
+      "reports": "AnalysisReport[]"
+    }
+  }
+}

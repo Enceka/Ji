@@ -4,10 +4,10 @@
 
 ## 1. 项目定位与架构铁律
 
-- **定位**：轻量、跨平台（优先 iOS / Android + Web）、统一风格、纯中文的个人记录与规律发现应用。
-- **分层边界**：
-  - `src/domain/` 为平台无关的纯 TypeScript 领域层（记录逻辑、上下文采集、提醒策略、本地统计、AI 摘要、同步协议），**严禁引入 React Native / DOM / 平台 UI 依赖**。
-  - UI 层（`app/`、`src/screens/`、`src/components/`）**严禁直接写 SQL 或裸调外部天气/AI HTTP 接口**，必须经由领域服务调用。
+- **定位**：轻量、全平台纯原生（iOS SwiftUI / Android Kotlin Compose / Desktop Rust+GPUI / 轻量 Web）、统一风格、纯中文的个人记录与规律发现应用。
+- **Monorepo 目录与分层边界**：
+  - `spec/` 为四端共同遵守的单一真相源（`schema.sql`、`sync-envelope.schema.json`、`design-tokens.json`、`conformance-vectors/` 黄金一致性测试向量）；各端算法与加密实现必须通过同一份测试向量。
+  - `apps/web/`、`apps/ios/`、`apps/android/`、`apps/desktop/` 各自保持领域层与 UI 层解耦；UI 视图**严禁直接写 SQL 或裸调外部天气/AI/WebDAV HTTP 接口**，必须经由各自领域服务调用。
 - **Sync-Ready 铁律**：
   - 所有持久化业务表必须使用客户端生成的 **UUIDv7** 主键，并包含 `updated_at`、`deleted_at`（软删除墓碑）、`device_id`、`sync_version` 字段。
   - 删除操作默认写 `deleted_at` 软删除，查询层默认过滤 `deleted_at IS NULL`。

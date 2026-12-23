@@ -1,48 +1,16 @@
 {
-  "name": "ji-app",
-  "version": "1.0.0",
+  "name": "ji-monorepo",
+  "version": "2.0.0-dev",
   "private": true,
-  "description": "记 (Ji) — 轻量跨平台统一风格的个人记录与规律发现应用",
-  "main": "expo-router/entry",
+  "description": "记 (Ji) — 全平台纯原生个人记录与规律发现 Monorepo (iOS SwiftUI / Android Compose / Desktop Rust+GPUI / Web Vite)",
   "scripts": {
-    "start": "expo start",
-    "web": "expo start --web",
-    "ios": "expo run:ios",
-    "android": "expo run:android",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "build:doctor": "node scripts/build/doctor.mjs",
-    "prebuild:android": "npx expo prebuild --platform android --clean",
-    "prebuild:ios": "npx expo prebuild --platform ios --clean",
-    "build:android:apk": "bash scripts/build/build-android-local.sh release",
-    "build:android:debug": "bash scripts/build/build-android-local.sh debug",
-    "build:ios:sim": "bash scripts/build/build-ios-local.sh simulator",
-    "build:ios:archive": "bash scripts/build/build-ios-local.sh archive",
     "verify-notes": "node scripts/notes/verify-notes.mjs",
-    "archive-note": "node scripts/notes/archive-note.mjs"
-  },
-  "dependencies": {
-    "@expo/metro-runtime": "~58.0.19",
-    "expo": "^58.1.4",
-    "expo-constants": "~58.0.16",
-    "expo-linking": "~58.0.17",
-    "expo-location": "~58.0.24",
-    "expo-notifications": "~58.1.12",
-    "expo-router": "~58.1.1",
-    "expo-secure-store": "~58.0.4",
-    "expo-sqlite": "~58.0.19",
-    "expo-status-bar": "~58.0.6",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-native": "0.88.2",
-    "react-native-safe-area-context": "~5.11.1",
-    "react-native-screens": "~4.31.0",
-    "react-native-web": "^0.21.4"
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.3.4",
-    "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "archive-note": "node scripts/notes/archive-note.mjs",
+    "web:dev": "npm --prefix apps/web run dev",
+    "web:build": "npm --prefix apps/web run build",
+    "web:test": "npm --prefix apps/web run test",
+    "web:typecheck": "npm --prefix apps/web run typecheck",
+    "test": "npm --prefix apps/web run test",
+    "typecheck": "npm --prefix apps/web run typecheck"
   }
 }

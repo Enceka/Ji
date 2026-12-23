@@ -1,0 +1,53 @@
+{
+  "description": "Deterministic (updatedAt, deviceId) LWW merge & tombstone non-resurrection vector",
+  "cases": [
+    {
+      "name": "newer_timestamp_wins",
+      "local": {
+        "updatedAt": 1000,
+        "deviceId": "dev-z"
+      },
+      "incoming": {
+        "updatedAt": 2000,
+        "deviceId": "dev-a"
+      },
+      "expectedIncomingWins": true
+    },
+    {
+      "name": "older_timestamp_loses",
+      "local": {
+        "updatedAt": 2000,
+        "deviceId": "dev-a"
+      },
+      "incoming": {
+        "updatedAt": 1000,
+        "deviceId": "dev-z"
+      },
+      "expectedIncomingWins": false
+    },
+    {
+      "name": "tie_breaks_by_deviceId_lexicographical",
+      "local": {
+        "updatedAt": 2000,
+        "deviceId": "dev-a"
+      },
+      "incoming": {
+        "updatedAt": 2000,
+        "deviceId": "dev-b"
+      },
+      "expectedIncomingWins": true
+    },
+    {
+      "name": "same_timestamp_and_device_does_not_overwrite",
+      "local": {
+        "updatedAt": 2000,
+        "deviceId": "dev-a"
+      },
+      "incoming": {
+        "updatedAt": 2000,
+        "deviceId": "dev-a"
+      },
+      "expectedIncomingWins": false
+    }
+  ]
+}
