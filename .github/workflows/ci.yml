@@ -69,3 +69,23 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
       - name: Build R8-shrunk native Android Release APK
         run: ./gradlew assembleRelease --no-daemon
+
+  desktop-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run Rust ji-core unit & conformance tests
+        run: cargo test -p ji-core --manifest-path apps/desktop/Cargo.toml
+
+  desktop-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build native Rust + GPUI desktop app
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" cargo build --release -p ji-app --manifest-path apps/desktop/Cargo.toml

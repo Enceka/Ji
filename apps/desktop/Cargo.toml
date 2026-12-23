@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["ji-core", "ji-app"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

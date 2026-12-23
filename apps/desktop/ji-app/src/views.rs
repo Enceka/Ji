@@ -1,0 +1,2345 @@
+use gpui::{
+    AnyElement, Context, Div, ElementId, FontWeight, SharedString, Window, div, prelude::*, px,
+    rgb,
+};
+use ji_core::{
+    AiProviderPreset, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS, MergedWeatherView, PresetCity,
+    ReportPeriodType, analyze_cross_topic_links, analyze_local_correlations, build_month_summary,
+    build_quarter_summary, build_year_summary, format_local_date_key, format_local_time_hm,
+};
+
+use crate::app::{JiDesktopApp, MainTab, ReviewPeriod, SettingsSubPage};
+use crate::theme::JiTheme;
+
+const EMOJI_PRESETS: &[&str] = &["🌬️", "🌙", "🤕", "🍽️", "🏃", "💤", "☕", "📝"];
+
+impl Render for JiDesktopApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let active_tab = self.active_tab;
+
+        let sidebar = self.render_sidebar(t, active_tab, cx);
+        let content = match active_tab {
+            MainTab::Record => self.render_record_tab(t, cx),
+            MainTab::Review => self.render_review_tab(t, cx),
+            MainTab::Insights => self.render_insights_tab(t, cx),
+            MainTab::Settings => self.render_settings_tab(t, cx),
+        };
+
+        let status_banner = self.status_message.as_ref().map(|(msg, is_err)| {
+            let bg = if *is_err { t.warm_bg } else { t.accent_soft };
+            let fg = if *is_err { t.danger } else { t.accent_text };
+            let border = if *is_err { t.warm_border } else { t.border_subtle };
+            div()
+                .mb(px(16.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(12.0))
+                .bg(bg)
+                .border_1()
+                .border_color(border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_sm().text_color(fg).child(msg.clone()))
+                .child(
+                    div()
+                        .id("dismiss-status")
+                        .text_xs()
+                        .text_color(t.text_tertiary)
+                        .cursor_pointer()
+                        .child("关闭")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status_message = None;
+                            cx.notify();
+                        })),
+                )
+        });
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .bg(t.bg_app)
+            .text_color(t.text_primary)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_tab_record))
+            .on_action(cx.listener(Self::on_tab_review))
+            .on_action(cx.listener(Self::on_tab_insights))
+            .on_action(cx.listener(Self::on_tab_settings))
+            .on_action(cx.listener(Self::on_quit))
+            .child(sidebar)
+            .child(
+                div()
+                    .id("main-scroll")
+                    .flex_1()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px(px(32.0))
+                    .py(px(28.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(760.0))
+                            .mx_auto()
+                            .flex()
+                            .flex_col()
+                            .children(status_banner)
+                            .child(content),
+                    ),
+            )
+    }
+}
+
+impl JiDesktopApp {
+    fn render_sidebar(
+        &self,
+        t: JiTheme,
+        active_tab: MainTab,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let nav_items = [
+            (MainTab::Record, "记录", "⌘1"),
+            (MainTab::Review, "回顾", "⌘2"),
+            (MainTab::Insights, "洞察", "⌘3"),
+            (MainTab::Settings, "设置", "⌘4"),
+        ];
+
+        let mut nav_list = div().flex().flex_col().gap(px(4.0));
+        for (tab, label, shortcut) in nav_items {
+            let active = active_tab == tab;
+            nav_list = nav_list.child(
+                div()
+                    .id(SharedString::from(format!("nav-{label}")))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .rounded(px(10.0))
+                    .cursor_pointer()
+                    .bg(if active { t.accent_soft } else { t.bg_surface })
+                    .text_color(if active { t.accent_text } else { t.text_secondary })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .child(label),
+                    )
+                    .child(div().text_xs().text_color(t.text_tertiary).child(shortcut))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.active_tab = tab;
+                        if tab == MainTab::Settings {
+                            this.settings_page = SettingsSubPage::Root;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+
+        div()
+            .w(px(206.0))
+            .h_full()
+            .bg(t.bg_surface)
+            .border_r_1()
+            .border_color(t.border_subtle)
+            .px(px(16.0))
+            .py(px(24.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.0))
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.accent)
+                                    .child("记"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .child(format!("{} 条记录", self.entries.len())),
+                            ),
+                    )
+                    .child(nav_list),
+            )
+            .child(
+                div()
+                    .pt(px(16.0))
+                    .border_t_1()
+                    .border_color(t.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .text_xs()
+                            .text_color(t.text_secondary)
+                            .child(format!("📍 {}", self.default_city.label)),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-theme-toggle")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(t.bg_subtle)
+                            .text_xs()
+                            .text_color(t.text_secondary)
+                            .cursor_pointer()
+                            .child(if t.is_dark {
+                                "切换纸白浅色"
+                            } else {
+                                "切换墨灰深色"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let next = !this.theme.is_dark;
+                                this.set_theme_dark(next, cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_topic_bar(&self, t: JiTheme, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        for topic in self.active_topics() {
+            let selected = topic.id == self.active_topic_id;
+            let tid = topic.id.clone();
+            let label = format!("{} {}", topic.icon, topic.name);
+            row = row.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("topic-{}", topic.id))))
+                    .px(px(14.0))
+                    .py(px(7.0))
+                    .rounded(px(999.0))
+                    .cursor_pointer()
+                    .bg(if selected { t.accent } else { t.bg_surface })
+                    .border_1()
+                    .border_color(if selected { t.accent } else { t.border_subtle })
+                    .text_sm()
+                    .text_color(if selected { rgb(0xFFFFFF) } else { t.text_primary })
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_topic(tid.clone(), cx);
+                    })),
+            );
+        }
+        row
+    }
+
+    // ==================== TAB 1: RECORD ====================
+
+    fn render_record_tab(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let topic = self.current_topic().cloned();
+        let entries = self.entries_for_current_topic();
+
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .child(self.page_title(t, "记录", "随手记一笔，自动补充天气"))
+            .child(self.render_topic_bar(t, cx));
+
+        if let Some(ref topic) = topic {
+            let sev_labels = self.severity_labels_for(topic);
+            let mut card = self.card(t).gap(px(14.0));
+
+            // Backfill selector
+            let backfill_opts = [(0i64, "刚刚发生"), (1, "昨天补记"), (2, "前天补记")];
+            let mut bf_row = div().flex().flex_row().items_center().gap(px(8.0)).child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_secondary)
+                    .mr(px(4.0))
+                    .child("时间"),
+            );
+            for (days, label) in backfill_opts {
+                let active = self.record_backfill_days == days;
+                bf_row = bf_row.child(self.pill_btn(
+                    format!("bf-{days}"),
+                    label,
+                    active,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.record_backfill_days = days;
+                        cx.notify();
+                    }),
+                ));
+            }
+            card = card.child(bf_row);
+
+            // Severity selector (only if quantifiable: severity_scale > 1)
+            if topic.severity_scale > 1 {
+                let mut sev_row = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_secondary)
+                            .mr(px(4.0))
+                            .child("程度"),
+                    );
+                for level in 1..=topic.severity_scale.clamp(2, 5) {
+                    let active = self.record_severity == level;
+                    let name = sev_labels
+                        .get((level - 1) as usize)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{level} 级"));
+                    let bg = if active {
+                        t.severity_color(level)
+                    } else {
+                        t.bg_subtle
+                    };
+                    let fg = if active && level >= 4 {
+                        rgb(0xFFFFFF)
+                    } else {
+                        t.text_primary
+                    };
+                    sev_row = sev_row.child(
+                        div()
+                            .id(SharedString::from(format!("sev-{level}")))
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(999.0))
+                            .cursor_pointer()
+                            .bg(bg)
+                            .border_1()
+                            .border_color(if active { t.accent } else { t.border_subtle })
+                            .text_xs()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(fg)
+                            .child(format!("{level} · {name}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.record_severity = level;
+                                cx.notify();
+                            })),
+                    );
+                }
+                card = card.child(sev_row);
+            }
+
+            // Quick tags
+            if !topic.quick_tags.is_empty() {
+                let mut tags_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
+                for tag in &topic.quick_tags {
+                    let active = self.record_selected_tags.contains(tag);
+                    let tag_clone = tag.clone();
+                    tags_row = tags_row.child(self.pill_btn(
+                        format!("qtag-{tag}"),
+                        tag.clone(),
+                        active,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            if !this.record_selected_tags.remove(&tag_clone) {
+                                this.record_selected_tags.insert(tag_clone.clone());
+                            }
+                            cx.notify();
+                        }),
+                    ));
+                }
+                card = card.child(tags_row);
+            }
+
+            // Note input + submit row
+            card = card.child(self.note_input.clone()).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_tertiary)
+                            .child(format!("自动关联 {} 天气与空气质量", self.default_city.label)),
+                    )
+                    .child(self.primary_btn(
+                        "submit-record",
+                        "记一笔",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.submit_record(cx);
+                        }),
+                    )),
+            );
+
+            page = page.child(card);
+        }
+
+        // Recent entries timeline
+        let mut list_section = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.section_heading(t, format!("最近记录（{}）", entries.len())));
+
+        if entries.is_empty() {
+            list_section = list_section.child(
+                self.card(t).child(
+                    div()
+                        .text_sm()
+                        .text_color(t.text_tertiary)
+                        .child("暂无记录，在上方点「记一笔」即可开始。"),
+                ),
+            );
+        } else {
+            let sev_labels = topic
+                .as_ref()
+                .map(|tp| self.severity_labels_for(tp))
+                .unwrap_or_default();
+            let is_quantified = topic.as_ref().is_some_and(|tp| tp.severity_scale > 1);
+
+            for item in entries.iter().take(40) {
+                let date_str = format_local_date_key(item.entry.occurred_at);
+                let time_str = format_local_time_hm(item.entry.occurred_at);
+                let weather = MergedWeatherView::merge(&item.contexts);
+                let weather_str = match weather {
+                    Some(w) => {
+                        let mut parts = Vec::new();
+                        if let Some(loc) = w.location_label {
+                            parts.push(loc);
+                        }
+                        if let Some(wt) = w.weather_text {
+                            parts.push(wt);
+                        }
+                        if let Some(tc) = w.temperature_c {
+                            parts.push(format!("{:.0}°C", tc));
+                        }
+                        if let Some(h) = w.humidity_pct {
+                            parts.push(format!("湿 {:.0}%", h));
+                        }
+                        if let Some(p) = w.pm25 {
+                            parts.push(format!("PM2.5 {:.0}", p));
+                        }
+                        if parts.is_empty() {
+                            "已记录环境".to_string()
+                        } else {
+                            parts.join(" · ")
+                        }
+                    }
+                    None => match item.entry.enrichment_status {
+                        ji_core::EnrichmentStatus::Pending => "正在获取天气…".to_string(),
+                        _ => "无天气快照".to_string(),
+                    },
+                };
+
+                let entry_id = item.entry.id.clone();
+                let header = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(format!("{date_str}  {time_str}")),
+                            )
+                            .when(item.entry.is_backfill, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(7.0))
+                                        .py(px(2.0))
+                                        .rounded(px(6.0))
+                                        .bg(t.warm_bg)
+                                        .text_xs()
+                                        .text_color(t.warm_text)
+                                        .child("补记"),
+                                )
+                            })
+                            .when(is_quantified, |el| {
+                                let sev_name = sev_labels
+                                    .get((item.entry.severity - 1).max(0) as usize)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("{}级", item.entry.severity));
+                                el.child(
+                                    div()
+                                        .px(px(8.0))
+                                        .py(px(2.0))
+                                        .rounded(px(6.0))
+                                        .bg(t.severity_color(item.entry.severity))
+                                        .text_xs()
+                                        .text_color(if item.entry.severity >= 4 {
+                                            rgb(0xFFFFFF)
+                                        } else {
+                                            t.text_primary
+                                        })
+                                        .child(sev_name),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("del-entry-{}", item.entry.id)))
+                            .text_xs()
+                            .text_color(t.text_tertiary)
+                            .cursor_pointer()
+                            .child("删除")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_entry(entry_id.clone(), cx);
+                            })),
+                    );
+
+                let mut entry_card = self.card(t).py(px(14.0)).gap(px(6.0)).child(header);
+                if !item.entry.tags.is_empty() {
+                    let mut trow = div().flex().flex_row().flex_wrap().gap(px(6.0));
+                    for tg in &item.entry.tags {
+                        trow = trow.child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(999.0))
+                                .bg(t.bg_subtle)
+                                .text_xs()
+                                .text_color(t.text_secondary)
+                                .child(tg.clone()),
+                        );
+                    }
+                    entry_card = entry_card.child(trow);
+                }
+                if !item.entry.note.trim().is_empty() {
+                    entry_card = entry_card.child(
+                        div()
+                            .text_sm()
+                            .text_color(t.text_primary)
+                            .child(item.entry.note.clone()),
+                    );
+                }
+                entry_card = entry_card.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_tertiary)
+                        .child(weather_str),
+                );
+                list_section = list_section.child(entry_card);
+            }
+        }
+
+        page.child(list_section).into_any_element()
+    }
+
+    // ==================== TAB 2: REVIEW ====================
+
+    fn render_review_tab(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.entries_for_current_topic();
+        let is_quantified = self.current_topic().is_some_and(|tp| tp.severity_scale > 1);
+
+        let period_bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(self.pill_btn(
+                        "rev-month",
+                        "月度",
+                        self.review_period == ReviewPeriod::Month,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.review_period = ReviewPeriod::Month;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(self.pill_btn(
+                        "rev-quarter",
+                        "季度",
+                        self.review_period == ReviewPeriod::Quarter,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.review_period = ReviewPeriod::Quarter;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(self.pill_btn(
+                        "rev-year",
+                        "年度",
+                        self.review_period == ReviewPeriod::Year,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.review_period = ReviewPeriod::Year;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.secondary_btn(
+                        "rev-prev",
+                        "上一周期",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            match this.review_period {
+                                ReviewPeriod::Month => {
+                                    if this.review_month == 1 {
+                                        this.review_year -= 1;
+                                        this.review_month = 12;
+                                    } else {
+                                        this.review_month -= 1;
+                                    }
+                                }
+                                ReviewPeriod::Quarter => {
+                                    if this.review_quarter == 1 {
+                                        this.review_year -= 1;
+                                        this.review_quarter = 4;
+                                    } else {
+                                        this.review_quarter -= 1;
+                                    }
+                                }
+                                ReviewPeriod::Year => this.review_year -= 1,
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(6.0))
+                            .child(match self.review_period {
+                                ReviewPeriod::Month => {
+                                    format!("{} 年 {} 月", self.review_year, self.review_month)
+                                }
+                                ReviewPeriod::Quarter => {
+                                    format!("{} 年 Q{}", self.review_year, self.review_quarter)
+                                }
+                                ReviewPeriod::Year => format!("{} 年", self.review_year),
+                            }),
+                    )
+                    .child(self.secondary_btn(
+                        "rev-next",
+                        "下一周期",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            match this.review_period {
+                                ReviewPeriod::Month => {
+                                    if this.review_month == 12 {
+                                        this.review_year += 1;
+                                        this.review_month = 1;
+                                    } else {
+                                        this.review_month += 1;
+                                    }
+                                }
+                                ReviewPeriod::Quarter => {
+                                    if this.review_quarter == 4 {
+                                        this.review_year += 1;
+                                        this.review_quarter = 1;
+                                    } else {
+                                        this.review_quarter += 1;
+                                    }
+                                }
+                                ReviewPeriod::Year => this.review_year += 1,
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        let body: AnyElement = match self.review_period {
+            ReviewPeriod::Month => {
+                let sum = build_month_summary(&entries, self.review_year, self.review_month, None);
+                let delta_str = if sum.delta_from_prev > 0 {
+                    format!("较上月 +{}", sum.delta_from_prev)
+                } else if sum.delta_from_prev < 0 {
+                    format!("较上月 {}", sum.delta_from_prev)
+                } else {
+                    "与上月持平".to_string()
+                };
+                let mid_kpi = if is_quantified {
+                    self.kpi_card(
+                        t,
+                        "平均程度",
+                        sum.avg_severity
+                            .map(|v| format!("{v:.1}"))
+                            .unwrap_or_else(|| "—".into()),
+                        "按记录均值",
+                    )
+                } else {
+                    self.kpi_card(
+                        t,
+                        "记录天数",
+                        format!("{} 天", sum.daily_counts.len()),
+                        "本月发生天数",
+                    )
+                };
+
+                // 7-column calendar
+                let mut cal = self.card(t).gap(px(8.0)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_between()
+                        .children(["日", "一", "二", "三", "四", "五", "六"].into_iter().map(
+                            |w| {
+                                div()
+                                    .flex_1()
+                                    .text_center()
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .child(w)
+                            },
+                        )),
+                );
+
+                let total_cells = sum.first_weekday_sun0 + sum.days_in_month;
+                let rows_needed = total_cells.div_ceil(7);
+                for r in 0..rows_needed {
+                    let mut row = div().flex().flex_row().gap(px(6.0));
+                    for c in 0..7 {
+                        let cell_idx = r * 7 + c;
+                        if cell_idx < sum.first_weekday_sun0
+                            || cell_idx >= sum.first_weekday_sun0 + sum.days_in_month
+                        {
+                            row = row.child(div().flex_1().h(px(40.0)));
+                        } else {
+                            let day = cell_idx - sum.first_weekday_sun0 + 1;
+                            let max_sev = *sum.daily_max_severity.get(&day).unwrap_or(&0);
+                            let count = *sum.daily_counts.get(&day).unwrap_or(&0);
+                            let bg = if count > 0 {
+                                if is_quantified {
+                                    t.severity_color(max_sev)
+                                } else {
+                                    t.accent_soft
+                                }
+                            } else {
+                                t.bg_subtle
+                            };
+                            let fg = if count > 0 && is_quantified && max_sev >= 4 {
+                                rgb(0xFFFFFF)
+                            } else {
+                                t.text_primary
+                            };
+                            row = row.child(
+                                div()
+                                    .flex_1()
+                                    .h(px(40.0))
+                                    .rounded(px(8.0))
+                                    .bg(bg)
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(div().text_xs().text_color(fg).child(format!("{day}")))
+                                    .when(count > 1, |el| {
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(fg)
+                                                .child(format!("×{count}")),
+                                        )
+                                    }),
+                            );
+                        }
+                    }
+                    cal = cal.child(row);
+                }
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(12.0))
+                            .child(self.kpi_card(
+                                t,
+                                "本月记录",
+                                format!("{} 次", sum.total_count),
+                                delta_str,
+                            ))
+                            .child(mid_kpi)
+                            .child(self.kpi_card(
+                                t,
+                                "最长无事",
+                                format!("{} 天", sum.longest_clear_streak_days),
+                                "连续未发生",
+                            )),
+                    )
+                    .child(cal)
+                    .into_any_element()
+            }
+            ReviewPeriod::Quarter => {
+                let sum = build_quarter_summary(&entries, self.review_year, self.review_quarter);
+                let delta_str = sum
+                    .delta_pct
+                    .map(|p| {
+                        if p > 0 {
+                            format!("环比 +{p}%")
+                        } else {
+                            format!("环比 {p}%")
+                        }
+                    })
+                    .unwrap_or_else(|| "暂无上季对比".into());
+                let max_m = sum.months.iter().map(|m| m.count).max().unwrap_or(1).max(1);
+
+                let mut bars = self
+                    .card(t)
+                    .gap(px(10.0))
+                    .child(self.section_heading(t, "逐月变化"));
+                for m in &sum.months {
+                    let ratio = (m.count as f32 / max_m as f32).clamp(0.04, 1.0);
+                    bars = bars.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .w(px(50.0))
+                                    .text_sm()
+                                    .text_color(t.text_secondary)
+                                    .child(m.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(12.0))
+                                    .rounded(px(6.0))
+                                    .bg(t.bg_subtle)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(ratio))
+                                            .rounded(px(6.0))
+                                            .bg(t.accent),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(52.0))
+                                    .text_right()
+                                    .text_sm()
+                                    .child(format!("{} 次", m.count)),
+                            ),
+                    );
+                }
+
+                let mut tod = self
+                    .card(t)
+                    .gap(px(10.0))
+                    .child(self.section_heading(t, "时段分布"));
+                for b in &sum.time_of_day_buckets {
+                    let pct = (b.share * 100.0).round() as i32;
+                    tod = tod.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .text_sm()
+                            .child(div().text_color(t.text_secondary).child(b.label.clone()))
+                            .child(div().child(format!("{} 次（{}%）", b.count, pct))),
+                    );
+                }
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(12.0))
+                            .child(self.kpi_card(
+                                t,
+                                "本季记录",
+                                format!("{} 次", sum.total_count),
+                                delta_str,
+                            ))
+                            .child(self.kpi_card(
+                                t,
+                                "平均湿度",
+                                sum.avg_humidity_pct
+                                    .map(|v| format!("{v:.0}%"))
+                                    .unwrap_or_else(|| "—".into()),
+                                "记录日均值",
+                            ))
+                            .child(self.kpi_card(
+                                t,
+                                "高发时段",
+                                sum.peak_time_label.unwrap_or_else(|| "—".into()),
+                                "出现最多",
+                            )),
+                    )
+                    .child(bars)
+                    .child(tod)
+                    .into_any_element()
+            }
+            ReviewPeriod::Year => {
+                let sum = build_year_summary(&entries, self.review_year, None);
+                let max_m = sum
+                    .monthly_counts
+                    .iter()
+                    .map(|m| m.count)
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+
+                // Compact 365-day heatmap (53 columns × 7 rows via flex wrap chunks)
+                let mut heat_grid = div().flex().flex_row().flex_wrap().gap(px(3.0));
+                for cell in &sum.heatmap_days {
+                    let bg = if cell.count > 0 {
+                        if is_quantified {
+                            t.severity_color(cell.max_severity)
+                        } else {
+                            t.accent
+                        }
+                    } else {
+                        t.bg_subtle
+                    };
+                    heat_grid = heat_grid.child(div().w(px(11.0)).h(px(11.0)).rounded(px(2.5)).bg(bg));
+                }
+
+                let mut month_bars = div().flex().flex_row().items_end().gap(px(8.0)).h(px(110.0));
+                for m in &sum.monthly_counts {
+                    let h = if m.count == 0 {
+                        4.0
+                    } else {
+                        ((m.count as f32 / max_m as f32) * 84.0).max(8.0)
+                    };
+                    month_bars = month_bars.child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(h))
+                                    .rounded(px(4.0))
+                                    .bg(if m.count > 0 { t.accent } else { t.bg_subtle }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .child(format!("{}", m.month)),
+                            ),
+                    );
+                }
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(12.0))
+                            .child(self.kpi_card(
+                                t,
+                                "全年记录",
+                                format!("{} 次", sum.total_count),
+                                format!("{} 天发生", sum.active_days_count),
+                            ))
+                            .child(self.kpi_card(
+                                t,
+                                "高发月份",
+                                sum.peak_month
+                                    .map(|(m, _)| format!("{m} 月"))
+                                    .unwrap_or_else(|| "—".into()),
+                                sum.peak_month
+                                    .map(|(_, c)| format!("{c} 次"))
+                                    .unwrap_or_else(|| "暂无".into()),
+                            ))
+                            .child(self.kpi_card(
+                                t,
+                                "最长无事",
+                                format!("{} 天", sum.longest_clear_streak_days),
+                                "连续未发生",
+                            )),
+                    )
+                    .child(
+                        self.card(t)
+                            .gap(px(10.0))
+                            .child(self.section_heading(t, "全年日历热图"))
+                            .child(heat_grid),
+                    )
+                    .child(
+                        self.card(t)
+                            .gap(px(10.0))
+                            .child(self.section_heading(t, "12 个月频次分布"))
+                            .child(month_bars),
+                    )
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .child(self.page_title(t, "回顾", "按月、季度与年度查看节律"))
+            .child(self.render_topic_bar(t, cx))
+            .child(period_bar)
+            .child(body)
+            .into_any_element()
+    }
+
+    // ==================== TAB 3: INSIGHTS ====================
+
+    fn render_insights_tab(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.entries_for_current_topic();
+        let corr = analyze_local_correlations(&entries, &self.baselines);
+        let cross = self
+            .current_topic()
+            .map(|tp| analyze_cross_topic_links(&tp.id, &self.topics, &self.entries))
+            .unwrap_or_default();
+
+        let topic_reports: Vec<&ji_core::AnalysisReport> = self
+            .current_topic()
+            .map(|tp| {
+                self.reports
+                    .iter()
+                    .filter(|r| r.topic_id == tp.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .child(self.page_title(t, "洞察", "环境关联统计与 AI 规律总结"))
+            .child(self.render_topic_bar(t, cx));
+
+        // Sample size notice
+        if !corr.is_sufficient_sample {
+            page = page.child(
+                div()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(t.warm_bg)
+                    .border_1()
+                    .border_color(t.warm_border)
+                    .text_sm()
+                    .text_color(t.warm_text)
+                    .child(format!(
+                        "当前已累计 {} 条记录（建议满 {} 条后结论更稳健，现在仍可随时生成分析）",
+                        corr.sample_count, MIN_SAMPLE_FOR_INSIGHTS
+                    )),
+            );
+        }
+
+        // AI Insight Card
+        let mut ai_card = self.card(t).gap(px(12.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(self.section_heading(t, "AI 规律总结"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .child(self.pill_btn(
+                            "ai-p-month",
+                            "本月",
+                            self.insight_period == ReportPeriodType::Month,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.insight_period = ReportPeriodType::Month;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(self.pill_btn(
+                            "ai-p-quarter",
+                            "本季",
+                            self.insight_period == ReportPeriodType::Quarter,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.insight_period = ReportPeriodType::Quarter;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(self.pill_btn(
+                            "ai-p-year",
+                            "全年",
+                            self.insight_period == ReportPeriodType::Year,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.insight_period = ReportPeriodType::Year;
+                                cx.notify();
+                            }),
+                        )),
+                ),
+        );
+
+        ai_card = ai_card.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(self.pill_btn(
+                    "toggle-include-notes",
+                    if self.insight_include_notes {
+                        "✓ 携带备注样本"
+                    } else {
+                        "不携带备注样本"
+                    },
+                    self.insight_include_notes,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.insight_include_notes = !this.insight_include_notes;
+                        cx.notify();
+                    }),
+                ))
+                .child(self.primary_btn(
+                    "run-ai-insight",
+                    if self.is_ai_loading {
+                        "分析中…"
+                    } else {
+                        "生成 AI 总结"
+                    },
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.run_ai_analysis(cx);
+                    }),
+                )),
+        );
+
+        if let Some(latest) = topic_reports.first() {
+            let mut report_box = div()
+                .p(px(14.0))
+                .rounded(px(12.0))
+                .bg(t.bg_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_tertiary)
+                        .child(format!(
+                            "{} · {} · {}",
+                            latest.period_key,
+                            latest.model_name.as_deref().unwrap_or("AI"),
+                            format_local_date_key(latest.created_at)
+                        )),
+                );
+            for line in latest.markdown_content.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                report_box = report_box.child(
+                    div()
+                        .text_sm()
+                        .text_color(t.text_primary)
+                        .child(line.replace("**", "")),
+                );
+            }
+            ai_card = ai_card.child(report_box);
+        } else {
+            ai_card = ai_card.child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("在「设置 → AI 分析」填好模型后，可一键生成脱敏摘要洞察。"),
+            );
+        }
+        page = page.child(ai_card);
+
+        // Risk Lift Card (Control group)
+        let mut lift_card = self.card(t).gap(px(12.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(self.section_heading(
+                    t,
+                    format!("环境风险对比（基线 {} 天）", corr.baseline_days_count),
+                ))
+                .child(self.secondary_btn(
+                    "sync-baseline-btn",
+                    if self.is_baseline_loading {
+                        "同步中…"
+                    } else {
+                        "同步 180 天气象基线"
+                    },
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.sync_baseline(cx);
+                    }),
+                )),
+        );
+
+        if corr.risk_lifts.is_empty() {
+            lift_card = lift_card.child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("点击右侧同步历史气象基线后，将自动对照「发生日 vs 平时」计算相对风险倍数。"),
+            );
+        } else {
+            for r in &corr.risk_lifts {
+                let rr_text = r
+                    .relative_risk
+                    .map(|v| format!("{v:.2}x"))
+                    .unwrap_or_else(|| "—".into());
+                lift_card = lift_card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py(px(6.0))
+                        .border_b_1()
+                        .border_color(t.border_subtle)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_sm().child(r.label.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(t.text_tertiary)
+                                        .child(format!(
+                                            "暴露日发生率 {:.0}%（{}/{}天） · 对照 {:.0}%",
+                                            r.exposed_rate * 100.0,
+                                            r.exposed_event_days,
+                                            r.exposed_days,
+                                            r.control_rate * 100.0
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded(px(999.0))
+                                .bg(if r.highlight { t.warm_bg } else { t.bg_subtle })
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if r.highlight {
+                                    t.warm_text
+                                } else {
+                                    t.text_secondary
+                                })
+                                .child(rr_text),
+                        ),
+                );
+            }
+        }
+        page = page.child(lift_card);
+
+        // Environment factors & top tags
+        let mut factor_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "环境特征与高频标签"));
+        for f in &corr.factors {
+            if f.eligible_count == 0 {
+                continue;
+            }
+            let pct = (f.share * 100.0).round() as i32;
+            factor_card = factor_card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .text_sm()
+                    .child(div().text_color(t.text_secondary).child(f.label.clone()))
+                    .child(
+                        div()
+                            .text_color(if f.highlight {
+                                t.accent_text
+                            } else {
+                                t.text_primary
+                            })
+                            .child(format!("{} / {}（{}%）", f.matched_count, f.eligible_count, pct)),
+                    ),
+            );
+        }
+        if !corr.top_tags.is_empty() {
+            let mut trow = div().pt(px(6.0)).flex().flex_row().flex_wrap().gap(px(8.0));
+            for tg in &corr.top_tags {
+                trow = trow.child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(999.0))
+                        .bg(t.accent_soft)
+                        .text_xs()
+                        .text_color(t.accent_text)
+                        .child(format!("{} · {}次", tg.tag, tg.count)),
+                );
+            }
+            factor_card = factor_card.child(trow);
+        }
+        page = page.child(factor_card);
+
+        // Cross-topic links
+        if !cross.is_empty() {
+            let mut cross_card = self
+                .card(t)
+                .gap(px(8.0))
+                .child(self.section_heading(t, "跨事件联动"));
+            for lk in &cross {
+                let rr = lk
+                    .relative_risk
+                    .map(|v| format!("{v:.2}x"))
+                    .unwrap_or_else(|| format!("{:.0}%", lk.exposed_rate * 100.0));
+                cross_card = cross_card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_sm()
+                        .child(div().child(format!(
+                            "{} → {}（{}）",
+                            lk.source_topic_name, lk.target_topic_name, lk.lag_label
+                        )))
+                        .child(
+                            div()
+                                .text_color(t.accent_text)
+                                .child(format!("共现 {}/{} 天 · {}", lk.co_occurrence_days, lk.exposed_days, rr)),
+                        ),
+                );
+            }
+            page = page.child(cross_card);
+        }
+
+        page.into_any_element()
+    }
+
+    // ==================== TAB 4: SETTINGS (2-LEVEL) ====================
+
+    fn render_settings_tab(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        match self.settings_page {
+            SettingsSubPage::Root => self.render_settings_root(t, cx),
+            SettingsSubPage::Topics => self.render_settings_topics(t, cx),
+            SettingsSubPage::Location => self.render_settings_location(t, cx),
+            SettingsSubPage::Ai => self.render_settings_ai(t, cx),
+            SettingsSubPage::Sync => self.render_settings_sync(t, cx),
+            SettingsSubPage::Data => self.render_settings_data(t, cx),
+            SettingsSubPage::Appearance => self.render_settings_appearance(t, cx),
+        }
+    }
+
+    fn settings_sub_header(
+        &self,
+        t: JiTheme,
+        title: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .child(self.secondary_btn(
+                "settings-back",
+                "← 返回设置",
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.settings_page = SettingsSubPage::Root;
+                    this.confirm_delete_topic_id = None;
+                    cx.notify();
+                }),
+            ))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).child(title))
+    }
+
+    fn render_settings_root(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let rows: [(SettingsSubPage, &str, String); 6] = [
+            (
+                SettingsSubPage::Topics,
+                "事件管理",
+                format!("{} 个事件 · 图标、程度与快捷标签", self.topics.len()),
+            ),
+            (
+                SettingsSubPage::Location,
+                "常用地点与搜索源",
+                format!(
+                    "{} · {}",
+                    self.default_city.label,
+                    self.geocoding_config.provider.label()
+                ),
+            ),
+            (
+                SettingsSubPage::Ai,
+                "AI 分析",
+                format!(
+                    "{} · 超时 {} 秒",
+                    self.ai_config.model, self.ai_config.timeout_sec
+                ),
+            ),
+            (
+                SettingsSubPage::Sync,
+                "多端同步",
+                if self.webdav_config.endpoint_url.trim().is_empty() {
+                    "未配置".into()
+                } else {
+                    "已配置同步地址".into()
+                },
+            ),
+            (
+                SettingsSubPage::Data,
+                "数据导入与导出",
+                "导出备份与表格、合并导入".into(),
+            ),
+            (
+                SettingsSubPage::Appearance,
+                "外观",
+                if t.is_dark {
+                    "墨灰深色".into()
+                } else {
+                    "纸白浅色".into()
+                },
+            ),
+        ];
+
+        let mut list = self.card(t).p(px(6.0)).gap(px(2.0));
+        for (idx, (page, title, subtitle)) in rows.into_iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("settings-row-{idx}")))
+                    .px(px(16.0))
+                    .py(px(14.0))
+                    .rounded(px(10.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.bg_subtle))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(title),
+                            )
+                            .child(div().text_xs().text_color(t.text_tertiary).child(subtitle)),
+                    )
+                    .child(div().text_sm().text_color(t.text_tertiary).child("›"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_page = page;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .child(self.page_title(t, "设置", "按需进入子项调整"))
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_settings_topics(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut existing_card = self
+            .card(t)
+            .gap(px(8.0))
+            .child(self.section_heading(t, "已有事件"));
+
+        for topic in &self.topics {
+            let tid_edit = topic.id.clone();
+            let tid_arch = topic.id.clone();
+            let tid_del = topic.id.clone();
+            let topic_clone = topic.clone();
+            let confirming = self.confirm_delete_topic_id.as_deref() == Some(topic.id.as_str());
+            let scale_desc = if topic.severity_scale <= 1 {
+                "仅记发生".to_string()
+            } else {
+                format!("{} 级程度", topic.severity_scale)
+            };
+
+            existing_card = existing_card.child(
+                div()
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().text_base().child(topic.icon.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_sm().child(format!(
+                                        "{}{}",
+                                        topic.name,
+                                        if topic.is_archived { "（已归档）" } else { "" }
+                                    )))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(t.text_tertiary)
+                                            .child(format!(
+                                                "{scale_desc} · {} 个标签",
+                                                topic.quick_tags.len()
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(self.secondary_btn(
+                                format!("edit-topic-{tid_edit}"),
+                                "编辑",
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.load_topic_into_form(&topic_clone, cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                format!("arch-topic-{tid_arch}"),
+                                if topic.is_archived { "恢复" } else { "归档" },
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.toggle_archive_topic(tid_arch.clone(), cx);
+                                }),
+                            ))
+                            .child(self.danger_btn(
+                                format!("del-topic-{tid_del}"),
+                                if confirming { "确认删除" } else { "删除" },
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.confirm_delete_topic_id.as_deref()
+                                        == Some(tid_del.as_str())
+                                    {
+                                        this.delete_topic_confirmed(tid_del.clone(), cx);
+                                    } else {
+                                        this.confirm_delete_topic_id = Some(tid_del.clone());
+                                        cx.notify();
+                                    }
+                                }),
+                            )),
+                    ),
+            );
+        }
+
+        // Editor card
+        let mut emoji_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+        for em in EMOJI_PRESETS {
+            let em_s = (*em).to_string();
+            emoji_row = emoji_row.child(self.secondary_btn(
+                format!("em-{em}"),
+                *em,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.topic_icon_input
+                        .update(cx, |i, cx| i.set_value(em_s.clone(), cx));
+                }),
+            ));
+        }
+
+        let mut editor = self
+            .card(t)
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(self.section_heading(
+                        t,
+                        if self.editing_topic_id.is_some() {
+                            "编辑事件"
+                        } else {
+                            "新建事件"
+                        },
+                    ))
+                    .when(self.editing_topic_id.is_some(), |el| {
+                        el.child(self.secondary_btn(
+                            "reset-topic-form",
+                            "改为新建",
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.start_new_topic_form(cx);
+                            }),
+                        ))
+                    }),
+            )
+            .child(self.field_label(t, "事件名称"))
+            .child(self.topic_name_input.clone())
+            .child(self.field_label(t, "图标（可输入任意表情或短字）"))
+            .child(self.topic_icon_input.clone())
+            .child(emoji_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.field_label(t, "是否量化程度"))
+                    .child(self.pill_btn(
+                        "topic-q-yes",
+                        "记录程度",
+                        self.topic_quantified,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.topic_quantified = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(self.pill_btn(
+                        "topic-q-no",
+                        "仅记发生",
+                        !self.topic_quantified,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.topic_quantified = false;
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        if self.topic_quantified {
+            let mut scale_row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(self.field_label(t, "档位数量"));
+            for s in 2..=5 {
+                scale_row = scale_row.child(self.pill_btn(
+                    format!("scale-{s}"),
+                    format!("{s} 级"),
+                    self.topic_severity_scale == s,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_topic_scale(s, cx);
+                    }),
+                ));
+            }
+            editor = editor.child(scale_row);
+
+            let mut sev_inputs_row = div().flex().flex_row().gap(px(8.0));
+            for i in 0..self.topic_severity_scale.clamp(2, 5) as usize {
+                sev_inputs_row =
+                    sev_inputs_row.child(div().flex_1().child(self.topic_sev_inputs[i].clone()));
+            }
+            editor = editor
+                .child(self.field_label(t, "各档位名称"))
+                .child(sev_inputs_row);
+        }
+
+        // Quick tags editor
+        let mut draft_chips = div().flex().flex_row().flex_wrap().gap(px(6.0));
+        for tg in &self.topic_tags_draft {
+            let tg_rm = tg.clone();
+            draft_chips = draft_chips.child(self.pill_btn(
+                format!("rm-tag-{tg}"),
+                format!("{tg} ×"),
+                false,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.topic_tags_draft.retain(|x| x != &tg_rm);
+                    cx.notify();
+                }),
+            ));
+        }
+
+        editor = editor
+            .child(self.field_label(t, "快捷标签（点标签可移除）"))
+            .child(draft_chips)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(div().flex_1().child(self.topic_new_tag_input.clone()))
+                    .child(self.secondary_btn(
+                        "add-tag-btn",
+                        "添加标签",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.add_draft_tag(cx);
+                        }),
+                    )),
+            )
+            .child(
+                div().pt(px(4.0)).child(self.primary_btn(
+                    "save-topic-btn",
+                    "保存事件",
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.save_topic_form(cx);
+                    }),
+                )),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "事件管理", cx))
+            .child(existing_card)
+            .child(editor)
+            .into_any_element()
+    }
+
+    fn render_settings_location(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut source_row = div().flex().flex_row().gap(px(8.0));
+        for p in [
+            GeocodingProvider::Nominatim,
+            GeocodingProvider::OpenMeteo,
+            GeocodingProvider::Custom,
+        ] {
+            source_row = source_row.child(self.pill_btn(
+                format!("geo-{}", p.as_str()),
+                p.label(),
+                self.geocoding_config.provider == p,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.set_geocoding_provider(p, cx);
+                }),
+            ));
+        }
+
+        let mut source_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "当前常用地点"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(t.accent_text)
+                    .child(format!(
+                        "📍 {}（{:.2}, {:.2}）",
+                        self.default_city.label,
+                        self.default_city.latitude,
+                        self.default_city.longitude
+                    )),
+            )
+            .child(self.field_label(t, "地点搜索源"))
+            .child(source_row);
+
+        if self.geocoding_config.provider == GeocodingProvider::Custom {
+            source_card = source_card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(div().flex_1().child(self.geocoding_custom_url_input.clone()))
+                    .child(self.secondary_btn(
+                        "save-custom-geo",
+                        "保存",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.save_geocoding_custom_url(cx);
+                        }),
+                    )),
+            );
+        }
+
+        // Search card
+        let mut search_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "搜索城市或区县"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(div().flex_1().child(self.city_search_input.clone()))
+                    .child(self.primary_btn(
+                        "run-city-search",
+                        if self.is_city_searching { "搜索中…" } else { "搜索" },
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.search_cities(cx);
+                        }),
+                    )),
+            );
+
+        for (idx, city) in self.city_search_results.iter().enumerate() {
+            let c_clone = city.clone();
+            search_card = search_card.child(
+                div()
+                    .id(SharedString::from(format!("city-hit-{idx}")))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(t.bg_subtle)
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child(city.label.clone()))
+                            .when_some(city.region.clone(), |el, reg| {
+                                el.child(div().text_xs().text_color(t.text_tertiary).child(reg))
+                            }),
+                    )
+                    .child(div().text_xs().text_color(t.accent_text).child("设为常用"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_city(c_clone.clone(), cx);
+                    })),
+            );
+        }
+
+        // 20 preset cities
+        let mut preset_grid = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        for city in PresetCity::all() {
+            let active = city.key == self.default_city.key;
+            let c_clone = city.clone();
+            preset_grid = preset_grid.child(self.pill_btn(
+                format!("preset-city-{}", city.key),
+                city.label.clone(),
+                active,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.select_city(c_clone.clone(), cx);
+                }),
+            ));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "常用地点与搜索源", cx))
+            .child(source_card)
+            .child(search_card)
+            .child(
+                self.card(t)
+                    .gap(px(10.0))
+                    .child(self.section_heading(t, "常见城市快选"))
+                    .child(preset_grid),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_ai(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut presets = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        for p in AiProviderPreset::all() {
+            let url = p.base_url;
+            let model = p.model;
+            presets = presets.child(self.secondary_btn(
+                format!("ai-preset-{}", p.key),
+                p.label,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.apply_ai_preset(url, model, cx);
+                }),
+            ));
+        }
+
+        let mut prompt_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "提示词与偏好"))
+            .child(self.field_label(t, "分析偏好（选填）"))
+            .child(self.ai_pref_input.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(self.field_label(
+                        t,
+                        if self.ai_config.system_prompt.trim().is_empty() {
+                            "系统提示词（当前使用默认）"
+                        } else {
+                            "系统提示词（已自定义）"
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(self.secondary_btn(
+                                "toggle-prompt-editor",
+                                if self.show_full_prompt_editor {
+                                    "收起"
+                                } else {
+                                    "编辑全文"
+                                },
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.show_full_prompt_editor = !this.show_full_prompt_editor;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "reset-prompt-btn",
+                                "恢复默认",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reset_ai_system_prompt(cx);
+                                }),
+                            )),
+                    ),
+            );
+
+        if self.show_full_prompt_editor {
+            prompt_card = prompt_card.child(self.ai_prompt_input.clone()).child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("支持直接修改或粘贴整段提示词，回车换行；留空或点「恢复默认」即还原。"),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "AI 分析", cx))
+            .child(
+                self.card(t)
+                    .gap(px(10.0))
+                    .child(self.section_heading(t, "模型接口"))
+                    .child(presets)
+                    .child(self.field_label(t, "接口地址"))
+                    .child(self.ai_base_url_input.clone())
+                    .child(self.field_label(t, "模型名称"))
+                    .child(self.ai_model_input.clone())
+                    .child(self.field_label(t, "API 密钥（本机/局域网模型可留空）"))
+                    .child(self.ai_key_input.clone())
+                    .child(self.field_label(t, "请求超时时长（10–600 秒）"))
+                    .child(self.ai_timeout_input.clone()),
+            )
+            .child(prompt_card)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .child(self.primary_btn(
+                        "save-ai-btn",
+                        "保存配置",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.save_ai_config(cx);
+                        }),
+                    ))
+                    .child(self.secondary_btn(
+                        "test-ai-btn",
+                        if self.is_ai_testing {
+                            "测试中…"
+                        } else {
+                            "测试连接"
+                        },
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.test_ai_connection(cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_sync(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "多端同步", cx))
+            .child(
+                self.card(t)
+                    .gap(px(10.0))
+                    .child(self.field_label(t, "同步文件地址"))
+                    .child(self.webdav_url_input.clone())
+                    .child(self.field_label(t, "账号"))
+                    .child(self.webdav_user_input.clone())
+                    .child(self.field_label(t, "应用密码"))
+                    .child(self.webdav_pass_input.clone())
+                    .child(self.field_label(t, "加密口令（选填，多端须一致）"))
+                    .child(self.webdav_e2ee_input.clone())
+                    .child(
+                        div()
+                            .pt(px(6.0))
+                            .flex()
+                            .flex_row()
+                            .gap(px(10.0))
+                            .child(self.primary_btn(
+                                "sync-now-btn",
+                                if self.is_syncing { "同步中…" } else { "立即同步" },
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.run_webdav_sync(cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "save-sync-btn",
+                                "保存",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_webdav_config(cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "test-sync-btn",
+                                "测试连接",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.test_webdav(cx);
+                                }),
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_data(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "数据导入与导出", cx))
+            .child(
+                self.card(t)
+                    .gap(px(12.0))
+                    .child(self.section_heading(t, "导出到本地下载目录"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(10.0))
+                            .child(self.primary_btn(
+                                "export-json-btn",
+                                "导出完整备份",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.export_json_backup(cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "export-csv-btn",
+                                "导出表格文件",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.export_csv_table(cx);
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                self.card(t)
+                    .gap(px(10.0))
+                    .child(self.section_heading(t, "合并导入备份"))
+                    .child(self.import_path_input.clone())
+                    .child(self.secondary_btn(
+                        "import-json-btn",
+                        "从路径合并导入",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.import_json_backup(cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_appearance(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "外观", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .id("theme-light-card")
+                            .flex_1()
+                            .p(px(18.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .bg(rgb(0xF7F5F0))
+                            .border_2()
+                            .border_color(if !t.is_dark {
+                                t.accent
+                            } else {
+                                t.border_subtle
+                            })
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x1E1D1A))
+                                    .child("纸白浅色"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x68645B))
+                                    .mt(px(4.0))
+                                    .child("温暖素净，适合日间阅读"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_theme_dark(false, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("theme-dark-card")
+                            .flex_1()
+                            .p(px(18.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x141412))
+                            .border_2()
+                            .border_color(if t.is_dark {
+                                t.accent
+                            } else {
+                                t.border_subtle
+                            })
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xEFECE4))
+                                    .child("墨灰深色"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0xA6A196))
+                                    .mt(px(4.0))
+                                    .child("低眩光，适合夜间记录"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_theme_dark(true, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ==================== SMALL UI HELPERS ====================
+
+    fn page_title(&self, t: JiTheme, title: &'static str, subtitle: &'static str) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().text_2xl().font_weight(FontWeight::BOLD).child(title))
+            .child(div().text_xs().text_color(t.text_tertiary).child(subtitle))
+    }
+
+    fn section_heading(&self, t: JiTheme, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.text_primary)
+            .child(text.into())
+    }
+
+    fn field_label(&self, t: JiTheme, text: &'static str) -> Div {
+        div()
+            .text_xs()
+            .text_color(t.text_secondary)
+            .child(text)
+    }
+
+    fn card(&self, t: JiTheme) -> Div {
+        div()
+            .w_full()
+            .p(px(18.0))
+            .rounded(px(16.0))
+            .bg(t.bg_surface)
+            .border_1()
+            .border_color(t.border_subtle)
+            .flex()
+            .flex_col()
+    }
+
+    fn kpi_card(
+        &self,
+        t: JiTheme,
+        label: &'static str,
+        value: impl Into<SharedString>,
+        sub: impl Into<SharedString>,
+    ) -> Div {
+        div()
+            .flex_1()
+            .p(px(16.0))
+            .rounded(px(14.0))
+            .bg(t.bg_surface)
+            .border_1()
+            .border_color(t.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().text_xs().text_color(t.text_tertiary).child(label))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text_primary)
+                    .child(value.into()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_secondary)
+                    .child(sub.into()),
+            )
+    }
+
+    fn pill_btn(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        active: bool,
+        t: JiTheme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(ElementId::Name(id.into()))
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded(px(999.0))
+            .cursor_pointer()
+            .bg(if active { t.accent_soft } else { t.bg_subtle })
+            .border_1()
+            .border_color(if active { t.accent } else { t.border_subtle })
+            .text_xs()
+            .text_color(if active { t.accent_text } else { t.text_secondary })
+            .child(label.into())
+            .on_click(on_click)
+    }
+
+    fn primary_btn(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        t: JiTheme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(ElementId::Name(id.into()))
+            .px(px(16.0))
+            .py(px(8.0))
+            .rounded(px(10.0))
+            .cursor_pointer()
+            .bg(t.accent)
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(0xFFFFFF))
+            .child(label.into())
+            .on_click(on_click)
+    }
+
+    fn secondary_btn(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        t: JiTheme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(ElementId::Name(id.into()))
+            .px(px(12.0))
+            .py(px(7.0))
+            .rounded(px(9.0))
+            .cursor_pointer()
+            .bg(t.bg_subtle)
+            .border_1()
+            .border_color(t.border_subtle)
+            .text_xs()
+            .text_color(t.text_primary)
+            .child(label.into())
+            .on_click(on_click)
+    }
+
+    fn danger_btn(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        t: JiTheme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(ElementId::Name(id.into()))
+            .px(px(12.0))
+            .py(px(7.0))
+            .rounded(px(9.0))
+            .cursor_pointer()
+            .bg(t.warm_bg)
+            .border_1()
+            .border_color(t.danger)
+            .text_xs()
+            .text_color(t.danger)
+            .child(label.into())
+            .on_click(on_click)
+    }
+}

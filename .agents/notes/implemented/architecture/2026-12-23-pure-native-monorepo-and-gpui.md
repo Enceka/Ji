@@ -21,7 +21,7 @@ Status: implemented
    - `apps/web/`：极简 Vite + React + 纯 CSS，直接复用原有纯 TypeScript 领域层（`src/db/`、`src/domain/`）与 `IndexedDB`；
    - `apps/ios/`：纯 Swift + SwiftUI + `JiCore` Swift Package（系统自带 SQLite3 / CryptoKit / URLSession / CoreLocation / UserNotifications / Keychain，零第三方依赖）；
    - `apps/android/`：纯 Kotlin + Jetpack Compose + 原生 `SQLiteOpenHelper` / `javax.crypto` / `HttpURLConnection`（零 NDK/CMake，目标 APK ~3–5 MB）；
-   - `apps/desktop/`：纯 Rust + GPUI（`rusqlite` + `reqwest` + `aes-gcm`，原生 GPU 渲染桌面端）。
+   - `apps/desktop/`：纯 Rust + GPUI 0.3（`ji-core` 领域包 `rusqlite` + `ureq` + `aes-gcm` + `pbkdf2`，`ji-app` 原生 GPU 渲染桌面端，启用 `runtime_shaders` 无需额外安装 Metal 编译工具链）。
 
 ## Alternatives considered
 
