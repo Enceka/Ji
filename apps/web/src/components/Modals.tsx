@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { EntryWithContext, EventTopic } from '@/db/types';
-import { getPresetCity, PRESET_CITIES } from '@/domain/context/cities';
+import { PRESET_CITIES, searchCities, type PresetCity } from '@/domain/context/cities';
 import { mergeContextSnapshots } from '@/domain/context/enrichmentPipeline';
 import { formatLocalDateKey, type UpdateTopicInput } from '@/domain/recording/recordingService';
 
@@ -33,14 +33,14 @@ export function QuickRecordModal({
   topic,
   initialPreset = 'now',
   customMs,
-  defaultCityKey,
+  defaultCity,
   onClose,
   onSubmit,
 }: {
   topic: EventTopic | null;
   initialPreset?: QuickTimePreset;
   customMs?: number;
-  defaultCityKey: string;
+  defaultCity: PresetCity;
   onClose: () => void;
   onSubmit: (p: {
     topicId: string;
@@ -49,7 +49,7 @@ export function QuickRecordModal({
     severity: number;
     tags: string[];
     note: string;
-    overrideCityKey?: string | null;
+    overrideCity?: PresetCity | null;
   }) => Promise<void>;
 }) {
   const [preset, setPreset] = useState<QuickTimePreset>(initialPreset);
@@ -58,7 +58,9 @@ export function QuickRecordModal({
   const [severity, setSeverity] = useState(3);
   const [tags, setTags] = useState<string[]>([]);
   const [note, setNote] = useState('');
-  const [overrideCityKey, setOverrideCityKey] = useState<string | null>(null);
+  const [overrideCity, setOverrideCity] = useState<PresetCity | null>(null);
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<PresetCity[]>([]);
   const [cityOpen, setCityOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -70,7 +72,9 @@ export function QuickRecordModal({
     setSeverity(Math.min(3, Math.max(1, topic.severityScale)));
     setTags([]);
     setNote('');
-    setOverrideCityKey(null);
+    setOverrideCity(null);
+    setCityQuery('');
+    setCityResults([]);
     setCityOpen(false);
   }, [topic, initialPreset, customMs]);
 
@@ -78,7 +82,7 @@ export function QuickRecordModal({
 
   const isBackfill = preset === 'yesterday' || preset === 'custom';
   const levels = Array.from({ length: Math.max(1, topic.severityScale) }, (_, i) => i + 1);
-  const activeCity = overrideCityKey ? getPresetCity(overrideCityKey) : getPresetCity(defaultCityKey);
+  const activeCity = overrideCity ?? defaultCity;
 
   const handleSave = async () => {
     if (saving) return;
@@ -101,7 +105,7 @@ export function QuickRecordModal({
         severity: topic.severityScale <= 1 ? 1 : severity,
         tags,
         note,
-        overrideCityKey,
+        overrideCity,
       });
       onClose();
     } finally {
@@ -234,19 +238,37 @@ export function QuickRecordModal({
         </div>
 
         {cityOpen && (
-          <div className="chip-row" style={{ marginBottom: 14 }}>
-            {PRESET_CITIES.map((c) => (
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+              <input
+                className="input"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                placeholder="输入城市名搜索"
+              />
               <button
-                key={c.key}
-                className={`chip ${overrideCityKey === c.key ? 'active' : ''}`}
-                onClick={() => {
-                  setOverrideCityKey(c.key);
-                  setCityOpen(false);
+                className="btn-ghost"
+                onClick={async () => {
+                  if (cityQuery.trim()) setCityResults(await searchCities(cityQuery));
                 }}
               >
-                {c.label}
+                搜索
               </button>
-            ))}
+            </div>
+            <div className="chip-row">
+              {(cityResults.length > 0 ? cityResults : PRESET_CITIES).map((c) => (
+                <button
+                  key={`${c.key}-${c.label}`}
+                  className={`chip ${activeCity.key === c.key ? 'active' : ''}`}
+                  onClick={() => {
+                    setOverrideCity(c);
+                    setCityOpen(false);
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

@@ -42,7 +42,7 @@ export function RecordPage() {
     monthCounts,
     recentEntries,
     yesterdayPrompt,
-    defaultCityKey,
+    defaultCity,
     enrichingEntryIds,
     recordEvent,
     updateEntry,
@@ -229,7 +229,7 @@ export function RecordPage() {
       <QuickRecordModal
         topic={quickTopic}
         initialPreset={quickPreset}
-        defaultCityKey={defaultCityKey}
+        defaultCity={defaultCity}
         onClose={() => setQuickTopic(null)}
         onSubmit={async (payload) => {
           await recordEvent(payload);

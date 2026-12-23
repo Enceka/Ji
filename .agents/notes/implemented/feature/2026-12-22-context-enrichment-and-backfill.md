@@ -15,7 +15,10 @@ Status: implemented
    - 3 小时内走 Open-Meteo Forecast API（`past_days=1&forecast_days=1`）提取当前小时气象并计算近 24 小时温差（`tempDelta24hC`）；
    - 超过 3 小时走 Open-Meteo Historical Archive API（按 `occurredAt` 前一天至当天范围）回填对应小时温湿度、气压、WMO 天气代码与 24 小时温差；
    - `OpenMeteoAirQualityProvider` 并行拉取 `pm2_5` 与 `us_aqi`，单字段缺失或空气质量端点异常时不影响天气快照落盘。
-3. **定位、常驻城市回退与单次城市覆盖**：移动端通过 `src/platform/location.ts`（`expo-location`）获取定位，未授权或失败时静默回退至 `src/domain/context/cities.ts` 中的用户常用城市；Web 端通过 `.web.ts` 隔离文件直接使用常用城市，避免浏览器频繁弹出定位授权框。同时 `enrichEntry` 支持传入 `overrideLocation`，允许用户在出差补记或编辑历史记录时按单条事件覆盖发生城市并重拉对应城市天气。
+3. **三合一城市与定位解析（自动定位 / 任意城市搜索 / 快捷选择）**：
+   - **自动定位**：iOS 使用原生 `CoreLocation` + `CLGeocoder`，Android 使用原生 `LocationManager`（`ACCESS_COARSE_LOCATION`，免 Google Play 服务）+ `Geocoder`，Web 使用浏览器 `navigator.geolocation` + 反向地理编码；在设置页支持一键「自动定位」并落盘为当前常用城市坐标。
+   - **任意城市搜索**：三端统一调用免 Key、支持中文的 Open-Meteo Geocoding API（`geocoding-api.open-meteo.com/v1/search?language=zh`）搜索全国区县及全球任意城市，离线时自动回退至内置 20 个常用城市模糊匹配。
+   - **持久化与单次覆盖**：选定或定位后的城市对象持久化在 `sync_metadata.default_city_json`（并同步 `default_city_key` 兼容每日天气基线缓存）；记录与补记弹窗仍支持单条事件临时切换发生城市。
 4. **断网容错与重试**：全部 Provider 失败时保持 `enrichmentStatus = 'pending'`，应用启动时自动调用 `processPendingQueue` 补拉，同时支持在记录卡片点击「补充天气」手动触发重试。
 
 ## Alternatives considered
@@ -26,7 +29,7 @@ Status: implemented
 ## Consequences
 
 - **收益**：免 API Key 全球可用、实时与历史补记均自动匹配准确时段天气、断网不丢记录且联网自动补齐。
-- **代价与触发重访信号**：内置常用城市覆盖 12 个国内主要城市；若未来用户频繁记录海外或县级市出差事件，可在城市选择器中增加免费地理编码搜索框（Open-Meteo Geocoding API）。
+- **代价与触发重访信号**：任意城市搜索依赖 Open-Meteo Geocoding 在线服务（离线仅支持内置 20 城）；若未来需要完全离线的全国县级市词典，可在 `spec/` 中内置精简版城市坐标表。
 
 ## Verification
 

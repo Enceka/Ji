@@ -1,6 +1,9 @@
 package app.ji.ui
 
+import android.Manifest
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -736,6 +739,19 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
     var davPhrase by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.passphrase) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var cityQuery by remember { mutableStateOf("") }
+    var cityResults by remember { mutableStateOf<List<PresetCity>>(emptyList()) }
+    var searchingCity by remember { mutableStateOf(false) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            controller.detectCurrentLocation { notice = it }
+        } else {
+            notice = "未获得定位权限，可直接输入城市名搜索"
+        }
+    }
 
     fun shareText(title: String, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -777,11 +793,57 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                     Switch(checked = controller.autoWeatherEnabled, onCheckedChange = { controller.setAutoWeather(it) })
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
-                Text("常用城市", fontSize = 14.sp, color = palette.textPrimary)
-                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("常用城市：${controller.defaultCity.label}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Text("支持自动定位、搜索任意城市或快选", fontSize = 11.sp, color = palette.textTertiary)
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
+                        Text("自动定位", fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = cityQuery,
+                        onValueChange = { cityQuery = it },
+                        placeholder = { Text("输入城市名搜索，如厦门、大理…", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = !searchingCity && cityQuery.isNotBlank(),
+                        onClick = {
+                            searchingCity = true
+                            controller.searchCities(cityQuery) { hits ->
+                                cityResults = hits
+                                searchingCity = false
+                                if (hits.isEmpty()) notice = "未找到匹配城市，请换个名称试试"
+                            }
+                        },
+                    ) { Text(if (searchingCity) "搜索中" else "搜索", fontSize = 12.sp) }
+                }
+                if (cityResults.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        cityResults.forEach { c ->
+                            val text = if (c.region != null) "${c.label} · ${c.region}" else c.label
+                            PillChip(text, controller.defaultCity.key == c.key, palette) {
+                                controller.setCity(c)
+                                notice = "已切换常用城市为：${c.label}"
+                                cityResults = emptyList()
+                                cityQuery = ""
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     PresetCity.ALL.forEach { c ->
-                        PillChip(c.label, controller.defaultCityKey == c.key, palette) { controller.setCity(c.key) }
+                        PillChip(c.label, controller.defaultCity.key == c.key, palette) {
+                            controller.setCity(c)
+                            notice = "已切换常用城市为：${c.label}"
+                        }
                     }
                 }
             }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TopicManageModal } from '@/components/Modals';
 import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
-import { getPresetCity, PRESET_CITIES } from '@/domain/context/cities';
+import { PRESET_CITIES, type PresetCity } from '@/domain/context/cities';
 import { useWebApp, type ThemePreference } from '@/state/WebAppContext';
 
 function downloadBlob(filename: string, text: string, mime: string) {
@@ -23,7 +23,7 @@ const REMINDER_OPTIONS = [
 export function SettingsPage() {
   const {
     allTopics,
-    defaultCityKey,
+    defaultCity,
     autoWeatherEnabled,
     themePreference,
     reminderRule,
@@ -33,7 +33,9 @@ export function SettingsPage() {
     syncing,
     createTopic,
     updateTopic,
-    setDefaultCityKey,
+    setDefaultCity,
+    detectCurrentLocation,
+    findCities,
     setAutoWeatherEnabled,
     setThemePreference,
     updateReminderRule,
@@ -50,6 +52,10 @@ export function SettingsPage() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [cityOpen, setCityOpen] = useState(false);
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<PresetCity[]>([]);
+  const [searchingCity, setSearchingCity] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   const [baseUrl, setBaseUrl] = useState(aiConfig.baseUrl);
   const [model, setModel] = useState(aiConfig.model);
@@ -189,27 +195,104 @@ export function SettingsPage() {
         <div className="setting-row">
           <div className="setting-info">
             <div className="setting-title">常用城市</div>
-            <div className="setting-desc">未授权定位时用于获取天气</div>
+            <div className="setting-desc">支持自动定位、搜索任意城市或快选</div>
           </div>
-          <button className="btn-ghost" onClick={() => setCityOpen((v) => !v)}>
-            {getPresetCity(defaultCityKey).label} ▾
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button
+              className="btn-ghost"
+              disabled={locating}
+              onClick={async () => {
+                setLocating(true);
+                setNotice(null);
+                try {
+                  const loc = await detectCurrentLocation();
+                  setNotice(`已定位到：${loc.label}`);
+                  setCityOpen(false);
+                } catch (e) {
+                  setNotice(e instanceof Error ? e.message : '定位失败');
+                } finally {
+                  setLocating(false);
+                }
+              }}
+            >
+              {locating ? '定位中…' : '自动定位'}
+            </button>
+            <button className="btn-ghost" onClick={() => setCityOpen((v) => !v)}>
+              {defaultCity.label} ▾
+            </button>
+          </div>
         </div>
 
         {cityOpen && (
-          <div className="chip-row" style={{ paddingTop: 10 }}>
-            {PRESET_CITIES.map((c) => (
+          <div style={{ paddingTop: 10 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+              <input
+                className="input"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && cityQuery.trim()) {
+                    setSearchingCity(true);
+                    void findCities(cityQuery).then((res) => {
+                      setCityResults(res);
+                      setSearchingCity(false);
+                    });
+                  }
+                }}
+                placeholder="输入任意城市名搜索，如厦门、大理、东京…"
+              />
               <button
-                key={c.key}
-                className={`chip ${defaultCityKey === c.key ? 'active' : ''}`}
-                onClick={() => {
-                  void setDefaultCityKey(c.key);
-                  setCityOpen(false);
+                className="btn-primary"
+                disabled={searchingCity || !cityQuery.trim()}
+                onClick={async () => {
+                  setSearchingCity(true);
+                  try {
+                    const res = await findCities(cityQuery);
+                    setCityResults(res);
+                    if (res.length === 0) setNotice('未找到匹配城市，请换个名称试试');
+                  } finally {
+                    setSearchingCity(false);
+                  }
                 }}
               >
-                {c.label}
+                {searchingCity ? '搜索中…' : '搜索'}
               </button>
-            ))}
+            </div>
+
+            {cityResults.length > 0 && (
+              <div className="chip-row" style={{ marginBottom: 10 }}>
+                {cityResults.map((c) => (
+                  <button
+                    key={`${c.key}-${c.label}`}
+                    className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
+                    onClick={() => {
+                      void setDefaultCity(c);
+                      setNotice(`已切换常用城市为：${c.label}`);
+                      setCityOpen(false);
+                    }}
+                  >
+                    {c.label}
+                    {c.region ? ` · ${c.region}` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="chip-row">
+              {PRESET_CITIES.map((c) => (
+                <button
+                  key={c.key}
+                  className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
+                  onClick={() => {
+                    void setDefaultCity(c);
+                    setNotice(`已切换常用城市为：${c.label}`);
+                    setCityOpen(false);
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

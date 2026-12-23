@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import JiCore
 import Security
@@ -65,6 +66,60 @@ private enum KeychainHelper {
     }
 }
 
+private final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<CLLocation, Error>?
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    }
+
+    func fetch() async throws -> CLLocation {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            let status = manager.authorizationStatus
+            if status == .denied || status == .restricted {
+                self.continuation = nil
+                cont.resume(throwing: RemoteServiceError.message("未获得定位权限，请在系统设置开启或直接搜索城市"))
+                return
+            }
+            if status == .notDetermined {
+                manager.requestWhenInUseAuthorization()
+            } else {
+                manager.requestLocation()
+            }
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard continuation != nil else { return }
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.requestLocation()
+        case .denied, .restricted:
+            let cont = continuation
+            continuation = nil
+            cont?.resume(throwing: RemoteServiceError.message("未获得定位权限，请在系统设置开启或直接搜索城市"))
+        default:
+            break
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let cont = continuation, let loc = locations.first else { return }
+        continuation = nil
+        cont.resume(returning: loc)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard let cont = continuation else { return }
+        continuation = nil
+        cont.resume(throwing: RemoteServiceError.message("定位获取失败，请检查定位开关或直接搜索城市"))
+    }
+}
+
 @MainActor
 public final class JiAppState: ObservableObject {
     @Published public var topics: [EventTopic] = []
@@ -75,6 +130,7 @@ public final class JiAppState: ObservableObject {
     @Published public var reports: [AnalysisReport] = []
     @Published public var yesterdayPrompt: YesterdayPromptState? = nil
     @Published public var defaultCityKey: String = PresetCity.defaultKey
+    @Published public var defaultCity: PresetCity = PresetCity.lookup(PresetCity.defaultKey)
     @Published public var autoWeatherEnabled: Bool = true
     @Published public var themePreference: ThemePreference = .system
     @Published public var reminderRule: ReminderRule? = nil
@@ -116,6 +172,8 @@ public final class JiAppState: ObservableObject {
         }
 
         let cityKey = (try? store.getMeta("default_city_key")) ?? PresetCity.defaultKey
+        let cityJson = try? store.getMeta("default_city_json")
+        let resolvedCity = PresetCity.parseStored(json: cityJson, fallbackKey: cityKey)
         let autoWeather = ((try? store.getMeta("auto_weather_enabled")) ?? "1") != "0"
         let themeRaw = (try? store.getMeta("theme_preference")) ?? "system"
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
@@ -165,8 +223,9 @@ public final class JiAppState: ObservableObject {
         self.reports = savedReports
         self.yesterdayPrompt = prompt
         self.reminderRule = primaryRule
-        self.defaultCityKey = cityKey
-        self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: cityKey)) ?? []
+        self.defaultCityKey = resolvedCity.key
+        self.defaultCity = resolvedCity
+        self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: resolvedCity.key)) ?? []
         self.autoWeatherEnabled = autoWeather
         self.themePreference = ThemePreference(rawValue: themeRaw) ?? .system
         self.aiConfig = AiClientConfig(
@@ -190,7 +249,8 @@ public final class JiAppState: ObservableObject {
         severity: Int,
         tags: [String],
         note: String,
-        overrideCityKey: String? = nil
+        overrideCityKey: String? = nil,
+        overrideCity: PresetCity? = nil
     ) {
         let nowMs = DateKeyFormatter.nowMs()
         let devId = (try? store.getDeviceId()) ?? "dev-ios"
@@ -212,7 +272,7 @@ public final class JiAppState: ObservableObject {
         reload()
 
         if autoWeatherEnabled {
-            triggerEnrichment(entryId: entry.id, overrideCityKey: overrideCityKey)
+            triggerEnrichment(entryId: entry.id, overrideCityKey: overrideCityKey, overrideCity: overrideCity)
         }
     }
 
@@ -245,8 +305,8 @@ public final class JiAppState: ObservableObject {
         reload()
     }
 
-    public func triggerEnrichment(entryId: String, overrideCityKey: String? = nil) {
-        let city = PresetCity.lookup(overrideCityKey ?? defaultCityKey)
+    public func triggerEnrichment(entryId: String, overrideCityKey: String? = nil, overrideCity: PresetCity? = nil) {
+        let city = overrideCity ?? (overrideCityKey != nil ? PresetCity.lookup(overrideCityKey) : defaultCity)
         let loc = ResolvedLocation.fromCity(city)
         enrichingEntryIds.insert(entryId)
         Task {
@@ -295,8 +355,42 @@ public final class JiAppState: ObservableObject {
     }
 
     public func setDefaultCity(_ key: String) {
-        try? store.setMeta("default_city_key", value: key)
+        setDefaultCity(PresetCity.lookup(key))
+    }
+
+    public func setDefaultCity(_ city: PresetCity) {
+        try? store.setMeta("default_city_key", value: city.key)
+        if let json = city.encodeJson() {
+            try? store.setMeta("default_city_json", value: json)
+        }
         reload()
+    }
+
+    public func searchCities(query: String) async -> [PresetCity] {
+        await weatherService.searchCities(query: query)
+    }
+
+    public func detectCurrentLocation() async throws -> PresetCity {
+        let fetcher = OneShotLocationFetcher()
+        let loc = try await fetcher.fetch()
+        let lat = (loc.coordinate.latitude * 10000).rounded() / 10000
+        let lon = (loc.coordinate.longitude * 10000).rounded() / 10000
+        var label = "当前位置"
+        if let placemarks = try? await CLGeocoder().reverseGeocodeLocation(loc),
+           let pm = placemarks.first {
+            let candidate = pm.locality ?? pm.subAdministrativeArea ?? pm.administrativeArea
+            if let candidate, !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                label = candidate
+            }
+        }
+        let city = PresetCity(
+            key: PresetCity.customKey(latitude: lat, longitude: lon, prefix: "gps"),
+            label: label,
+            latitude: lat,
+            longitude: lon
+        )
+        setDefaultCity(city)
+        return city
     }
 
     public func setAutoWeather(_ enabled: Bool) {
@@ -380,7 +474,7 @@ public final class JiAppState: ObservableObject {
     public func syncWeatherBaseline(daysBack: Int = 180) async throws -> Int {
         baselineSyncing = true
         defer { baselineSyncing = false }
-        let total = try await weatherService.syncWeatherBaseline(store: store, cityKey: defaultCityKey, daysBack: daysBack)
+        let total = try await weatherService.syncWeatherBaseline(store: store, city: defaultCity, daysBack: daysBack)
         reload()
         return total
     }

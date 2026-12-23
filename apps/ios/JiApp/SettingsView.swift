@@ -5,6 +5,8 @@ struct SettingsView: View {
     @EnvironmentObject private var state: JiAppState
 
     @State private var manageTopicsPresented = false
+    @State private var cityPickerPresented = false
+    @State private var locating = false
     @State private var baseUrl = ""
     @State private var model = ""
     @State private var apiKey = ""
@@ -59,13 +61,28 @@ struct SettingsView: View {
                         set: { state.setAutoWeather($0) }
                     ))
 
-                    Picker("常用城市", selection: Binding(
-                        get: { state.defaultCityKey },
-                        set: { state.setDefaultCity($0) }
-                    )) {
-                        ForEach(PresetCity.all) { c in
-                            Text(c.label).tag(c.key)
+                    HStack {
+                        Text("常用城市")
+                        Spacer()
+                        Button(locating ? "定位中…" : "自动定位") {
+                            locating = true
+                            notice = nil
+                            Task {
+                                defer { locating = false }
+                                do {
+                                    let loc = try await state.detectCurrentLocation()
+                                    notice = "已定位到：\(loc.label)"
+                                } catch {
+                                    notice = error.localizedDescription
+                                }
+                            }
                         }
+                        .font(.caption)
+                        .disabled(locating)
+                        Button("\(state.defaultCity.label) ▾") {
+                            cityPickerPresented = true
+                        }
+                        .fontWeight(.medium)
                     }
                 }
 
@@ -182,6 +199,131 @@ struct SettingsView: View {
                 TopicManageSheet()
                     .environmentObject(state)
             }
+            .sheet(isPresented: $cityPickerPresented) {
+                CityPickerSheet(onSelect: { city in
+                    state.setDefaultCity(city)
+                    notice = "已切换常用城市为：\(city.label)"
+                })
+                .environmentObject(state)
+            }
+        }
+    }
+}
+
+struct CityPickerSheet: View {
+    @EnvironmentObject private var state: JiAppState
+    @Environment(\.dismiss) private var dismiss
+
+    let onSelect: (PresetCity) -> Void
+
+    @State private var query = ""
+    @State private var results: [PresetCity] = []
+    @State private var searching = false
+    @State private var locating = false
+    @State private var errorMsg: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorMsg {
+                    Section {
+                        Text(errorMsg)
+                            .font(.caption)
+                            .foregroundStyle(JiTheme.danger)
+                    }
+                }
+
+                Section {
+                    Button {
+                        locating = true
+                        errorMsg = nil
+                        Task {
+                            defer { locating = false }
+                            do {
+                                let loc = try await state.detectCurrentLocation()
+                                onSelect(loc)
+                                dismiss()
+                            } catch {
+                                errorMsg = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: "location.fill")
+                            Text(locating ? "正在定位…" : "使用当前定位")
+                        }
+                    }
+                    .disabled(locating)
+                }
+
+                Section("搜索任意城市") {
+                    HStack {
+                        TextField("输入城市名，如厦门、大理、东京…", text: $query)
+                            .onSubmit { runSearch() }
+                        Button(searching ? "搜索中…" : "搜索") {
+                            runSearch()
+                        }
+                        .disabled(searching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    ForEach(results) { city in
+                        Button {
+                            onSelect(city)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(city.label).foregroundStyle(JiTheme.textPrimary)
+                                    if let region = city.region {
+                                        Text(region).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                    }
+                                }
+                                Spacer()
+                                if state.defaultCity.key == city.key {
+                                    Image(systemName: "checkmark").foregroundStyle(JiTheme.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("常用城市") {
+                    ForEach(PresetCity.all) { city in
+                        Button {
+                            onSelect(city)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(city.label).foregroundStyle(JiTheme.textPrimary)
+                                Spacer()
+                                if state.defaultCity.key == city.key {
+                                    Image(systemName: "checkmark").foregroundStyle(JiTheme.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("选择常用城市")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func runSearch() {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        searching = true
+        errorMsg = nil
+        Task {
+            let hits = await state.searchCities(query: q)
+            results = hits
+            if hits.isEmpty { errorMsg = "未找到匹配城市，请换个名称试试" }
+            searching = false
         }
     }
 }

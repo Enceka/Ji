@@ -202,13 +202,50 @@ public final class WeatherService: @unchecked Sendable {
         )
     }
 
+    public func searchCities(query: String) async -> [PresetCity] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return PresetCity.all }
+
+        let localHits = PresetCity.all.filter {
+            $0.label.localizedCaseInsensitiveContains(q) || $0.key.localizedCaseInsensitiveContains(q)
+        }
+
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=8&language=zh&format=json"),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = root["results"] as? [[String: Any]]
+        else {
+            return localHits
+        }
+
+        let remoteHits: [PresetCity] = results.compactMap { item in
+            guard let name = item["name"] as? String,
+                  let lat = item["latitude"] as? Double,
+                  let lon = item["longitude"] as? Double
+            else { return nil }
+            let parts = [item["admin1"] as? String, item["country"] as? String]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty && $0 != name }
+            let region = parts.isEmpty ? nil : parts.joined(separator: " · ")
+            return PresetCity(
+                key: PresetCity.customKey(latitude: lat, longitude: lon),
+                label: name,
+                latitude: (lat * 10000).rounded() / 10000,
+                longitude: (lon * 10000).rounded() / 10000,
+                region: region
+            )
+        }
+        return remoteHits.isEmpty ? localHits : remoteHits
+    }
+
     public func syncWeatherBaseline(
         store: SQLiteStore,
-        cityKey: String,
+        city: PresetCity,
         daysBack: Int = 180,
         nowMs: EpochMs = DateKeyFormatter.nowMs()
     ) async throws -> Int {
-        let city = PresetCity.lookup(cityKey)
         let endMs = nowMs - 86_400_000
         let startMs = endMs - Int64(max(14, daysBack)) * 86_400_000
         let startDate = DateKeyFormatter.formatLocalDateKey(ms: startMs)

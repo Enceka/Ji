@@ -1,6 +1,13 @@
 package app.ji.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,12 +20,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
+import kotlin.math.round
 
 data class YesterdayPrompt(val topic: EventTopic, val yesterdayKey: String)
 
 class JiAppController(context: Context) {
-    private val store = JiSqliteStore(context.applicationContext)
-    private val prefs = context.applicationContext.getSharedPreferences("ji_secrets", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val store = JiSqliteStore(appContext)
+    private val prefs = appContext.getSharedPreferences("ji_secrets", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     var topics by mutableStateOf<List<EventTopic>>(emptyList())
@@ -29,6 +39,7 @@ class JiAppController(context: Context) {
     var reports by mutableStateOf<List<AnalysisReport>>(emptyList())
     var yesterdayPrompt by mutableStateOf<YesterdayPrompt?>(null)
     var defaultCityKey by mutableStateOf(PresetCity.DEFAULT_KEY)
+    var defaultCity by mutableStateOf(PresetCity.lookup(PresetCity.DEFAULT_KEY))
     var autoWeatherEnabled by mutableStateOf(true)
     var themePref by mutableStateOf("system")
     var aiConfig by mutableStateOf(AiClientConfig())
@@ -50,7 +61,8 @@ class JiAppController(context: Context) {
         val monthStartMs = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val counts = entries.filter { it.entry.occurredAt >= monthStartMs }.groupingBy { it.entry.topicId }.eachCount()
 
-        val city = store.getMeta("default_city_key") ?: PresetCity.DEFAULT_KEY
+        val cityKey = store.getMeta("default_city_key") ?: PresetCity.DEFAULT_KEY
+        val resolvedCity = PresetCity.parseStored(store.getMeta("default_city_json"), cityKey)
         val autoW = (store.getMeta("auto_weather_enabled") ?: "1") != "0"
         val theme = store.getMeta("theme_preference") ?: "system"
 
@@ -69,8 +81,9 @@ class JiAppController(context: Context) {
         topics = active
         monthCounts = counts
         allEntries = entries
-        defaultCityKey = city
-        baselines = store.listWeatherBaselines(city)
+        defaultCityKey = resolvedCity.key
+        defaultCity = resolvedCity
+        baselines = store.listWeatherBaselines(resolvedCity.key)
         reports = store.listReports()
         yesterdayPrompt = prompt
         autoWeatherEnabled = autoW
@@ -134,7 +147,7 @@ class JiAppController(context: Context) {
 
     fun triggerEnrichment(entryId: String, overrideCityKey: String? = null) {
         val target = store.listEntries().firstOrNull { it.id == entryId } ?: return
-        val city = PresetCity.lookup(overrideCityKey ?: defaultCityKey)
+        val city = if (overrideCityKey != null) PresetCity.lookup(overrideCityKey) else defaultCity
         val devId = store.getDeviceId()
         enrichingIds = enrichingIds + entryId
         scope.launch {
@@ -188,8 +201,65 @@ class JiAppController(context: Context) {
     }
 
     fun setCity(cityKey: String) {
-        store.setMeta("default_city_key", cityKey)
+        setCity(PresetCity.lookup(cityKey))
+    }
+
+    fun setCity(city: PresetCity) {
+        store.setMeta("default_city_key", city.key)
+        store.setMeta("default_city_json", city.encodeJson())
         reload()
+    }
+
+    fun searchCities(query: String, onDone: (List<PresetCity>) -> Unit) {
+        scope.launch {
+            val hits = withContext(Dispatchers.IO) { WeatherClient.searchCities(query) }
+            onDone(hits)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun detectCurrentLocation(onDone: (String) -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            onDone("未获得定位权限，请允许定位或直接搜索城市")
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                    val providers = lm.getProviders(true)
+                    var best: Location? = null
+                    for (p in providers) {
+                        val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
+                        if (best == null || loc.time > best.time) best = loc
+                    }
+                    val found = best ?: throw IllegalStateException("暂未获取到系统定位，请打开定位开关或直接搜索城市")
+                    val lat = round(found.latitude * 10000.0) / 10000.0
+                    val lon = round(found.longitude * 10000.0) / 10000.0
+                    var label = "当前位置"
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        val addrs = Geocoder(appContext, Locale.SIMPLIFIED_CHINESE).getFromLocation(lat, lon, 1)
+                        val addr = addrs?.firstOrNull()
+                        val name = addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea
+                        if (!name.isNullOrBlank()) label = name
+                    }
+                    PresetCity(
+                        key = PresetCity.customKey(lat, lon, prefix = "gps"),
+                        label = label,
+                        latitude = lat,
+                        longitude = lon,
+                    )
+                }
+            }
+            result.onSuccess { city ->
+                setCity(city)
+                onDone("已定位到：${city.label}")
+            }.onFailure { err ->
+                onDone(err.message ?: "定位失败，请直接搜索城市")
+            }
+        }
     }
 
     fun setAutoWeather(enabled: Boolean) {
@@ -250,7 +320,7 @@ class JiAppController(context: Context) {
 
     fun syncBaseline(onDone: (String) -> Unit) {
         baselineSyncing = true
-        val city = PresetCity.lookup(defaultCityKey)
+        val city = defaultCity
         val devId = store.getDeviceId()
         scope.launch {
             val msg = withContext(Dispatchers.IO) {

@@ -14,7 +14,7 @@ const WEEK_HEADERS = ['一', '二', '三', '四', '五', '六', '日'];
 const SEV_BG = ['var(--sev-0)', 'var(--sev-1)', 'var(--sev-2)', 'var(--sev-3)', 'var(--sev-4)', 'var(--sev-5)'];
 
 export function ReviewPage() {
-  const { topics, allEntries, defaultCityKey, recordEvent } = useWebApp();
+  const { topics, allEntries, defaultCity, recordEvent } = useWebApp();
   const now = useMemo(() => new Date(), []);
 
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
@@ -406,7 +406,7 @@ export function ReviewPage() {
         topic={backfillMs != null ? activeTopic : null}
         initialPreset="custom"
         customMs={backfillMs ?? undefined}
-        defaultCityKey={defaultCityKey}
+        defaultCity={defaultCity}
         onClose={() => setBackfillMs(null)}
         onSubmit={async (payload) => {
           await recordEvent(payload);

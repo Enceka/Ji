@@ -170,6 +170,37 @@ object WeatherClient {
         return out
     }
 
+    fun searchCities(query: String): List<PresetCity> {
+        val q = query.trim()
+        if (q.isEmpty()) return PresetCity.ALL
+        val localHits = PresetCity.ALL.filter {
+            it.label.contains(q, ignoreCase = true) || it.key.contains(q, ignoreCase = true)
+        }
+        return runCatching {
+            val encoded = java.net.URLEncoder.encode(q, "UTF-8")
+            val resp = HttpLite.request("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=8&language=zh&format=json")
+            if (resp.status != 200) return localHits
+            val arr = JSONObject(resp.body).optJSONArray("results") ?: return localHits
+            val hits = (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                val lat = o.optDouble("latitude")
+                val lon = o.optDouble("longitude")
+                if (name.isEmpty() || lat.isNaN() || lon.isNaN()) return@mapNotNull null
+                val parts = listOf(o.optString("admin1"), o.optString("country"))
+                    .filter { it.isNotBlank() && it != name }
+                PresetCity(
+                    key = PresetCity.customKey(lat, lon),
+                    label = name,
+                    latitude = round(lat * 10000.0) / 10000.0,
+                    longitude = round(lon * 10000.0) / 10000.0,
+                    region = parts.joinToString(" · ").takeIf { it.isNotBlank() },
+                )
+            }
+            hits.ifEmpty { localHits }
+        }.getOrDefault(localHits)
+    }
+
     fun fetchDailyBaselines(
         city: PresetCity,
         deviceId: String,

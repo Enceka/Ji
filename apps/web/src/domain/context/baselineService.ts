@@ -1,6 +1,6 @@
 import type { DailyWeatherBaseline, JiStore } from '@/db/types';
 import { uuidv7 } from '@/db/uuidv7';
-import { getPresetCity } from './cities';
+import { getPresetCity, type PresetCity } from './cities';
 import { OPEN_METEO_AQI_BASE, OPEN_METEO_ARCHIVE_BASE } from './openMeteoProviders';
 import type { HttpFetcher } from './types';
 
@@ -62,13 +62,14 @@ export class WeatherBaselineService {
 
   async syncRange(params: {
     cityKey: string;
+    city?: PresetCity;
     startDateKey: string;
     endDateKey: string;
     nowMs?: number;
   }): Promise<{ fetchedDays: number; totalCachedDays: number }> {
     const { cityKey, startDateKey, endDateKey } = params;
     const nowMs = params.nowMs ?? Date.now();
-    const city = getPresetCity(cityKey);
+    const city = params.city ?? getPresetCity(cityKey);
 
     const weatherUrl =
       `${OPEN_METEO_ARCHIVE_BASE}?latitude=${city.latitude}&longitude=${city.longitude}` +

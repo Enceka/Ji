@@ -394,12 +394,21 @@ public struct MergeResult: Equatable, Sendable {
     }
 }
 
-public struct PresetCity: Equatable, Identifiable, Sendable {
+public struct PresetCity: Codable, Equatable, Identifiable, Sendable {
     public var id: String { key }
     public let key: String
     public let label: String
     public let latitude: Double
     public let longitude: Double
+    public let region: String?
+
+    public init(key: String, label: String, latitude: Double, longitude: Double, region: String? = nil) {
+        self.key = key
+        self.label = label
+        self.latitude = latitude
+        self.longitude = longitude
+        self.region = region
+    }
 
     public static let defaultKey = "beijing"
 
@@ -413,8 +422,16 @@ public struct PresetCity: Equatable, Identifiable, Sendable {
         PresetCity(key: "nanjing", label: "南京", latitude: 32.0603, longitude: 118.7969),
         PresetCity(key: "wuhan", label: "武汉", latitude: 30.5928, longitude: 114.3055),
         PresetCity(key: "xian", label: "西安", latitude: 34.3416, longitude: 108.9398),
-        PresetCity(key: "chongqing", label: "重庆", latitude: 29.4316, longitude: 106.9123),
+        PresetCity(key: "chongqing", label: "重庆", latitude: 29.5630, longitude: 106.5516),
         PresetCity(key: "suzhou", label: "苏州", latitude: 31.2990, longitude: 120.5853),
+        PresetCity(key: "tianjin", label: "天津", latitude: 39.3434, longitude: 117.3616),
+        PresetCity(key: "changsha", label: "长沙", latitude: 28.2282, longitude: 112.9388),
+        PresetCity(key: "xiamen", label: "厦门", latitude: 24.4798, longitude: 118.0894),
+        PresetCity(key: "qingdao", label: "青岛", latitude: 36.0671, longitude: 120.3826),
+        PresetCity(key: "hefei", label: "合肥", latitude: 31.8206, longitude: 117.2272),
+        PresetCity(key: "zhengzhou", label: "郑州", latitude: 34.7466, longitude: 113.6253),
+        PresetCity(key: "fuzhou", label: "福州", latitude: 26.0745, longitude: 119.2965),
+        PresetCity(key: "kunming", label: "昆明", latitude: 25.0389, longitude: 102.7183),
         PresetCity(key: "shenyang", label: "沈阳", latitude: 41.8057, longitude: 123.4315),
     ]
 
@@ -423,6 +440,24 @@ public struct PresetCity: Equatable, Identifiable, Sendable {
             return all[0]
         }
         return hit
+    }
+
+    public static func customKey(latitude: Double, longitude: Double, prefix: String = "custom") -> String {
+        String(format: "%@_%.2f_%.2f", prefix, latitude, longitude)
+    }
+
+    public func encodeJson() -> String? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func parseStored(json: String?, fallbackKey: String?) -> PresetCity {
+        if let json, let data = json.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(PresetCity.self, from: data),
+           !decoded.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return decoded
+        }
+        return lookup(fallbackKey)
     }
 }
 

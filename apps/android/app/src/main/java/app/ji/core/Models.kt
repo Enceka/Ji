@@ -148,7 +148,16 @@ data class PresetCity(
     val label: String,
     val latitude: Double,
     val longitude: Double,
+    val region: String? = null,
 ) {
+    fun encodeJson(): String = org.json.JSONObject().apply {
+        put("key", key)
+        put("label", label)
+        put("latitude", latitude)
+        put("longitude", longitude)
+        if (!region.isNullOrBlank()) put("region", region)
+    }.toString()
+
     companion object {
         const val DEFAULT_KEY = "beijing"
         val ALL = listOf(
@@ -161,12 +170,42 @@ data class PresetCity(
             PresetCity("nanjing", "南京", 32.0603, 118.7969),
             PresetCity("wuhan", "武汉", 30.5928, 114.3055),
             PresetCity("xian", "西安", 34.3416, 108.9398),
-            PresetCity("chongqing", "重庆", 29.4316, 106.9123),
+            PresetCity("chongqing", "重庆", 29.5630, 106.5516),
             PresetCity("suzhou", "苏州", 31.2990, 120.5853),
+            PresetCity("tianjin", "天津", 39.3434, 117.3616),
+            PresetCity("changsha", "长沙", 28.2282, 112.9388),
+            PresetCity("xiamen", "厦门", 24.4798, 118.0894),
+            PresetCity("qingdao", "青岛", 36.0671, 120.3826),
+            PresetCity("hefei", "合肥", 31.8206, 117.2272),
+            PresetCity("zhengzhou", "郑州", 34.7466, 113.6253),
+            PresetCity("fuzhou", "福州", 26.0745, 119.2965),
+            PresetCity("kunming", "昆明", 25.0389, 102.7183),
             PresetCity("shenyang", "沈阳", 41.8057, 123.4315),
         )
 
         fun lookup(key: String?): PresetCity = ALL.firstOrNull { it.key == key } ?: ALL.first()
+
+        fun customKey(lat: Double, lon: Double, prefix: String = "custom"): String =
+            String.format("%s_%.2f_%.2f", prefix, lat, lon)
+
+        fun parseStored(json: String?, fallbackKey: String?): PresetCity {
+            if (!json.isNullOrBlank()) {
+                runCatching {
+                    val o = org.json.JSONObject(json)
+                    val label = o.getString("label").trim()
+                    if (label.isNotEmpty()) {
+                        return PresetCity(
+                            key = o.getString("key"),
+                            label = label,
+                            latitude = o.getDouble("latitude"),
+                            longitude = o.getDouble("longitude"),
+                            region = o.optString("region").takeIf { it.isNotBlank() },
+                        )
+                    }
+                }
+            }
+            return lookup(fallbackKey)
+        }
     }
 }
 

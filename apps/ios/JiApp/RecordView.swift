@@ -330,7 +330,8 @@ struct QuickRecordSheet: View {
     @State private var severity: Int = 3
     @State private var selectedTags: Set<String> = []
     @State private var note: String = ""
-    @State private var overrideCityKey: String? = nil
+    @State private var overrideCity: PresetCity? = nil
+    @State private var cityPickerPresented = false
 
     var body: some View {
         NavigationStack {
@@ -382,12 +383,14 @@ struct QuickRecordSheet: View {
 
                 Section("备注与城市") {
                     TextField("选填，一句话记录当时情况", text: $note)
-                    Picker("记录城市", selection: Binding(
-                        get: { overrideCityKey ?? state.defaultCityKey },
-                        set: { overrideCityKey = $0 }
-                    )) {
-                        ForEach(PresetCity.all) { c in
-                            Text(c.label).tag(c.key)
+                    Button {
+                        cityPickerPresented = true
+                    } label: {
+                        HStack {
+                            Text("记录城市").foregroundStyle(JiTheme.textPrimary)
+                            Spacer()
+                            Text("\((overrideCity ?? state.defaultCity).label) ▾")
+                                .foregroundStyle(JiTheme.accentText)
                         }
                     }
                 }
@@ -421,12 +424,18 @@ struct QuickRecordSheet: View {
                             severity: topic.severityScale <= 1 ? 1 : severity,
                             tags: Array(selectedTags),
                             note: note,
-                            overrideCityKey: overrideCityKey
+                            overrideCity: overrideCity
                         )
                         dismiss()
                     }
                     .fontWeight(.semibold)
                 }
+            }
+            .sheet(isPresented: $cityPickerPresented) {
+                CityPickerSheet(onSelect: { city in
+                    overrideCity = city
+                })
+                .environmentObject(state)
             }
             .onAppear {
                 preset = initialPreset

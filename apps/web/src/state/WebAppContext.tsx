@@ -18,7 +18,14 @@ import {
 } from '@/domain/ai/llmClient';
 import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { WeatherBaselineService } from '@/domain/context/baselineService';
-import { DEFAULT_CITY_KEY, getPresetCity } from '@/domain/context/cities';
+import {
+  DEFAULT_CITY_KEY,
+  getPresetCity,
+  parseStoredCity,
+  searchCities,
+  serializeCity,
+  type PresetCity,
+} from '@/domain/context/cities';
 import { ContextEnrichmentPipeline } from '@/domain/context/enrichmentPipeline';
 import {
   OpenMeteoAirQualityProvider,
@@ -40,7 +47,11 @@ import {
 import { ReminderService } from '@/domain/reminders/reminderService';
 import { SyncEngine, type SyncRunSummary } from '@/domain/sync/syncEngine';
 import { WebDavSyncAdapter, type WebDavConfig } from '@/domain/sync/webdavAdapter';
-import { createPlatformLocationResolver } from '@/platform/location';
+import {
+  createPlatformLocationResolver,
+  createStoredCityReader,
+  requestBrowserLocation,
+} from '@/platform/location';
 import { createPlatformNotificationScheduler } from '@/platform/notifications';
 import {
   loadSecret,
@@ -73,14 +84,14 @@ const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
 const WEBDAV_PASSWORD_SECRET = 'ji_webdav_password';
 const WEBDAV_PASSPHRASE_SECRET = 'ji_webdav_passphrase';
 
-function toOverrideLocation(cityKey?: string | null): ResolvedLocation | undefined {
-  if (!cityKey) return undefined;
-  const city = getPresetCity(cityKey);
+function toOverrideLocation(city?: PresetCity | string | null): ResolvedLocation | undefined {
+  if (!city) return undefined;
+  const resolved = typeof city === 'string' ? getPresetCity(city) : city;
   return {
-    latitude: city.latitude,
-    longitude: city.longitude,
-    label: city.label,
-    source: 'city_preset',
+    latitude: resolved.latitude,
+    longitude: resolved.longitude,
+    label: resolved.label,
+    source: resolved.key.startsWith('gps_') ? 'gps' : 'city_preset',
   };
 }
 
@@ -106,6 +117,7 @@ interface WebAppContextValue {
   reports: AnalysisReport[];
   yesterdayPrompt: YesterdayPrompt | null;
   defaultCityKey: string;
+  defaultCity: PresetCity;
   autoWeatherEnabled: boolean;
   themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
@@ -114,7 +126,7 @@ interface WebAppContextValue {
   lastSyncAt: number | null;
   syncing: boolean;
   enrichingEntryIds: Record<string, boolean>;
-  recordEvent: (input: RecordEventInput & { overrideCityKey?: string | null }) => Promise<void>;
+  recordEvent: (input: RecordEventInput & { overrideCityKey?: string | null; overrideCity?: PresetCity | null }) => Promise<void>;
   updateEntry: (
     entryId: string,
     patch: UpdateEntryInput,
@@ -127,6 +139,9 @@ interface WebAppContextValue {
   deleteEntry: (entryId: string) => Promise<void>;
   dismissYesterdayPrompt: () => Promise<void>;
   setDefaultCityKey: (cityKey: string) => Promise<void>;
+  setDefaultCity: (city: PresetCity) => Promise<void>;
+  detectCurrentLocation: () => Promise<PresetCity>;
+  findCities: (query: string) => Promise<PresetCity[]>;
   setAutoWeatherEnabled: (enabled: boolean) => Promise<void>;
   setThemePreference: (pref: ThemePreference) => Promise<void>;
   updateReminderRule: (
@@ -171,6 +186,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [reports, setReports] = useState<AnalysisReport[]>([]);
   const [yesterdayPrompt, setYesterdayPrompt] = useState<YesterdayPrompt | null>(null);
   const [defaultCityKey, setDefaultCityKeyState] = useState<string>(DEFAULT_CITY_KEY);
+  const [defaultCity, setDefaultCityState] = useState<PresetCity>(getPresetCity(DEFAULT_CITY_KEY));
   const [autoWeatherEnabled, setAutoWeatherEnabledState] = useState<boolean>(true);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
@@ -220,6 +236,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
 
     const [
       savedCity,
+      savedCityJson,
       savedAutoWeather,
       savedTheme,
       savedBaseUrl,
@@ -232,6 +249,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedLastSyncAt,
     ] = await Promise.all([
       store.getMeta('default_city_key'),
+      store.getMeta('default_city_json'),
       store.getMeta('auto_weather_enabled'),
       store.getMeta('theme_preference'),
       store.getMeta('ai_base_url'),
@@ -244,7 +262,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.getMeta('last_sync_at'),
     ]);
 
-    const activeCityKey = savedCity ?? DEFAULT_CITY_KEY;
+    const resolvedCity = parseStoredCity(savedCityJson, savedCity);
+    const activeCityKey = resolvedCity.key;
     const pref: ThemePreference =
       savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
         ? savedTheme
@@ -259,6 +278,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     setYesterdayPrompt(prompt);
     setReminderRule(primaryRule);
     setDefaultCityKeyState(activeCityKey);
+    setDefaultCityState(resolvedCity);
     setWeatherBaselines(await store.listWeatherBaselines(activeCityKey));
     setAutoWeatherEnabledState(savedAutoWeather !== '0');
     setThemePreferenceState(pref);
@@ -278,12 +298,12 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const triggerEnrichmentAsync = useCallback(
-    (entryId: string, overrideCityKey?: string | null) => {
+    (entryId: string, overrideCity?: PresetCity | string | null) => {
       const pipe = pipelineRef.current;
       if (!pipe) return;
       setEnrichingEntryIds((prev) => ({ ...prev, [entryId]: true }));
       void pipe
-        .enrichEntry(entryId, Date.now(), toOverrideLocation(overrideCityKey))
+        .enrichEntry(entryId, Date.now(), toOverrideLocation(overrideCity))
         .then(async (ok) => {
           if (ok) await loadSnapshot();
         })
@@ -306,7 +326,9 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       const recSvc = new RecordingService(s);
       await recSvc.ensureDefaultTopics();
 
-      const locResolver = createPlatformLocationResolver(() => s.getMeta('default_city_key'));
+      const locResolver = createPlatformLocationResolver(
+        createStoredCityReader((k) => s.getMeta(k))
+      );
       const pipe = new ContextEnrichmentPipeline(s, locResolver, [
         new OpenMeteoWeatherProvider(),
         new OpenMeteoAirQualityProvider(),
@@ -338,15 +360,15 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   }, [loadSnapshot]);
 
   const recordEvent = useCallback(
-    async (input: RecordEventInput & { overrideCityKey?: string | null }) => {
+    async (input: RecordEventInput & { overrideCityKey?: string | null; overrideCity?: PresetCity | null }) => {
       const svc = recordingRef.current;
       const store = storeRef.current;
       if (!svc || !store) return;
-      const { overrideCityKey, ...recordInput } = input;
+      const { overrideCityKey, overrideCity, ...recordInput } = input;
       const entry = await svc.recordEvent(recordInput);
       await loadSnapshot();
       if ((await store.getMeta('auto_weather_enabled')) !== '0') {
-        triggerEnrichmentAsync(entry.id, overrideCityKey);
+        triggerEnrichmentAsync(entry.id, overrideCity ?? overrideCityKey);
       }
     },
     [loadSnapshot, triggerEnrichmentAsync]
@@ -429,13 +451,32 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     await loadSnapshot();
   }, [yesterdayPrompt, loadSnapshot]);
 
-  const setDefaultCityKey = useCallback(async (cityKey: string) => {
+  const setDefaultCity = useCallback(async (city: PresetCity) => {
     const store = storeRef.current;
     if (!store) return;
-    await store.setMeta('default_city_key', cityKey);
-    setDefaultCityKeyState(cityKey);
-    setWeatherBaselines(await store.listWeatherBaselines(cityKey));
+    await Promise.all([
+      store.setMeta('default_city_key', city.key),
+      store.setMeta('default_city_json', serializeCity(city)),
+    ]);
+    setDefaultCityKeyState(city.key);
+    setDefaultCityState(city);
+    setWeatherBaselines(await store.listWeatherBaselines(city.key));
   }, []);
+
+  const setDefaultCityKey = useCallback(
+    async (cityKey: string) => {
+      await setDefaultCity(getPresetCity(cityKey));
+    },
+    [setDefaultCity]
+  );
+
+  const detectCurrentLocation = useCallback(async () => {
+    const located = await requestBrowserLocation();
+    await setDefaultCity(located);
+    return located;
+  }, [setDefaultCity]);
+
+  const findCities = useCallback((query: string) => searchCities(query), []);
 
   const setAutoWeatherEnabled = useCallback(async (enabled: boolean) => {
     const store = storeRef.current;
@@ -535,18 +576,19 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         const endMs = now - 24 * 60 * 60 * 1000;
         const startMs = endMs - Math.max(14, daysBack) * 24 * 60 * 60 * 1000;
         const res = await new WeatherBaselineService(store).syncRange({
-          cityKey: defaultCityKey,
+          cityKey: defaultCity.key,
+          city: defaultCity,
           startDateKey: formatLocalDateKey(startMs),
           endDateKey: formatLocalDateKey(endMs),
           nowMs: now,
         });
-        setWeatherBaselines(await store.listWeatherBaselines(defaultCityKey));
+        setWeatherBaselines(await store.listWeatherBaselines(defaultCity.key));
         return res;
       } finally {
         setBaselineSyncing(false);
       }
     },
-    [defaultCityKey]
+    [defaultCity]
   );
 
   const generateAiReport = useCallback(
@@ -601,6 +643,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         reports,
         yesterdayPrompt,
         defaultCityKey,
+        defaultCity,
         autoWeatherEnabled,
         themePreference,
         reminderRule,
@@ -617,6 +660,9 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         deleteEntry,
         dismissYesterdayPrompt,
         setDefaultCityKey,
+        setDefaultCity,
+        detectCurrentLocation,
+        findCities,
         setAutoWeatherEnabled,
         setThemePreference,
         updateReminderRule,

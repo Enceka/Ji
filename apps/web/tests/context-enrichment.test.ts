@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SqliteStore } from '@/db/sqliteStore';
+import { parseStoredCity, searchCities, serializeCity } from '@/domain/context/cities';
 import {
   ContextEnrichmentPipeline,
   mergeContextSnapshots,
@@ -193,5 +194,39 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
     const summary = mergeContextSnapshots(await store.listContextsByEntryIds([entry.id]));
     expect(summary?.temperatureC).toBe(0.5);
     expect(summary?.pm25).toBeNull();
+  });
+
+  it('supports Open-Meteo city geocoding search and custom city persistence', async () => {
+    const mockGeoFetcher: HttpFetcher = async (url) => {
+      expect(url).toContain('geocoding-api.open-meteo.com');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            results: [
+              {
+                name: '大理',
+                admin1: '云南省',
+                country: '中国',
+                latitude: 25.6065,
+                longitude: 100.2676,
+              },
+            ],
+          };
+        },
+      };
+    };
+
+    const hits = await searchCities('大理', mockGeoFetcher);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].label).toBe('大理');
+    expect(hits[0].region).toBe('云南省 · 中国');
+
+    const stored = serializeCity(hits[0]);
+    const restored = parseStoredCity(stored, null);
+    expect(restored.label).toBe('大理');
+    expect(restored.latitude).toBeCloseTo(25.6065, 3);
+    expect(restored.longitude).toBeCloseTo(100.2676, 3);
   });
 });
