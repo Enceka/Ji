@@ -11,6 +11,11 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 import kotlin.math.round
 
+data class GeocodingConfig(
+    val provider: String = "nominatim", // nominatim | open_meteo | custom
+    val customUrl: String = "",
+)
+
 data class AiClientConfig(
     val baseUrl: String = "https://api.deepseek.com/v1",
     val model: String = "deepseek-chat",
@@ -170,7 +175,7 @@ object WeatherClient {
         return out
     }
 
-    fun searchCities(query: String): List<PresetCity> {
+    fun searchCities(query: String, config: GeocodingConfig = GeocodingConfig()): List<PresetCity> {
         val q = query.trim()
         if (q.isEmpty()) return PresetCity.ALL
         val localHits = PresetCity.ALL.filter {
@@ -178,17 +183,65 @@ object WeatherClient {
         }
         return runCatching {
             val encoded = java.net.URLEncoder.encode(q, "UTF-8")
-            val resp = HttpLite.request("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=8&language=zh&format=json")
+            val url = when (config.provider) {
+                "open_meteo" -> "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=8&language=zh&format=json"
+                "custom" -> {
+                    val tpl = config.customUrl.trim()
+                    when {
+                        tpl.isEmpty() -> "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&addressdetails=1&accept-language=zh-CN&dedupe=1&limit=8"
+                        tpl.contains("{query}") -> tpl.replace("{query}", encoded)
+                        else -> "$tpl${if (tpl.contains("?")) "&" else "?"}q=$encoded"
+                    }
+                }
+                else -> "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&addressdetails=1&accept-language=zh-CN&dedupe=1&limit=8"
+            }
+            val resp = HttpLite.request(url, headers = mapOf("User-Agent" to "JiApp/2.0"))
             if (resp.status != 200) return localHits
-            val arr = JSONObject(resp.body).optJSONArray("results") ?: return localHits
+            val body = resp.body.trim()
+            if (body.startsWith("[")) {
+                val arr = JSONArray(body)
+                val rawList = (0 until arr.length()).map { arr.getJSONObject(it) }
+                val adminOnly = rawList.filter {
+                    val cls = it.optString("class")
+                    cls == "boundary" || cls == "place"
+                }
+                val pool = adminOnly.ifEmpty { rawList }
+                val seen = mutableSetOf<String>()
+                val out = mutableListOf<PresetCity>()
+                for (o in pool) {
+                    val lat = o.optString("lat").toDoubleOrNull() ?: continue
+                    val lon = o.optString("lon").toDoubleOrNull() ?: continue
+                    val displayName = o.optString("display_name")
+                    val rawName = o.optString("name").ifBlank { displayName.substringBefore(",") }.trim()
+                    if (rawName.isEmpty()) continue
+                    val label = rawName.substringBefore("/").trim()
+                    val parts = displayName.split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && it != rawName && it != label && !it.matches(Regex("^\\d{4,6}$")) }
+                    val region = parts.take(3).joinToString(" · ").takeIf { it.isNotBlank() }
+                    val dedupe = "$label|${region ?: ""}"
+                    if (!seen.add(dedupe)) continue
+                    out.add(PresetCity(
+                        key = PresetCity.customKey(lat, lon),
+                        label = label,
+                        latitude = round(lat * 10000.0) / 10000.0,
+                        longitude = round(lon * 10000.0) / 10000.0,
+                        region = region,
+                    ))
+                }
+                return out.ifEmpty { localHits }
+            }
+
+            val arr = JSONObject(body).optJSONArray("results") ?: return localHits
             val hits = (0 until arr.length()).mapNotNull { i ->
                 val o = arr.getJSONObject(i)
                 val name = o.optString("name").trim()
                 val lat = o.optDouble("latitude")
                 val lon = o.optDouble("longitude")
                 if (name.isEmpty() || lat.isNaN() || lon.isNaN()) return@mapNotNull null
-                val parts = listOf(o.optString("admin1"), o.optString("country"))
+                val parts = listOf(o.optString("admin2"), o.optString("admin1"), o.optString("country"))
                     .filter { it.isNotBlank() && it != name }
+                    .distinct()
                 PresetCity(
                     key = PresetCity.customKey(lat, lon),
                     label = name,

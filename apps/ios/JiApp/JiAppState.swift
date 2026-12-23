@@ -131,6 +131,7 @@ public final class JiAppState: ObservableObject {
     @Published public var yesterdayPrompt: YesterdayPromptState? = nil
     @Published public var defaultCityKey: String = PresetCity.defaultKey
     @Published public var defaultCity: PresetCity = PresetCity.lookup(PresetCity.defaultKey)
+    @Published public var geocodingConfig: GeocodingConfig = GeocodingConfig()
     @Published public var autoWeatherEnabled: Bool = true
     @Published public var themePreference: ThemePreference = .system
     @Published public var reminderRule: ReminderRule? = nil
@@ -174,6 +175,8 @@ public final class JiAppState: ObservableObject {
         let cityKey = (try? store.getMeta("default_city_key")) ?? PresetCity.defaultKey
         let cityJson = try? store.getMeta("default_city_json")
         let resolvedCity = PresetCity.parseStored(json: cityJson, fallbackKey: cityKey)
+        let geoProviderRaw = (try? store.getMeta("geocoding_provider")) ?? "nominatim"
+        let geoCustomUrl = (try? store.getMeta("geocoding_custom_url")) ?? ""
         let autoWeather = ((try? store.getMeta("auto_weather_enabled")) ?? "1") != "0"
         let themeRaw = (try? store.getMeta("theme_preference")) ?? "system"
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
@@ -225,6 +228,10 @@ public final class JiAppState: ObservableObject {
         self.reminderRule = primaryRule
         self.defaultCityKey = resolvedCity.key
         self.defaultCity = resolvedCity
+        self.geocodingConfig = GeocodingConfig(
+            provider: GeocodingProvider(rawValue: geoProviderRaw) ?? .nominatim,
+            customUrl: geoCustomUrl
+        )
         self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: resolvedCity.key)) ?? []
         self.autoWeatherEnabled = autoWeather
         self.themePreference = ThemePreference(rawValue: themeRaw) ?? .system
@@ -366,8 +373,14 @@ public final class JiAppState: ObservableObject {
         reload()
     }
 
-    public func searchCities(query: String) async -> [PresetCity] {
-        await weatherService.searchCities(query: query)
+    public func saveGeocodingConfig(_ config: GeocodingConfig) {
+        try? store.setMeta("geocoding_provider", value: config.provider.rawValue)
+        try? store.setMeta("geocoding_custom_url", value: config.customUrl.trimmingCharacters(in: .whitespacesAndNewlines))
+        reload()
+    }
+
+    public func searchCities(query: String, override: GeocodingConfig? = nil) async -> [PresetCity] {
+        await weatherService.searchCities(query: query, config: override ?? geocodingConfig)
     }
 
     public func detectCurrentLocation() async throws -> PresetCity {

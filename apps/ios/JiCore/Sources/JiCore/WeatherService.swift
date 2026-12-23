@@ -1,5 +1,37 @@
 import Foundation
 
+public enum GeocodingProvider: String, CaseIterable, Codable, Sendable {
+    case nominatim
+    case openMeteo = "open_meteo"
+    case custom
+
+    public var label: String {
+        switch self {
+        case .nominatim: return "OpenStreetMap"
+        case .openMeteo: return "Open-Meteo"
+        case .custom: return "自定义"
+        }
+    }
+
+    public var desc: String {
+        switch self {
+        case .nominatim: return "精准匹配国内省市区县与同名区分"
+        case .openMeteo: return "备用全球地名源"
+        case .custom: return "填写自建或第三方搜索地址"
+        }
+    }
+}
+
+public struct GeocodingConfig: Equatable, Sendable {
+    public var provider: GeocodingProvider
+    public var customUrl: String
+
+    public init(provider: GeocodingProvider = .nominatim, customUrl: String = "") {
+        self.provider = provider
+        self.customUrl = customUrl
+    }
+}
+
 public struct ResolvedLocation: Equatable, Sendable {
     public var latitude: Double
     public var longitude: Double
@@ -202,7 +234,7 @@ public final class WeatherService: @unchecked Sendable {
         )
     }
 
-    public func searchCities(query: String) async -> [PresetCity] {
+    public func searchCities(query: String, config: GeocodingConfig = GeocodingConfig()) async -> [PresetCity] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return PresetCity.all }
 
@@ -210,34 +242,96 @@ public final class WeatherService: @unchecked Sendable {
             $0.label.localizedCaseInsensitiveContains(q) || $0.key.localizedCaseInsensitiveContains(q)
         }
 
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=8&language=zh&format=json"),
-              let (data, resp) = try? await session.data(from: url),
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            return localHits
+        }
+
+        let urlStr: String
+        switch config.provider {
+        case .custom:
+            let tpl = config.customUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            if tpl.isEmpty {
+                urlStr = "https://nominatim.openstreetmap.org/search?q=\(encoded)&format=json&addressdetails=1&accept-language=zh-CN&dedupe=1&limit=8"
+            } else if tpl.contains("{query}") {
+                urlStr = tpl.replacingOccurrences(of: "{query}", with: encoded)
+            } else {
+                urlStr = "\(tpl)\(tpl.contains("?") ? "&" : "?")q=\(encoded)"
+            }
+        case .openMeteo:
+            urlStr = "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=8&language=zh&format=json"
+        case .nominatim:
+            urlStr = "https://nominatim.openstreetmap.org/search?q=\(encoded)&format=json&addressdetails=1&accept-language=zh-CN&dedupe=1&limit=8"
+        }
+
+        guard let url = URL(string: urlStr) else { return localHits }
+        var req = URLRequest(url: url)
+        req.setValue("JiApp/2.0", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, resp) = try? await session.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let results = root["results"] as? [[String: Any]]
+              let json = try? JSONSerialization.jsonObject(with: data)
         else {
             return localHits
         }
 
-        let remoteHits: [PresetCity] = results.compactMap { item in
-            guard let name = item["name"] as? String,
-                  let lat = item["latitude"] as? Double,
-                  let lon = item["longitude"] as? Double
-            else { return nil }
-            let parts = [item["admin1"] as? String, item["country"] as? String]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty && $0 != name }
-            let region = parts.isEmpty ? nil : parts.joined(separator: " · ")
-            return PresetCity(
-                key: PresetCity.customKey(latitude: lat, longitude: lon),
-                label: name,
-                latitude: (lat * 10000).rounded() / 10000,
-                longitude: (lon * 10000).rounded() / 10000,
-                region: region
-            )
+        if let arr = json as? [[String: Any]] {
+            let adminOnly = arr.filter {
+                let cls = ($0["class"] as? String) ?? ""
+                return cls == "boundary" || cls == "place"
+            }
+            let pool = adminOnly.isEmpty ? arr : adminOnly
+            var seen = Set<String>()
+            var out: [PresetCity] = []
+            for item in pool {
+                guard let latStr = item["lat"] as? String, let lat = Double(latStr),
+                      let lonStr = item["lon"] as? String, let lon = Double(lonStr)
+                else { continue }
+                let displayName = (item["display_name"] as? String) ?? ""
+                let rawName = ((item["name"] as? String) ?? displayName.components(separatedBy: ",").first ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !rawName.isEmpty else { continue }
+                let label = rawName.components(separatedBy: "/").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? rawName
+                let parts = displayName
+                    .components(separatedBy: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty && $0 != rawName && $0 != label && !($0.count >= 4 && $0.count <= 6 && $0.allSatisfy(\.isNumber)) }
+                let region = parts.isEmpty ? nil : parts.prefix(3).joined(separator: " · ")
+                let dedupe = "\(label)|\(region ?? "")"
+                if seen.contains(dedupe) { continue }
+                seen.insert(dedupe)
+                out.append(PresetCity(
+                    key: PresetCity.customKey(latitude: lat, longitude: lon),
+                    label: label,
+                    latitude: (lat * 10000).rounded() / 10000,
+                    longitude: (lon * 10000).rounded() / 10000,
+                    region: region
+                ))
+            }
+            return out.isEmpty ? localHits : out
         }
-        return remoteHits.isEmpty ? localHits : remoteHits
+
+        if let root = json as? [String: Any], let results = root["results"] as? [[String: Any]] {
+            let remoteHits: [PresetCity] = results.compactMap { item in
+                guard let name = item["name"] as? String,
+                      let lat = item["latitude"] as? Double,
+                      let lon = item["longitude"] as? Double
+                else { return nil }
+                let parts = [item["admin2"] as? String, item["admin1"] as? String, item["country"] as? String]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty && $0 != name }
+                let region = parts.isEmpty ? nil : Array(NSOrderedSet(array: parts)).compactMap { $0 as? String }.joined(separator: " · ")
+                return PresetCity(
+                    key: PresetCity.customKey(latitude: lat, longitude: lon),
+                    label: name,
+                    latitude: (lat * 10000).rounded() / 10000,
+                    longitude: (lon * 10000).rounded() / 10000,
+                    region: region
+                )
+            }
+            return remoteHits.isEmpty ? localHits : remoteHits
+        }
+
+        return localHits
     }
 
     public func syncWeatherBaseline(

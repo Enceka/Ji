@@ -196,8 +196,52 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
     expect(summary?.pm25).toBeNull();
   });
 
-  it('supports Open-Meteo city geocoding search and custom city persistence', async () => {
-    const mockGeoFetcher: HttpFetcher = async (url) => {
+  it('supports Nominatim district disambiguation, Open-Meteo fallback, and custom geocoding URLs', async () => {
+    // 1. Default Nominatim disambiguates same-name districts by administrative hierarchy
+    const mockNominatim: HttpFetcher = async (url) => {
+      expect(url).toContain('nominatim.openstreetmap.org');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return [
+            {
+              name: '朝阳区',
+              display_name: '朝阳区, 北京市, 中国',
+              lat: '39.9219',
+              lon: '116.4435',
+              class: 'boundary',
+              type: 'administrative',
+            },
+            {
+              name: '朝阳区',
+              display_name: '朝阳区, 长春市, 吉林省, 130012, 中国',
+              lat: '43.8334',
+              lon: '125.2880',
+              class: 'boundary',
+              type: 'administrative',
+            },
+            {
+              name: '朝阳站',
+              display_name: '朝阳站, 北京市, 中国',
+              lat: '39.94',
+              lon: '116.50',
+              class: 'railway',
+              type: 'station',
+            },
+          ];
+        },
+      };
+    };
+
+    const nomHits = await searchCities('朝阳区', mockNominatim);
+    expect(nomHits).toHaveLength(2);
+    expect(nomHits[0].label).toBe('朝阳区');
+    expect(nomHits[0].region).toBe('北京市 · 中国');
+    expect(nomHits[1].region).toBe('长春市 · 吉林省 · 中国');
+
+    // 2. Open-Meteo selectable provider
+    const mockOpenMeteo: HttpFetcher = async (url) => {
       expect(url).toContain('geocoding-api.open-meteo.com');
       return {
         ok: true,
@@ -218,15 +262,48 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
       };
     };
 
-    const hits = await searchCities('大理', mockGeoFetcher);
-    expect(hits).toHaveLength(1);
-    expect(hits[0].label).toBe('大理');
-    expect(hits[0].region).toBe('云南省 · 中国');
+    const omHits = await searchCities('大理', mockOpenMeteo, {
+      provider: 'open_meteo',
+      customUrl: '',
+    });
+    expect(omHits).toHaveLength(1);
+    expect(omHits[0].label).toBe('大理');
 
-    const stored = serializeCity(hits[0]);
+    // 3. Custom URL template with {query}
+    let capturedCustomUrl = '';
+    const mockCustom: HttpFetcher = async (url) => {
+      capturedCustomUrl = url;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return [
+            {
+              name: '浦东新区',
+              display_name: '浦东新区, 上海市, 中国',
+              lat: '31.2215',
+              lon: '121.5444',
+              class: 'boundary',
+            },
+          ];
+        },
+      };
+    };
+
+    const customHits = await searchCities('浦东新区', mockCustom, {
+      provider: 'custom',
+      customUrl: 'https://geo.example.com/find?kw={query}',
+    });
+    expect(capturedCustomUrl).toBe(
+      `https://geo.example.com/find?kw=${encodeURIComponent('浦东新区')}`
+    );
+    expect(customHits[0].label).toBe('浦东新区');
+    expect(customHits[0].region).toBe('上海市 · 中国');
+
+    const stored = serializeCity(customHits[0]);
     const restored = parseStoredCity(stored, null);
-    expect(restored.label).toBe('大理');
-    expect(restored.latitude).toBeCloseTo(25.6065, 3);
-    expect(restored.longitude).toBeCloseTo(100.2676, 3);
+    expect(restored.label).toBe('浦东新区');
+    expect(restored.region).toBe('上海市 · 中国');
+    expect(restored.latitude).toBeCloseTo(31.2215, 3);
   });
 });

@@ -17,7 +17,7 @@ Status: implemented
    - `OpenMeteoAirQualityProvider` 并行拉取 `pm2_5` 与 `us_aqi`，单字段缺失或空气质量端点异常时不影响天气快照落盘。
 3. **三合一城市与定位解析（自动定位 / 任意城市搜索 / 快捷选择）**：
    - **自动定位**：iOS 使用原生 `CoreLocation` + `CLGeocoder`，Android 使用原生 `LocationManager`（`ACCESS_COARSE_LOCATION`，免 Google Play 服务）+ `Geocoder`，Web 使用浏览器 `navigator.geolocation` + 反向地理编码；在设置页支持一键「自动定位」并落盘为当前常用城市坐标。
-   - **任意城市搜索**：三端统一调用免 Key、支持中文的 Open-Meteo Geocoding API（`geocoding-api.open-meteo.com/v1/search?language=zh`）搜索全国区县及全球任意城市，离线时自动回退至内置 20 个常用城市模糊匹配。
+   - **可配置城市/区县搜索源**：三端默认使用 OpenStreetMap Nominatim 行政区划过滤源（`class=boundary|place`，`accept-language=zh-CN`，精确支持省市区县及同名区县层级区分），并在「设置 → 天气与定位」二级页支持用户切换 `OpenStreetMap` / `Open-Meteo` 或配置自定义搜索接口（支持 `{query}` 模板，持久化于 `sync_metadata.geocoding_provider` 与 `geocoding_custom_url`），离线时自动回退至内置 20 个常用城市模糊匹配。
    - **持久化与单次覆盖**：选定或定位后的城市对象持久化在 `sync_metadata.default_city_json`（并同步 `default_city_key` 兼容每日天气基线缓存）；记录与补记弹窗仍支持单条事件临时切换发生城市。
 4. **断网容错与重试**：全部 Provider 失败时保持 `enrichmentStatus = 'pending'`，应用启动时自动调用 `processPendingQueue` 补拉，同时支持在记录卡片点击「补充天气」手动触发重试。
 

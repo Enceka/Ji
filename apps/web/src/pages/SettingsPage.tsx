@@ -1,8 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TopicManageModal } from '@/components/Modals';
 import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
-import { PRESET_CITIES, type PresetCity } from '@/domain/context/cities';
+import {
+  PRESET_CITIES,
+  type GeocodingProvider,
+  type PresetCity,
+} from '@/domain/context/cities';
 import { useWebApp, type ThemePreference } from '@/state/WebAppContext';
+
+type SettingsSubPage = 'root' | 'record' | 'location' | 'ai' | 'sync';
 
 function downloadBlob(filename: string, text: string, mime: string) {
   const blob = new Blob([text], { type: mime });
@@ -20,10 +26,18 @@ const REMINDER_OPTIONS = [
   { enabled: false, strategy: 'next_day_morning' as const, time: '09:30', label: '已关闭' },
 ];
 
+const GEOCODING_OPTIONS: Array<{ key: GeocodingProvider; label: string; desc: string }> = [
+  { key: 'nominatim', label: 'OpenStreetMap', desc: '精准匹配国内省市区县与同名区分' },
+  { key: 'open_meteo', label: 'Open-Meteo', desc: '备用全球地名源' },
+  { key: 'custom', label: '自定义', desc: '填写自建或第三方搜索地址' },
+];
+
 export function SettingsPage() {
   const {
+    topics,
     allTopics,
     defaultCity,
+    geocodingConfig,
     autoWeatherEnabled,
     themePreference,
     reminderRule,
@@ -34,6 +48,7 @@ export function SettingsPage() {
     createTopic,
     updateTopic,
     setDefaultCity,
+    saveGeocodingConfig,
     detectCurrentLocation,
     findCities,
     setAutoWeatherEnabled,
@@ -50,12 +65,16 @@ export function SettingsPage() {
   } = useWebApp();
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [subPage, setSubPage] = useState<SettingsSubPage>('root');
   const [manageOpen, setManageOpen] = useState(false);
-  const [cityOpen, setCityOpen] = useState(false);
+
   const [cityQuery, setCityQuery] = useState('');
   const [cityResults, setCityResults] = useState<PresetCity[]>([]);
   const [searchingCity, setSearchingCity] = useState(false);
   const [locating, setLocating] = useState(false);
+
+  const [geoProvider, setGeoProvider] = useState<GeocodingProvider>(geocodingConfig.provider);
+  const [geoCustomUrl, setGeoCustomUrl] = useState(geocodingConfig.customUrl);
 
   const [baseUrl, setBaseUrl] = useState(aiConfig.baseUrl);
   const [model, setModel] = useState(aiConfig.model);
@@ -68,6 +87,11 @@ export function SettingsPage() {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setGeoProvider(geocodingConfig.provider);
+    setGeoCustomUrl(geocodingConfig.customUrl);
+  }, [geocodingConfig]);
 
   useEffect(() => {
     setBaseUrl(aiConfig.baseUrl);
@@ -100,12 +124,20 @@ export function SettingsPage() {
 
   const handleExportJson = async () => {
     const env = await exportBackupEnvelope();
-    downloadBlob(`ji-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(env, null, 2), 'application/json;charset=utf-8');
+    downloadBlob(
+      `ji-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(env, null, 2),
+      'application/json;charset=utf-8'
+    );
     setNotice('已导出数据备份');
   };
 
   const handleExportCsv = () => {
-    downloadBlob(`ji-entries-${new Date().toISOString().slice(0, 10)}.csv`, exportCsvText(), 'text/csv;charset=utf-8');
+    downloadBlob(
+      `ji-entries-${new Date().toISOString().slice(0, 10)}.csv`,
+      exportCsvText(),
+      'text/csv;charset=utf-8'
+    );
     setNotice('已导出表格文件');
   };
 
@@ -122,382 +154,547 @@ export function SettingsPage() {
     }
   };
 
+  const runCitySearch = async () => {
+    if (!cityQuery.trim()) return;
+    setSearchingCity(true);
+    setNotice(null);
+    try {
+      const res = await findCities(cityQuery, { provider: geoProvider, customUrl: geoCustomUrl });
+      setCityResults(res);
+      if (res.length === 0) setNotice('未找到匹配地名，可尝试包含省市名称或切换搜索源');
+    } finally {
+      setSearchingCity(false);
+    }
+  };
+
   const currentAi = { baseUrl, model, apiKey };
-  const currentDav = { endpointUrl: davUrl, username: davUser, password: davPass, passphrase: davPhrase };
+  const currentDav = {
+    endpointUrl: davUrl,
+    username: davUser,
+    password: davPass,
+    passphrase: davPhrase,
+  };
+
+  const openSubPage = (next: SettingsSubPage) => {
+    setNotice(null);
+    setSubPage(next);
+  };
+
+  const subPageTitles: Record<Exclude<SettingsSubPage, 'root'>, string> = {
+    record: '记录与提醒',
+    location: '天气与定位',
+    ai: 'AI 分析',
+    sync: '数据与同步',
+  };
+
+  const syncSummary = webdavConfig.endpointUrl
+    ? lastSyncAt
+      ? '已同步'
+      : '已配置'
+    : '未配置';
 
   return (
     <div className="page-inner">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">设置</h1>
-        </div>
-      </div>
-
-      {notice && <div className="notice">{notice}</div>}
-
-      <div className="card">
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">外观</div>
-          </div>
-          <div className="seg">
-            {(
-              [
-                ['system', '跟随'],
-                ['light', '浅色'],
-                ['dark', '深色'],
-              ] as Array<[ThemePreference, string]>
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                className={themePreference === k ? 'active' : ''}
-                onClick={() => void setThemePreference(k)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">常用事件</div>
-            <div className="setting-desc">编辑名称、程度档位与常用标签</div>
-          </div>
-          <button className="btn-ghost" onClick={() => setManageOpen(true)}>
-            管理
-          </button>
-        </div>
-
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">补记提醒</div>
-            <div className="setting-desc">漏记时温和提醒</div>
-          </div>
-          <button className="btn-ghost" onClick={() => void cycleReminder()}>
-            {REMINDER_OPTIONS[reminderIndex].label}
-          </button>
-        </div>
-
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">自动记录天气</div>
-            <div className="setting-desc">记录后后台补充温湿度与空气质量</div>
-          </div>
-          <button
-            className={autoWeatherEnabled ? 'btn-primary' : 'btn-ghost'}
-            onClick={() => void setAutoWeatherEnabled(!autoWeatherEnabled)}
-          >
-            {autoWeatherEnabled ? '已开启' : '已关闭'}
-          </button>
-        </div>
-
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">常用城市</div>
-            <div className="setting-desc">支持自动定位、搜索任意城市或快选</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button
-              className="btn-ghost"
-              disabled={locating}
-              onClick={async () => {
-                setLocating(true);
-                setNotice(null);
-                try {
-                  const loc = await detectCurrentLocation();
-                  setNotice(`已定位到：${loc.label}`);
-                  setCityOpen(false);
-                } catch (e) {
-                  setNotice(e instanceof Error ? e.message : '定位失败');
-                } finally {
-                  setLocating(false);
-                }
-              }}
-            >
-              {locating ? '定位中…' : '自动定位'}
-            </button>
-            <button className="btn-ghost" onClick={() => setCityOpen((v) => !v)}>
-              {defaultCity.label} ▾
-            </button>
-          </div>
-        </div>
-
-        {cityOpen && (
-          <div style={{ paddingTop: 10 }}>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-              <input
-                className="input"
-                value={cityQuery}
-                onChange={(e) => setCityQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && cityQuery.trim()) {
-                    setSearchingCity(true);
-                    void findCities(cityQuery).then((res) => {
-                      setCityResults(res);
-                      setSearchingCity(false);
-                    });
-                  }
-                }}
-                placeholder="输入任意城市名搜索，如厦门、大理、东京…"
-              />
-              <button
-                className="btn-primary"
-                disabled={searchingCity || !cityQuery.trim()}
-                onClick={async () => {
-                  setSearchingCity(true);
-                  try {
-                    const res = await findCities(cityQuery);
-                    setCityResults(res);
-                    if (res.length === 0) setNotice('未找到匹配城市，请换个名称试试');
-                  } finally {
-                    setSearchingCity(false);
-                  }
-                }}
-              >
-                {searchingCity ? '搜索中…' : '搜索'}
-              </button>
+      {subPage === 'root' ? (
+        <>
+          <div className="page-header">
+            <div>
+              <h1 className="page-title">设置</h1>
             </div>
+          </div>
 
-            {cityResults.length > 0 && (
-              <div className="chip-row" style={{ marginBottom: 10 }}>
-                {cityResults.map((c) => (
+          <div className="card">
+            <div className="setting-row">
+              <div className="setting-info">
+                <div className="setting-title">外观</div>
+              </div>
+              <div className="seg">
+                {(
+                  [
+                    ['system', '跟随'],
+                    ['light', '浅色'],
+                    ['dark', '深色'],
+                  ] as Array<[ThemePreference, string]>
+                ).map(([k, label]) => (
                   <button
-                    key={`${c.key}-${c.label}`}
-                    className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
-                    onClick={() => {
-                      void setDefaultCity(c);
-                      setNotice(`已切换常用城市为：${c.label}`);
-                      setCityOpen(false);
-                    }}
+                    key={k}
+                    className={themePreference === k ? 'active' : ''}
+                    onClick={() => void setThemePreference(k)}
                   >
-                    {c.label}
-                    {c.region ? ` · ${c.region}` : ''}
+                    {label}
                   </button>
                 ))}
               </div>
-            )}
+            </div>
+          </div>
 
-            <div className="chip-row">
-              {PRESET_CITIES.map((c) => (
+          <div className="card" style={{ padding: '4px 16px' }}>
+            <button className="nav-row" onClick={() => openSubPage('record')}>
+              <div className="setting-info">
+                <div className="setting-title">记录与提醒</div>
+                <div className="setting-desc">常用事件与补记提醒</div>
+              </div>
+              <span className="nav-meta">
+                {topics.length} 项 · {REMINDER_OPTIONS[reminderIndex].label}
+              </span>
+              <span className="nav-chevron">›</span>
+            </button>
+
+            <button className="nav-row" onClick={() => openSubPage('location')}>
+              <div className="setting-info">
+                <div className="setting-title">天气与定位</div>
+                <div className="setting-desc">常用城市、自动定位与搜索源</div>
+              </div>
+              <span className="nav-meta">
+                {autoWeatherEnabled ? defaultCity.label : '已关闭'}
+              </span>
+              <span className="nav-chevron">›</span>
+            </button>
+
+            <button className="nav-row" onClick={() => openSubPage('ai')}>
+              <div className="setting-info">
+                <div className="setting-title">AI 分析</div>
+                <div className="setting-desc">模型接口与密钥</div>
+              </div>
+              <span className="nav-meta">{aiConfig.model || '未配置'}</span>
+              <span className="nav-chevron">›</span>
+            </button>
+
+            <button className="nav-row" onClick={() => openSubPage('sync')}>
+              <div className="setting-info">
+                <div className="setting-title">数据与同步</div>
+                <div className="setting-desc">备份导出与云同步</div>
+              </div>
+              <span className="nav-meta">{syncSummary}</span>
+              <span className="nav-chevron">›</span>
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="subpage-header">
+            <button className="btn-ghost" onClick={() => openSubPage('root')}>
+              ‹ 设置
+            </button>
+            <h1 className="subpage-title">{subPageTitles[subPage]}</h1>
+          </div>
+
+          {notice && <div className="notice">{notice}</div>}
+
+          {subPage === 'record' && (
+            <div className="card">
+              <div className="setting-row">
+                <div className="setting-info">
+                  <div className="setting-title">常用事件</div>
+                  <div className="setting-desc">编辑名称、程度档位与常用标签</div>
+                </div>
+                <button className="btn-ghost" onClick={() => setManageOpen(true)}>
+                  管理
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div className="setting-info">
+                  <div className="setting-title">补记提醒</div>
+                  <div className="setting-desc">漏记时温和提醒</div>
+                </div>
+                <button className="btn-ghost" onClick={() => void cycleReminder()}>
+                  {REMINDER_OPTIONS[reminderIndex].label}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {subPage === 'location' && (
+            <>
+              <div className="card">
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <div className="setting-title">自动记录天气</div>
+                    <div className="setting-desc">记录后后台补充温湿度与空气质量</div>
+                  </div>
+                  <button
+                    className={autoWeatherEnabled ? 'btn-primary' : 'btn-ghost'}
+                    onClick={() => void setAutoWeatherEnabled(!autoWeatherEnabled)}
+                  >
+                    {autoWeatherEnabled ? '已开启' : '已关闭'}
+                  </button>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <div className="setting-title">当前城市：{defaultCity.label}</div>
+                    <div className="setting-desc">
+                      {defaultCity.region
+                        ? defaultCity.region
+                        : `${defaultCity.latitude.toFixed(2)}, ${defaultCity.longitude.toFixed(2)}`}
+                    </div>
+                  </div>
+                  <button
+                    className="btn-ghost"
+                    disabled={locating}
+                    onClick={async () => {
+                      setLocating(true);
+                      setNotice(null);
+                      try {
+                        const loc = await detectCurrentLocation();
+                        setNotice(`已定位到：${loc.label}`);
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '定位失败');
+                      } finally {
+                        setLocating(false);
+                      }
+                    }}
+                  >
+                    {locating ? '定位中…' : '自动定位'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="field">
+                  <label>搜索城市或区县</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      value={cityQuery}
+                      onChange={(e) => setCityQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void runCitySearch();
+                      }}
+                      placeholder="输入城市或区县名称"
+                    />
+                    <button
+                      className="btn-primary"
+                      disabled={searchingCity || !cityQuery.trim()}
+                      onClick={() => void runCitySearch()}
+                    >
+                      {searchingCity ? '搜索中…' : '搜索'}
+                    </button>
+                  </div>
+                </div>
+
+                {cityResults.length > 0 && (
+                  <div style={{ marginBottom: 12 }}>
+                    <div className="setting-desc" style={{ marginBottom: 6 }}>
+                      搜索结果
+                    </div>
+                    <div className="chip-row">
+                      {cityResults.map((c) => (
+                        <button
+                          key={`${c.key}-${c.label}-${c.region ?? ''}`}
+                          className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
+                          onClick={() => {
+                            void setDefaultCity(c);
+                            setNotice(`已切换为：${c.label}${c.region ? `（${c.region}）` : ''}`);
+                          }}
+                        >
+                          {c.label}
+                          {c.region ? ` · ${c.region}` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="setting-desc" style={{ marginBottom: 6 }}>
+                  常用快选
+                </div>
+                <div className="chip-row">
+                  {PRESET_CITIES.map((c) => (
+                    <button
+                      key={c.key}
+                      className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
+                      onClick={() => {
+                        void setDefaultCity(c);
+                        setNotice(`已切换为：${c.label}`);
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <strong style={{ display: 'block', marginBottom: 8, fontSize: 14 }}>城市搜索源</strong>
+                <div className="chip-row" style={{ marginBottom: 10 }}>
+                  {GEOCODING_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.key}
+                      className={`chip ${geoProvider === opt.key ? 'active' : ''}`}
+                      onClick={() => {
+                        setGeoProvider(opt.key);
+                        if (opt.key !== 'custom') {
+                          void saveGeocodingConfig({ provider: opt.key, customUrl: geoCustomUrl });
+                          setNotice(`搜索源已切换为：${opt.label}`);
+                        }
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="setting-desc" style={{ marginBottom: geoProvider === 'custom' ? 10 : 0 }}>
+                  {GEOCODING_OPTIONS.find((x) => x.key === geoProvider)?.desc}
+                </div>
+
+                {geoProvider === 'custom' && (
+                  <>
+                    <div className="field">
+                      <label>自定义搜索地址（用 {'{query}'} 代表关键词）</label>
+                      <input
+                        className="input"
+                        value={geoCustomUrl}
+                        onChange={(e) => setGeoCustomUrl(e.target.value)}
+                        placeholder="https://example.com/geocode?q={query}"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button
+                        className="btn-primary"
+                        onClick={async () => {
+                          await saveGeocodingConfig({
+                            provider: 'custom',
+                            customUrl: geoCustomUrl,
+                          });
+                          setNotice('已保存自定义搜索源');
+                        }}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+
+          {subPage === 'ai' && (
+            <div className="card">
+              <div className="entry-top" style={{ marginBottom: 10 }}>
+                <strong>服务商预设</strong>
+                <div className="chip-row">
+                  {AI_PROVIDER_PRESETS.map((p) => (
+                    <button
+                      key={p.key}
+                      className={`chip ${baseUrl === p.baseUrl ? 'active' : ''}`}
+                      onClick={() => {
+                        setBaseUrl(p.baseUrl);
+                        setModel(p.model);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field">
+                <label>接口地址</label>
+                <input
+                  className="input"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="two-col">
+                <div className="field">
+                  <label>模型名称</label>
+                  <input
+                    className="input"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>API 密钥</label>
+                  <input
+                    type="password"
+                    className="input"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder="本地模型可留空"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button
-                  key={c.key}
-                  className={`chip ${defaultCity.key === c.key ? 'active' : ''}`}
-                  onClick={() => {
-                    void setDefaultCity(c);
-                    setNotice(`已切换常用城市为：${c.label}`);
-                    setCityOpen(false);
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await testAiConnection(currentAi);
+                      setNotice('模型连接正常');
+                    } catch (e) {
+                      setNotice(e instanceof Error ? e.message : '连接失败');
+                    } finally {
+                      setBusy(false);
+                    }
                   }}
                 >
-                  {c.label}
+                  测试连接
                 </button>
-              ))}
+                <button
+                  className="btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    await saveAiConfig(currentAi);
+                    setNotice('已保存模型配置');
+                  }}
+                >
+                  保存
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
 
-      <div className="card">
-        <div className="entry-top" style={{ marginBottom: 10 }}>
-          <strong>AI 分析</strong>
-          <div className="chip-row">
-            {AI_PROVIDER_PRESETS.map((p) => (
-              <button
-                key={p.key}
-                className={`chip ${baseUrl === p.baseUrl ? 'active' : ''}`}
-                onClick={() => {
-                  setBaseUrl(p.baseUrl);
-                  setModel(p.model);
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
+          {subPage === 'sync' && (
+            <>
+              <div className="card">
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <div className="setting-title">数据备份</div>
+                    <div className="setting-desc">支持完整备份或合并恢复</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button className="btn-ghost" onClick={() => void handleExportJson()}>
+                      导出 JSON
+                    </button>
+                    <button className="btn-ghost" onClick={() => fileRef.current?.click()}>
+                      导入合并
+                    </button>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="application/json,.json"
+                      style={{ display: 'none' }}
+                      onChange={(e) => void handleImportFile(e)}
+                    />
+                  </div>
+                </div>
 
-        <div className="field">
-          <label>接口地址</label>
-          <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-        </div>
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <div className="setting-title">表格导出</div>
+                    <div className="setting-desc">导出日期、程度、标签与天气明细</div>
+                  </div>
+                  <button className="btn-ghost" onClick={handleExportCsv}>
+                    导出 CSV
+                  </button>
+                </div>
+              </div>
 
-        <div className="two-col">
-          <div className="field">
-            <label>模型名称</label>
-            <input className="input" value={model} onChange={(e) => setModel(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>API 密钥</label>
-            <input
-              type="password"
-              className="input"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="本地模型可留空"
-            />
-          </div>
-        </div>
+              <div className="card">
+                <div className="entry-top" style={{ marginBottom: 10 }}>
+                  <strong>WebDAV 云同步</strong>
+                  {lastSyncAt && (
+                    <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+                      上次同步{' '}
+                      {new Date(lastSyncAt).toLocaleString('zh-CN', {
+                        month: 'numeric',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  )}
+                </div>
 
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button
-            className="btn-ghost"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await testAiConnection(currentAi);
-                setNotice('模型连接正常');
-              } catch (e) {
-                setNotice(e instanceof Error ? e.message : '连接失败');
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            测试连接
-          </button>
-          <button
-            className="btn-primary"
-            disabled={busy}
-            onClick={async () => {
-              await saveAiConfig(currentAi);
-              setNotice('已保存模型配置');
-            }}
-          >
-            保存
-          </button>
-        </div>
-      </div>
+                <div className="field">
+                  <label>同步地址</label>
+                  <input
+                    className="input"
+                    value={davUrl}
+                    onChange={(e) => setDavUrl(e.target.value)}
+                    placeholder="https://dav.example.com/ji/sync.json"
+                  />
+                </div>
 
-      <div className="card">
-        <strong style={{ display: 'block', marginBottom: 8 }}>数据与同步</strong>
+                <div className="two-col">
+                  <div className="field">
+                    <label>账号</label>
+                    <input
+                      className="input"
+                      value={davUser}
+                      onChange={(e) => setDavUser(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>应用密码</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={davPass}
+                      onChange={(e) => setDavPass(e.target.value)}
+                    />
+                  </div>
+                </div>
 
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">数据备份</div>
-            <div className="setting-desc">支持完整备份或合并恢复</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button className="btn-ghost" onClick={() => void handleExportJson()}>
-              导出 JSON
-            </button>
-            <button className="btn-ghost" onClick={() => fileRef.current?.click()}>
-              导入合并
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="application/json,.json"
-              style={{ display: 'none' }}
-              onChange={(e) => void handleImportFile(e)}
-            />
-          </div>
-        </div>
+                <div className="field">
+                  <label>加密口令（选填，填写后自动端到端加密）</label>
+                  <input
+                    type="password"
+                    className="input"
+                    value={davPhrase}
+                    onChange={(e) => setDavPhrase(e.target.value)}
+                    placeholder="多端保持一致即可"
+                  />
+                </div>
 
-        <div className="setting-row">
-          <div className="setting-info">
-            <div className="setting-title">表格导出</div>
-            <div className="setting-desc">导出日期、程度、标签与天气明细</div>
-          </div>
-          <button className="btn-ghost" onClick={handleExportCsv}>
-            导出 CSV
-          </button>
-        </div>
-
-        <div style={{ paddingTop: 12 }}>
-          <div className="entry-top" style={{ marginBottom: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>WebDAV 云同步</span>
-            {lastSyncAt && (
-              <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
-                上次同步 {new Date(lastSyncAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-              </span>
-            )}
-          </div>
-
-          <div className="field">
-            <label>同步地址</label>
-            <input
-              className="input"
-              value={davUrl}
-              onChange={(e) => setDavUrl(e.target.value)}
-              placeholder="https://dav.example.com/ji/sync.json"
-            />
-          </div>
-
-          <div className="two-col">
-            <div className="field">
-              <label>账号</label>
-              <input className="input" value={davUser} onChange={(e) => setDavUser(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>应用密码</label>
-              <input
-                type="password"
-                className="input"
-                value={davPass}
-                onChange={(e) => setDavPass(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label>加密口令（选填，填写后自动端到端加密）</label>
-            <input
-              type="password"
-              className="input"
-              value={davPhrase}
-              onChange={(e) => setDavPhrase(e.target.value)}
-              placeholder="多端保持一致即可"
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <button
-              className="btn-ghost"
-              disabled={busy || syncing}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await testWebDavConnection(currentDav);
-                  setNotice('同步地址连接正常');
-                } catch (e) {
-                  setNotice(e instanceof Error ? e.message : '连接失败');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              测试连接
-            </button>
-            <button
-              className="btn-ghost"
-              disabled={busy || syncing}
-              onClick={async () => {
-                await saveWebDavConfig(currentDav);
-                setNotice('已保存同步配置');
-              }}
-            >
-              保存
-            </button>
-            <button
-              className="btn-primary"
-              disabled={busy || syncing}
-              onClick={async () => {
-                setNotice(null);
-                try {
-                  await saveWebDavConfig(currentDav);
-                  const res = await syncNow(currentDav);
-                  setNotice(`同步完成：合入 ${res.merged.entriesMerged} 条记录`);
-                } catch (e) {
-                  setNotice(e instanceof Error ? e.message : '同步失败');
-                }
-              }}
-            >
-              {syncing ? '同步中…' : '立即同步'}
-            </button>
-          </div>
-        </div>
-      </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-ghost"
+                    disabled={busy || syncing}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await testWebDavConnection(currentDav);
+                        setNotice('同步地址连接正常');
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '连接失败');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    测试连接
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    disabled={busy || syncing}
+                    onClick={async () => {
+                      await saveWebDavConfig(currentDav);
+                      setNotice('已保存同步配置');
+                    }}
+                  >
+                    保存
+                  </button>
+                  <button
+                    className="btn-primary"
+                    disabled={busy || syncing}
+                    onClick={async () => {
+                      setNotice(null);
+                      try {
+                        await saveWebDavConfig(currentDav);
+                        const res = await syncNow(currentDav);
+                        setNotice(`同步完成：合入 ${res.merged.entriesMerged} 条记录`);
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '同步失败');
+                      }
+                    }}
+                  >
+                    {syncing ? '同步中…' : '立即同步'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
 
       <TopicManageModal
         visible={manageOpen}

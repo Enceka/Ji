@@ -2,6 +2,7 @@ package app.ji.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             JiTheme(controller.themePref) { palette ->
                 var tab by remember { mutableStateOf(0) }
+                BackHandler(enabled = tab != 0) {
+                    tab = 0
+                }
                 val tabs = listOf(
                     "记录" to "✦",
                     "回顾" to "◫",

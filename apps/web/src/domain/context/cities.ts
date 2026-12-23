@@ -1,5 +1,17 @@
 import type { HttpFetcher } from './types';
 
+export type GeocodingProvider = 'nominatim' | 'open_meteo' | 'custom';
+
+export interface GeocodingConfig {
+  provider: GeocodingProvider;
+  customUrl: string;
+}
+
+export const DEFAULT_GEOCODING_CONFIG: GeocodingConfig = {
+  provider: 'nominatim',
+  customUrl: '',
+};
+
 export interface PresetCity {
   key: string;
   label: string;
@@ -33,6 +45,7 @@ export const PRESET_CITIES: readonly PresetCity[] = [
 
 export const DEFAULT_CITY_KEY = 'beijing';
 
+export const NOMINATIM_SEARCH_BASE = 'https://nominatim.openstreetmap.org/search';
 export const OPEN_METEO_GEOCODING_BASE = 'https://geocoding-api.open-meteo.com/v1/search';
 
 export function getPresetCity(key?: string | null): PresetCity {
@@ -82,10 +95,26 @@ export function parseStoredCity(rawJson?: string | null, fallbackKey?: string | 
   return getPresetCity(fallbackKey);
 }
 
-interface GeocodingApiPayload {
+interface NominatimItem {
+  name?: string;
+  display_name?: string;
+  lat?: string;
+  lon?: string;
+  class?: string;
+  type?: string;
+  address?: {
+    city?: string;
+    county?: string;
+    state?: string;
+    country?: string;
+  };
+}
+
+interface OpenMeteoGeoPayload {
   results?: Array<{
     name?: string;
     admin1?: string;
+    admin2?: string;
     country?: string;
     latitude?: number;
     longitude?: number;
@@ -94,13 +123,82 @@ interface GeocodingApiPayload {
 
 const defaultFetcher: HttpFetcher = (url) => fetch(url);
 
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+function parseNominatimResults(payload: unknown): PresetCity[] {
+  if (!Array.isArray(payload)) return [];
+  const items = payload as NominatimItem[];
+  const adminOnly = items.filter((x) => x.class === 'boundary' || x.class === 'place');
+  const pool = adminOnly.length > 0 ? adminOnly : items;
+  const seen = new Set<string>();
+  const out: PresetCity[] = [];
+
+  for (const item of pool) {
+    const lat = Number(item.lat);
+    const lon = Number(item.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const rawName = (item.name || item.display_name?.split(',')[0] || '').trim();
+    if (!rawName) continue;
+    const label = rawName.split('/')[0].trim();
+
+    // Extract clean administrative region hierarchy from display_name (excluding postcode & duplicate name)
+    const displayParts = (item.display_name ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== rawName && s !== label && !/^\d{4,6}$/.test(s));
+    const region = displayParts.slice(0, 3).join(' · ') || undefined;
+    const dedupeKey = `${label}|${region ?? ''}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    out.push({
+      key: buildCustomCityKey(lat, lon),
+      label,
+      latitude: round4(lat),
+      longitude: round4(lon),
+      region,
+    });
+  }
+  return out;
+}
+
+function parseOpenMeteoResults(payload: unknown): PresetCity[] {
+  const data = payload as OpenMeteoGeoPayload;
+  const out: PresetCity[] = [];
+  for (const item of data?.results ?? []) {
+    if (
+      typeof item.name !== 'string' ||
+      typeof item.latitude !== 'number' ||
+      typeof item.longitude !== 'number'
+    ) {
+      continue;
+    }
+    const regionParts = [item.admin2, item.admin1, item.country].filter(
+      (x): x is string => typeof x === 'string' && x.length > 0 && x !== item.name
+    );
+    out.push({
+      key: buildCustomCityKey(item.latitude, item.longitude),
+      label: item.name,
+      latitude: round4(item.latitude),
+      longitude: round4(item.longitude),
+      region: Array.from(new Set(regionParts)).join(' · ') || undefined,
+    });
+  }
+  return out;
+}
+
 /**
- * 免费全球城市搜索（Open-Meteo Geocoding API，无需 API Key，支持中文地名与拼音）；
- * 离线或接口不可达时自动回退到本地内置城市模糊匹配。
+ * 可配置城市/区县地理编码搜索：
+ * - nominatim（默认）：OpenStreetMap Nominatim 行政区划精准匹配，支持省市区县与同名层级区分；
+ * - open_meteo：Open-Meteo Geocoding；
+ * - custom：用户自定义地理编码接口（支持 {query} 占位符，兼容 Nominatim 数组或 Open-Meteo results 格式）。
  */
 export async function searchCities(
   query: string,
-  fetcher: HttpFetcher = defaultFetcher
+  fetcher: HttpFetcher = defaultFetcher,
+  config: GeocodingConfig = DEFAULT_GEOCODING_CONFIG
 ): Promise<PresetCity[]> {
   const q = query.trim();
   if (!q) return [...PRESET_CITIES];
@@ -110,32 +208,27 @@ export async function searchCities(
   );
 
   try {
-    const url = `${OPEN_METEO_GEOCODING_BASE}?name=${encodeURIComponent(q)}&count=8&language=zh&format=json`;
+    let url: string;
+    if (config.provider === 'custom' && config.customUrl.trim()) {
+      const tpl = config.customUrl.trim();
+      url = tpl.includes('{query}')
+        ? tpl.replace(/\{query\}/g, encodeURIComponent(q))
+        : `${tpl}${tpl.includes('?') ? '&' : '?'}q=${encodeURIComponent(q)}`;
+    } else if (config.provider === 'open_meteo') {
+      url = `${OPEN_METEO_GEOCODING_BASE}?name=${encodeURIComponent(q)}&count=8&language=zh&format=json`;
+    } else {
+      url = `${NOMINATIM_SEARCH_BASE}?q=${encodeURIComponent(q)}&format=json&addressdetails=1&accept-language=zh-CN&dedupe=1&limit=8`;
+    }
+
     const res = await fetcher(url);
     if (!res.ok) return localHits;
-    const payload = (await res.json()) as GeocodingApiPayload;
-    const remoteHits: PresetCity[] = [];
-    for (const item of payload.results ?? []) {
-      if (
-        typeof item.name !== 'string' ||
-        typeof item.latitude !== 'number' ||
-        typeof item.longitude !== 'number'
-      ) {
-        continue;
-      }
-      const regionParts = [item.admin1, item.country].filter(
-        (x): x is string => typeof x === 'string' && x.length > 0 && x !== item.name
-      );
-      remoteHits.push({
-        key: buildCustomCityKey(item.latitude, item.longitude),
-        label: item.name,
-        latitude: Math.round(item.latitude * 10000) / 10000,
-        longitude: Math.round(item.longitude * 10000) / 10000,
-        region: regionParts.join(' · ') || undefined,
-      });
-    }
-    if (remoteHits.length > 0) return remoteHits;
-    return localHits;
+    const payload = await res.json();
+
+    const parsed = Array.isArray(payload)
+      ? parseNominatimResults(payload)
+      : parseOpenMeteoResults(payload);
+
+    return parsed.length > 0 ? parsed : localHits;
   } catch {
     return localHits;
   }

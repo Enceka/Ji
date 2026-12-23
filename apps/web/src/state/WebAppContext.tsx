@@ -20,10 +20,13 @@ import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { WeatherBaselineService } from '@/domain/context/baselineService';
 import {
   DEFAULT_CITY_KEY,
+  DEFAULT_GEOCODING_CONFIG,
   getPresetCity,
   parseStoredCity,
   searchCities,
   serializeCity,
+  type GeocodingConfig,
+  type GeocodingProvider,
   type PresetCity,
 } from '@/domain/context/cities';
 import { ContextEnrichmentPipeline } from '@/domain/context/enrichmentPipeline';
@@ -118,6 +121,7 @@ interface WebAppContextValue {
   yesterdayPrompt: YesterdayPrompt | null;
   defaultCityKey: string;
   defaultCity: PresetCity;
+  geocodingConfig: GeocodingConfig;
   autoWeatherEnabled: boolean;
   themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
@@ -140,8 +144,9 @@ interface WebAppContextValue {
   dismissYesterdayPrompt: () => Promise<void>;
   setDefaultCityKey: (cityKey: string) => Promise<void>;
   setDefaultCity: (city: PresetCity) => Promise<void>;
+  saveGeocodingConfig: (next: GeocodingConfig) => Promise<void>;
   detectCurrentLocation: () => Promise<PresetCity>;
-  findCities: (query: string) => Promise<PresetCity[]>;
+  findCities: (query: string, override?: GeocodingConfig) => Promise<PresetCity[]>;
   setAutoWeatherEnabled: (enabled: boolean) => Promise<void>;
   setThemePreference: (pref: ThemePreference) => Promise<void>;
   updateReminderRule: (
@@ -187,6 +192,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [yesterdayPrompt, setYesterdayPrompt] = useState<YesterdayPrompt | null>(null);
   const [defaultCityKey, setDefaultCityKeyState] = useState<string>(DEFAULT_CITY_KEY);
   const [defaultCity, setDefaultCityState] = useState<PresetCity>(getPresetCity(DEFAULT_CITY_KEY));
+  const [geocodingConfig, setGeocodingConfigState] = useState<GeocodingConfig>(DEFAULT_GEOCODING_CONFIG);
   const [autoWeatherEnabled, setAutoWeatherEnabledState] = useState<boolean>(true);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
@@ -237,6 +243,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     const [
       savedCity,
       savedCityJson,
+      savedGeoProvider,
+      savedGeoCustomUrl,
       savedAutoWeather,
       savedTheme,
       savedBaseUrl,
@@ -250,6 +258,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     ] = await Promise.all([
       store.getMeta('default_city_key'),
       store.getMeta('default_city_json'),
+      store.getMeta('geocoding_provider'),
+      store.getMeta('geocoding_custom_url'),
       store.getMeta('auto_weather_enabled'),
       store.getMeta('theme_preference'),
       store.getMeta('ai_base_url'),
@@ -264,6 +274,12 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
 
     const resolvedCity = parseStoredCity(savedCityJson, savedCity);
     const activeCityKey = resolvedCity.key;
+    const geoProvider: GeocodingProvider =
+      savedGeoProvider === 'nominatim' ||
+      savedGeoProvider === 'open_meteo' ||
+      savedGeoProvider === 'custom'
+        ? savedGeoProvider
+        : 'nominatim';
     const pref: ThemePreference =
       savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
         ? savedTheme
@@ -279,6 +295,10 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     setReminderRule(primaryRule);
     setDefaultCityKeyState(activeCityKey);
     setDefaultCityState(resolvedCity);
+    setGeocodingConfigState({
+      provider: geoProvider,
+      customUrl: savedGeoCustomUrl ?? '',
+    });
     setWeatherBaselines(await store.listWeatherBaselines(activeCityKey));
     setAutoWeatherEnabledState(savedAutoWeather !== '0');
     setThemePreferenceState(pref);
@@ -470,13 +490,31 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     [setDefaultCity]
   );
 
+  const saveGeocodingConfig = useCallback(async (next: GeocodingConfig) => {
+    const store = storeRef.current;
+    if (!store) return;
+    const cleaned: GeocodingConfig = {
+      provider: next.provider,
+      customUrl: next.customUrl.trim(),
+    };
+    await Promise.all([
+      store.setMeta('geocoding_provider', cleaned.provider),
+      store.setMeta('geocoding_custom_url', cleaned.customUrl),
+    ]);
+    setGeocodingConfigState(cleaned);
+  }, []);
+
   const detectCurrentLocation = useCallback(async () => {
     const located = await requestBrowserLocation();
     await setDefaultCity(located);
     return located;
   }, [setDefaultCity]);
 
-  const findCities = useCallback((query: string) => searchCities(query), []);
+  const findCities = useCallback(
+    (query: string, override?: GeocodingConfig) =>
+      searchCities(query, undefined, override ?? geocodingConfig),
+    [geocodingConfig]
+  );
 
   const setAutoWeatherEnabled = useCallback(async (enabled: boolean) => {
     const store = storeRef.current;
@@ -644,6 +682,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         yesterdayPrompt,
         defaultCityKey,
         defaultCity,
+        geocodingConfig,
         autoWeatherEnabled,
         themePreference,
         reminderRule,
@@ -661,6 +700,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         dismissYesterdayPrompt,
         setDefaultCityKey,
         setDefaultCity,
+        saveGeocodingConfig,
         detectCurrentLocation,
         findCities,
         setAutoWeatherEnabled,

@@ -2,6 +2,7 @@ package app.ji.ui
 
 import android.Manifest
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -726,11 +727,38 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
     }
 }
 
-// MARK: - 4. Settings Screen
+// MARK: - 4. Settings Screen (1st-level overview + 2nd-level subpages)
+
+@Composable
+private fun SettingsNavRow(
+    title: String,
+    desc: String,
+    meta: String,
+    palette: JiPalette,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+            Text(desc, fontSize = 11.sp, color = palette.textTertiary)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(meta, fontSize = 12.sp, color = palette.textTertiary, maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        Text("›", fontSize = 18.sp, color = palette.textTertiary)
+    }
+}
 
 @Composable
 fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     val context = LocalContext.current
+    var subPage by remember { mutableStateOf("root") } // root | record | location | ai | sync
+    var showManageTopics by remember { mutableStateOf(false) }
+
     var baseUrl by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.baseUrl) }
     var model by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.model) }
     var apiKey by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.apiKey) }
@@ -738,7 +766,16 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var davUser by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.username) }
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
     var davPhrase by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.passphrase) }
+
+    var geoProvider by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.provider) }
+    var geoCustomUrl by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.customUrl) }
+
     var notice by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = subPage != "root") {
+        notice = null
+        subPage = "root"
+    }
     var cityQuery by remember { mutableStateOf("") }
     var cityResults by remember { mutableStateOf<List<PresetCity>>(emptyList()) }
     var searchingCity by remember { mutableStateOf(false) }
@@ -762,141 +799,277 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
         context.startActivity(Intent.createChooser(intent, title))
     }
 
+    val subTitles = mapOf(
+        "record" to "记录与提醒",
+        "location" to "天气与定位",
+        "ai" to "AI 分析",
+        "sync" to "数据与同步",
+    )
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(palette.bgApp),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("设置", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary) }
+        if (subPage == "root") {
+            item { Text("设置", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary) }
 
-        notice?.let { msg ->
             item {
-                Text(msg, fontSize = 12.sp, color = palette.accentText, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.accentSoft).padding(10.dp))
-            }
-        }
-
-        item {
-            JiCard(palette) {
-                Text("外观", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("system" to "跟随", "light" to "浅色", "dark" to "深色").forEach { (k, l) ->
-                        PillChip(l, controller.themePref == k, palette) { controller.setTheme(k) }
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("自动记录天气", fontSize = 14.sp, color = palette.textPrimary)
-                        Text("记录后后台补充温湿度与空气质量", fontSize = 11.sp, color = palette.textTertiary)
-                    }
-                    Switch(checked = controller.autoWeatherEnabled, onCheckedChange = { controller.setAutoWeather(it) })
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("常用城市：${controller.defaultCity.label}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                        Text("支持自动定位、搜索任意城市或快选", fontSize = 11.sp, color = palette.textTertiary)
-                    }
-                    OutlinedButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
-                        Text("自动定位", fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = cityQuery,
-                        onValueChange = { cityQuery = it },
-                        placeholder = { Text("输入城市名搜索，如厦门、大理…", fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        enabled = !searchingCity && cityQuery.isNotBlank(),
-                        onClick = {
-                            searchingCity = true
-                            controller.searchCities(cityQuery) { hits ->
-                                cityResults = hits
-                                searchingCity = false
-                                if (hits.isEmpty()) notice = "未找到匹配城市，请换个名称试试"
-                            }
-                        },
-                    ) { Text(if (searchingCity) "搜索中" else "搜索", fontSize = 12.sp) }
-                }
-                if (cityResults.isNotEmpty()) {
+                JiCard(palette) {
+                    Text("外观", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        cityResults.forEach { c ->
-                            val text = if (c.region != null) "${c.label} · ${c.region}" else c.label
-                            PillChip(text, controller.defaultCity.key == c.key, palette) {
-                                controller.setCity(c)
-                                notice = "已切换常用城市为：${c.label}"
-                                cityResults = emptyList()
-                                cityQuery = ""
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("system" to "跟随", "light" to "浅色", "dark" to "深色").forEach { (k, l) ->
+                            PillChip(l, controller.themePref == k, palette) { controller.setTheme(k) }
+                        }
+                    }
+                }
+            }
+
+            item {
+                JiCard(palette) {
+                    SettingsNavRow(
+                        title = "记录与提醒",
+                        desc = "常用事件与补记偏好",
+                        meta = "${controller.topics.size} 项",
+                        palette = palette,
+                    ) { notice = null; subPage = "record" }
+                    HorizontalDivider(color = palette.borderSubtle)
+                    SettingsNavRow(
+                        title = "天气与定位",
+                        desc = "常用城市、自动定位与搜索源",
+                        meta = if (controller.autoWeatherEnabled) controller.defaultCity.label else "已关闭",
+                        palette = palette,
+                    ) { notice = null; subPage = "location" }
+                    HorizontalDivider(color = palette.borderSubtle)
+                    SettingsNavRow(
+                        title = "AI 分析",
+                        desc = "模型接口与密钥",
+                        meta = controller.aiConfig.model.ifBlank { "未配置" },
+                        palette = palette,
+                    ) { notice = null; subPage = "ai" }
+                    HorizontalDivider(color = palette.borderSubtle)
+                    SettingsNavRow(
+                        title = "数据与同步",
+                        desc = "备份导出与云同步",
+                        meta = if (controller.webdavConfig.endpointUrl.isNotBlank()) "已配置" else "未配置",
+                        palette = palette,
+                    ) { notice = null; subPage = "sync" }
+                }
+            }
+        } else {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { notice = null; subPage = "root" },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text("‹ 设置", fontSize = 13.sp) }
+                    Text(subTitles[subPage] ?: "设置", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                }
+            }
+
+            notice?.let { msg ->
+                item {
+                    Text(msg, fontSize = 12.sp, color = palette.accentText, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.accentSoft).padding(10.dp))
+                }
+            }
+
+            when (subPage) {
+                "record" -> {
+                    item {
+                        JiCard(palette) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("常用事件", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    Text("管理名称、程度档位与常用标签", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                OutlinedButton(onClick = { showManageTopics = true }) { Text("管理", fontSize = 12.sp) }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    PresetCity.ALL.forEach { c ->
-                        PillChip(c.label, controller.defaultCity.key == c.key, palette) {
-                            controller.setCity(c)
-                            notice = "已切换常用城市为：${c.label}"
+
+                "location" -> {
+                    item {
+                        JiCard(palette) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("自动记录天气", fontSize = 14.sp, color = palette.textPrimary)
+                                    Text("记录后后台补充温湿度与空气质量", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                Switch(checked = controller.autoWeatherEnabled, onCheckedChange = { controller.setAutoWeather(it) })
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("当前城市：${controller.defaultCity.label}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    Text(controller.defaultCity.region ?: "${controller.defaultCity.latitude}, ${controller.defaultCity.longitude}", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                OutlinedButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
+                                    Text("自动定位", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("搜索城市或区县", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = cityQuery,
+                                    onValueChange = { cityQuery = it },
+                                    placeholder = { Text("输入城市或区县名称", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    enabled = !searchingCity && cityQuery.isNotBlank(),
+                                    onClick = {
+                                        searchingCity = true
+                                        controller.searchCities(cityQuery, GeocodingConfig(geoProvider, geoCustomUrl)) { hits ->
+                                            cityResults = hits
+                                            searchingCity = false
+                                            if (hits.isEmpty()) notice = "未找到匹配地名，可尝试包含省市名称或切换搜索源"
+                                        }
+                                    },
+                                ) { Text(if (searchingCity) "搜索中" else "搜索", fontSize = 12.sp) }
+                            }
+                            if (cityResults.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    cityResults.forEach { c ->
+                                        val text = if (c.region != null) "${c.label} · ${c.region}" else c.label
+                                        PillChip(text, controller.defaultCity.key == c.key, palette) {
+                                            controller.setCity(c)
+                                            notice = "已切换为：${c.label}"
+                                            cityResults = emptyList()
+                                            cityQuery = ""
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text("常用快选", fontSize = 11.sp, color = palette.textTertiary)
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                PresetCity.ALL.forEach { c ->
+                                    PillChip(c.label, controller.defaultCity.key == c.key, palette) {
+                                        controller.setCity(c)
+                                        notice = "已切换为：${c.label}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("城市搜索源", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("nominatim" to "OpenStreetMap", "open_meteo" to "Open-Meteo", "custom" to "自定义").forEach { (k, l) ->
+                                    PillChip(l, geoProvider == k, palette) {
+                                        geoProvider = k
+                                        if (k != "custom") {
+                                            controller.saveGeocodingConfig(GeocodingConfig(k, geoCustomUrl))
+                                            notice = "搜索源已切换为：$l"
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            val desc = when (geoProvider) {
+                                "open_meteo" -> "备用全球地名源"
+                                "custom" -> "填写自建或第三方搜索地址（用 {query} 代表关键词）"
+                                else -> "精准匹配国内省市区县与同名区分"
+                            }
+                            Text(desc, fontSize = 11.sp, color = palette.textTertiary)
+                            if (geoProvider == "custom") {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = geoCustomUrl,
+                                    onValueChange = { geoCustomUrl = it },
+                                    placeholder = { Text("https://example.com/geocode?q={query}", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Button(onClick = {
+                                    controller.saveGeocodingConfig(GeocodingConfig("custom", geoCustomUrl))
+                                    notice = "已保存自定义搜索源"
+                                }) { Text("保存") }
+                            }
+                        }
+                    }
+                }
+
+                "ai" -> {
+                    item {
+                        JiCard(palette) {
+                            Text("服务商预设", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                AiProviderPreset.ALL.forEach { p ->
+                                    PillChip(p.label, baseUrl == p.baseUrl, palette) { baseUrl = p.baseUrl; model = p.model }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("接口地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { controller.testAi(AiClientConfig(baseUrl, model, apiKey)) { notice = it } }) { Text("测试连接") }
+                                Button(onClick = { controller.saveAi(AiClientConfig(baseUrl, model, apiKey)); notice = "已保存模型配置" }) { Text("保存") }
+                            }
+                        }
+                    }
+                }
+
+                "sync" -> {
+                    item {
+                        JiCard(palette) {
+                            Text("本地备份", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { shareText("记 · 数据备份 JSON", controller.exportJsonBackup()) }) { Text("导出 JSON") }
+                                OutlinedButton(onClick = { shareText("记 · 表格 CSV", controller.exportCsv()) }) { Text("导出 CSV") }
+                            }
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("WebDAV 云同步", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(value = davUrl, onValueChange = { davUrl = it }, label = { Text("同步地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = davUser, onValueChange = { davUser = it }, label = { Text("账号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = davPass, onValueChange = { davPass = it }, label = { Text("应用密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = davPhrase, onValueChange = { davPhrase = it }, label = { Text("加密口令（选填）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { controller.testWebDav(WebDavConfig(davUrl, davUser, davPass, davPhrase)) { notice = it } }) { Text("测试连接") }
+                                Button(
+                                    enabled = !controller.syncing,
+                                    onClick = { controller.syncNow(WebDavConfig(davUrl, davUser, davPass, davPhrase)) { notice = it } },
+                                ) { Text(if (controller.syncing) "同步中…" else "立即同步") }
+                            }
                         }
                     }
                 }
             }
         }
+    }
 
-        item {
-            JiCard(palette) {
-                Text("AI 分析", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    AiProviderPreset.ALL.forEach { p ->
-                        PillChip(p.label, baseUrl == p.baseUrl, palette) { baseUrl = p.baseUrl; model = p.model }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("接口地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { controller.testAi(AiClientConfig(baseUrl, model, apiKey)) { notice = it } }) { Text("测试连接") }
-                    Button(onClick = { controller.saveAi(AiClientConfig(baseUrl, model, apiKey)); notice = "已保存模型配置" }) { Text("保存") }
-                }
-            }
-        }
-
-        item {
-            JiCard(palette) {
-                Text("数据与同步", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { shareText("记 · 数据备份 JSON", controller.exportJsonBackup()) }) { Text("导出 JSON") }
-                    OutlinedButton(onClick = { shareText("记 · 表格 CSV", controller.exportCsv()) }) { Text("导出 CSV") }
-                }
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(value = davUrl, onValueChange = { davUrl = it }, label = { Text("WebDAV 同步地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = davUser, onValueChange = { davUser = it }, label = { Text("账号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = davPass, onValueChange = { davPass = it }, label = { Text("应用密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = davPhrase, onValueChange = { davPhrase = it }, label = { Text("加密口令（选填）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { controller.testWebDav(WebDavConfig(davUrl, davUser, davPass, davPhrase)) { notice = it } }) { Text("测试连接") }
-                    Button(
-                        enabled = !controller.syncing,
-                        onClick = { controller.syncNow(WebDavConfig(davUrl, davUser, davPass, davPhrase)) { notice = it } },
-                    ) { Text(if (controller.syncing) "同步中…" else "立即同步") }
-                }
-            }
-        }
+    if (showManageTopics) {
+        TopicManageDialog(controller, palette, onDismiss = { showManageTopics = false })
     }
 }

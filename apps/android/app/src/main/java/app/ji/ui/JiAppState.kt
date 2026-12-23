@@ -40,6 +40,7 @@ class JiAppController(context: Context) {
     var yesterdayPrompt by mutableStateOf<YesterdayPrompt?>(null)
     var defaultCityKey by mutableStateOf(PresetCity.DEFAULT_KEY)
     var defaultCity by mutableStateOf(PresetCity.lookup(PresetCity.DEFAULT_KEY))
+    var geocodingConfig by mutableStateOf(GeocodingConfig())
     var autoWeatherEnabled by mutableStateOf(true)
     var themePref by mutableStateOf("system")
     var aiConfig by mutableStateOf(AiClientConfig())
@@ -63,6 +64,8 @@ class JiAppController(context: Context) {
 
         val cityKey = store.getMeta("default_city_key") ?: PresetCity.DEFAULT_KEY
         val resolvedCity = PresetCity.parseStored(store.getMeta("default_city_json"), cityKey)
+        val geoProvider = store.getMeta("geocoding_provider") ?: "nominatim"
+        val geoCustomUrl = store.getMeta("geocoding_custom_url") ?: ""
         val autoW = (store.getMeta("auto_weather_enabled") ?: "1") != "0"
         val theme = store.getMeta("theme_preference") ?: "system"
 
@@ -83,6 +86,7 @@ class JiAppController(context: Context) {
         allEntries = entries
         defaultCityKey = resolvedCity.key
         defaultCity = resolvedCity
+        geocodingConfig = GeocodingConfig(geoProvider, geoCustomUrl)
         baselines = store.listWeatherBaselines(resolvedCity.key)
         reports = store.listReports()
         yesterdayPrompt = prompt
@@ -210,9 +214,16 @@ class JiAppController(context: Context) {
         reload()
     }
 
-    fun searchCities(query: String, onDone: (List<PresetCity>) -> Unit) {
+    fun saveGeocodingConfig(cfg: GeocodingConfig) {
+        store.setMeta("geocoding_provider", cfg.provider)
+        store.setMeta("geocoding_custom_url", cfg.customUrl.trim())
+        reload()
+    }
+
+    fun searchCities(query: String, override: GeocodingConfig? = null, onDone: (List<PresetCity>) -> Unit) {
+        val cfg = override ?: geocodingConfig
         scope.launch {
-            val hits = withContext(Dispatchers.IO) { WeatherClient.searchCities(query) }
+            val hits = withContext(Dispatchers.IO) { WeatherClient.searchCities(query, cfg) }
             onDone(hits)
         }
     }

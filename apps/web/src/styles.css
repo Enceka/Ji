@@ -883,3 +883,47 @@ textarea {
   border-bottom: 1px solid var(--border-subtle);
   font-size: 13px;
 }
+
+.nav-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  text-align: left;
+}
+
+.nav-row:last-child {
+  border-bottom: none;
+}
+
+.nav-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.nav-chevron {
+  font-size: 18px;
+  color: var(--text-tertiary);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.subpage-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.subpage-title {
+  font-size: 20px;
+  font-weight: 700;
+}
