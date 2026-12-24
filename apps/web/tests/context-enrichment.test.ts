@@ -315,36 +315,39 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
     const topic = await recSvc.createTopic({ name: '鼻炎鼻塞' });
 
     const mockFetcher: HttpFetcher = async (url, init) => {
-      if (url.startsWith('https://demo.qweatherapi.com/v7/weather/now')) {
+      if (url.startsWith('https://demo.qweatherapi.com/weather/v1/current/')) {
         expect(init?.headers?.['X-QW-Api-Key']).toBe('qw-test-key');
         return {
           ok: true,
           status: 200,
           async json() {
             return {
-              code: '200',
-              now: {
-                temp: '14',
-                feelsLike: '12',
-                humidity: '32',
-                pressure: '1010',
-                dew: '2',
-                windSpeed: '18',
-                precip: '0.0',
-                text: '多云',
-              },
+              condition: { text: '多云', code: '101' },
+              temperature: { value: 14.0, unit: '°C' },
+              feelsLike: { value: 12.0, unit: '°C' },
+              humidity: 0.32,
+              pressure: { value: 1010.0, unit: 'hPa' },
+              dewPoint: { value: 2.0, unit: '°C' },
+              wind: { speed: { value: 5.0, unit: 'm/s' } },
+              precipitation: { amount: { value: 0.0, unit: 'mm' } },
+              uvIndex: 4,
             };
           },
         };
       }
-      if (url.startsWith('https://demo.qweatherapi.com/v7/air/now')) {
+      if (url.startsWith('https://demo.qweatherapi.com/airquality/v1/current/')) {
         return {
           ok: true,
           status: 200,
           async json() {
             return {
-              code: '200',
-              now: { aqi: '88', pm2p5: '64', pm10: '112', o3: '70', no2: '35' },
+              indexes: [{ code: 'cn-mee', aqi: 88, category: '良' }],
+              pollutants: [
+                { code: 'pm2p5', concentration: { value: 64.0 } },
+                { code: 'pm10', concentration: { value: 112.0 } },
+                { code: 'o3', concentration: { value: 70.0 } },
+                { code: 'no2', concentration: { value: 35.0 } },
+              ],
             };
           },
         };
@@ -427,12 +430,13 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
 
     const summary = mergeContextSnapshots(await store.listContextsByEntryIds([entry.id]));
     expect(summary?.weatherText).toBe('多云');
+    expect(summary?.humidityPct).toBe(32);
     expect(summary?.pm25).toBe(64);
     expect(summary?.pm10).toBe(112);
     expect(summary?.allergyLevel).toBe(4);
     expect(summary?.allergyCategory).toBe('易发');
     expect(summary?.pressureDelta24hHpa).toBe(-7);
     expect(summary?.dust).toBe(68);
-    expect(summary?.uvIndex).toBe(5.5);
+    expect(summary?.uvIndex).toBe(4);
   });
 });

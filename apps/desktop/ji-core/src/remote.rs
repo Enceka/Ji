@@ -72,7 +72,7 @@ impl WeatherService {
         if key.is_empty() {
             return Err(RemoteError::Message("请先填写和风天气 API 密钥".into()));
         }
-        let url = format!("{host}/v7/weather/now?location=116.41,39.90&lang=zh");
+        let url = format!("{host}/weather/v1/current/39.90/116.41?lang=zh");
         let agent = make_agent(15);
         let mut resp = agent
             .get(&url)
@@ -81,17 +81,17 @@ impl WeatherService {
             .map_err(|_| RemoteError::Message("无法连接和风天气，请检查接口域名或网络".into()))?;
         let status = resp.status().as_u16();
         if status == 401 || status == 403 {
-            return Err(RemoteError::Message("和风天气密钥无效或无权限，请核对 API Host 与 Key".into()));
+            return Err(RemoteError::Message("和风天气密钥无效或 API Host 未授权，请核对控制台配置".into()));
         }
         if !(200..300).contains(&status) {
             return Err(RemoteError::Message(format!("和风天气连接失败（状态码 {status}）")));
         }
-        if let Ok(json_val) = resp.body_mut().read_json::<Value>() {
-            if let Some(code) = json_val.get("code").and_then(|v| v.as_str()) {
-                if !code.is_empty() && code != "200" {
-                    return Err(RemoteError::Message(format!("和风天气返回错误码：{code}")));
-                }
-            }
+        let val: Value = resp
+            .body_mut()
+            .read_json()
+            .map_err(|_| RemoteError::Message("和风天气响应解析失败".into()))?;
+        if val.get("temperature").and_then(|t| t.get("value")).is_none() {
+            return Err(RemoteError::Message("和风天气响应格式异常，请核对接口域名".into()));
         }
         Ok(())
     }
@@ -155,7 +155,8 @@ impl WeatherService {
         }
         let host = cfg.normalized_host();
         let key = cfg.api_key.trim();
-        let loc = format!("{:.2},{:.2}", city.longitude, city.latitude);
+        let lat_s = format!("{:.2}", city.latitude);
+        let lon_s = format!("{:.2}", city.longitude);
         let agent = make_agent(12);
 
         let get_json = |path: &str| -> Option<Value> {
@@ -167,23 +168,12 @@ impl WeatherService {
             if resp.status() != 200 {
                 return None;
             }
-            let val: Value = resp.body_mut().read_json().ok()?;
-            if val.get("code").and_then(|v| v.as_str()) == Some("200") {
-                Some(val)
-            } else {
-                None
-            }
+            resp.body_mut().read_json().ok()
         };
 
-        let parse_f64 = |obj: &Value, k: &str| -> Option<f64> {
-            obj.get(k)
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse::<f64>().ok())
-        };
-
-        let w_json = get_json(&format!("/v7/weather/now?location={loc}&lang=zh"));
-        let a_json = get_json(&format!("/v7/air/now?location={loc}&lang=zh"));
-        let i_json = get_json(&format!("/v7/indices/1d?type=7,9&location={loc}&lang=zh"));
+        let w_json = get_json(&format!("/weather/v1/current/{lat_s}/{lon_s}?lang=zh"));
+        let a_json = get_json(&format!("/airquality/v1/current/{lat_s}/{lon_s}?lang=zh"));
+        let i_json = get_json(&format!("/v7/indices/1d?type=7,9&location={lon_s},{lat_s}&lang=zh"));
 
         let mut temp_c = None;
         let mut hum_pct = None;
@@ -193,45 +183,108 @@ impl WeatherService {
         let mut ext = serde_json::Map::new();
         ext.insert("endpoint".into(), json!("qweather"));
 
-        if let Some(n) = w_json.as_ref().and_then(|v| v.get("now")) {
-            temp_c = parse_f64(n, "temp");
-            hum_pct = parse_f64(n, "humidity");
-            press_hpa = parse_f64(n, "pressure");
-            if let Some(v) = parse_f64(n, "feelsLike") { ext.insert("apparentTempC".into(), json!(v)); }
-            if let Some(v) = parse_f64(n, "dew") { ext.insert("dewPointC".into(), json!(v)); }
-            if let Some(v) = parse_f64(n, "windSpeed") { ext.insert("windSpeedKmh".into(), json!(v)); }
-            if let Some(v) = parse_f64(n, "precip") { ext.insert("precipitationMm".into(), json!(v)); }
-            if let Some(t) = n.get("text").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(w) = w_json.as_ref() {
+            if let Some(v) = w.get("temperature").and_then(|o| o.get("value")).and_then(|v| v.as_f64()) {
+                temp_c = Some((v * 10.0).round() / 10.0);
+            }
+            if let Some(v) = w.get("feelsLike").and_then(|o| o.get("value")).and_then(|v| v.as_f64()) {
+                ext.insert("apparentTempC".into(), json!((v * 10.0).round() / 10.0));
+            }
+            if let Some(h) = w.get("humidity").and_then(|v| v.as_f64()) {
+                hum_pct = Some(if h <= 1.0 { (h * 100.0).round() } else { h.round() });
+            }
+            if let Some(v) = w.get("pressure").and_then(|o| o.get("value")).and_then(|v| v.as_f64()) {
+                press_hpa = Some((v * 10.0).round() / 10.0);
+            }
+            if let Some(v) = w.get("dewPoint").and_then(|o| o.get("value")).and_then(|v| v.as_f64()) {
+                ext.insert("dewPointC".into(), json!((v * 10.0).round() / 10.0));
+            }
+            if let Some(spd) = w.get("wind").and_then(|o| o.get("speed")) {
+                if let Some(v) = spd.get("value").and_then(|v| v.as_f64()) {
+                    let kmh = if spd.get("unit").and_then(|u| u.as_str()) == Some("m/s") {
+                        v * 3.6
+                    } else {
+                        v
+                    };
+                    ext.insert("windSpeedKmh".into(), json!((kmh * 10.0).round() / 10.0));
+                }
+            }
+            if let Some(v) = w
+                .get("precipitation")
+                .and_then(|o| o.get("amount"))
+                .and_then(|o| o.get("value"))
+                .and_then(|v| v.as_f64())
+            {
+                ext.insert("precipitationMm".into(), json!(v));
+            }
+            if let Some(v) = w.get("uvIndex").and_then(|v| v.as_f64()) {
+                ext.insert("uvIndex".into(), json!(v));
+            }
+            if let Some(t) = w
+                .get("condition")
+                .and_then(|o| o.get("text"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 ext.insert("weatherText".into(), json!(t));
             }
         }
-        if let Some(n) = a_json.as_ref().and_then(|v| v.get("now")) {
-            aqi = parse_f64(n, "aqi").map(|v| v.round() as i32);
-            pm25 = parse_f64(n, "pm2p5");
-            if let Some(v) = parse_f64(n, "pm10") { ext.insert("pm10".into(), json!(v)); }
-            if let Some(v) = parse_f64(n, "o3") { ext.insert("ozone".into(), json!(v)); }
-            if let Some(v) = parse_f64(n, "no2") { ext.insert("no2".into(), json!(v)); }
+
+        if let Some(a) = a_json.as_ref() {
+            if let Some(indexes) = a.get("indexes").and_then(|v| v.as_array()) {
+                let cn = indexes
+                    .iter()
+                    .find(|x| x.get("code").and_then(|c| c.as_str()) == Some("cn-mee"))
+                    .or_else(|| indexes.first());
+                if let Some(v) = cn.and_then(|o| o.get("aqi")).and_then(|v| v.as_f64()) {
+                    aqi = Some(v.round() as i32);
+                }
+            }
+            if let Some(pollutants) = a.get("pollutants").and_then(|v| v.as_array()) {
+                for pol in pollutants {
+                    let Some(code) = pol.get("code").and_then(|v| v.as_str()) else { continue };
+                    let Some(v) = pol
+                        .get("concentration")
+                        .and_then(|c| c.get("value"))
+                        .and_then(|v| v.as_f64())
+                    else {
+                        continue;
+                    };
+                    let r = (v * 10.0).round() / 10.0;
+                    match code {
+                        "pm2p5" => pm25 = Some(r),
+                        "pm10" => { ext.insert("pm10".into(), json!(r)); }
+                        "o3" => { ext.insert("ozone".into(), json!(r)); }
+                        "no2" => { ext.insert("no2".into(), json!(r)); }
+                        _ => {}
+                    }
+                }
+            }
         }
-        if let Some(daily) = i_json.as_ref().and_then(|v| v.get("daily")).and_then(|v| v.as_array()) {
-            for item in daily {
-                match item.get("type").and_then(|v| v.as_str()) {
-                    Some("7") => {
-                        if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
-                            ext.insert("allergyLevel".into(), json!(v));
+
+        if i_json.as_ref().and_then(|v| v.get("code")).and_then(|v| v.as_str()) == Some("200") {
+            if let Some(daily) = i_json.as_ref().and_then(|v| v.get("daily")).and_then(|v| v.as_array()) {
+                for item in daily {
+                    match item.get("type").and_then(|v| v.as_str()) {
+                        Some("7") => {
+                            if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
+                                ext.insert("allergyLevel".into(), json!(v));
+                            }
+                            if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                                ext.insert("allergyCategory".into(), json!(c));
+                            }
                         }
-                        if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                            ext.insert("allergyCategory".into(), json!(c));
+                        Some("9") => {
+                            if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
+                                ext.insert("fluLevel".into(), json!(v));
+                            }
+                            if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                                ext.insert("fluCategory".into(), json!(c));
+                            }
                         }
+                        _ => {}
                     }
-                    Some("9") => {
-                        if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
-                            ext.insert("fluLevel".into(), json!(v));
-                        }
-                        if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                            ext.insert("fluCategory".into(), json!(c));
-                        }
-                    }
-                    _ => {}
                 }
             }
         }

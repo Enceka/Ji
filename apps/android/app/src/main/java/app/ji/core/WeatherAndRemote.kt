@@ -116,19 +116,22 @@ object WeatherClient {
         if (host.isEmpty()) throw IllegalStateException("请先填写和风天气接口域名（API Host）")
         if (key.isEmpty()) throw IllegalStateException("请先填写和风天气 API 密钥")
         val resp = HttpLite.request(
-            "$host/v7/weather/now?location=116.41,39.90&lang=zh",
+            "$host/weather/v1/current/39.90/116.41?lang=zh",
             headers = mapOf("X-QW-Api-Key" to key),
             readTimeoutMs = 15_000,
         )
         if (resp.status == 401 || resp.status == 403) {
-            throw IllegalStateException("和风天气密钥无效或无权限，请核对 API Host 与 Key")
+            throw IllegalStateException("和风天气密钥无效或 API Host 未授权，请核对控制台配置")
         }
         if (resp.status !in 200..299) {
             throw IllegalStateException("和风天气连接失败（状态码 ${resp.status}）")
         }
-        val code = runCatching { JSONObject(resp.body).optString("code", "") }.getOrDefault("")
-        if (code.isNotEmpty() && code != "200") {
-            throw IllegalStateException("和风天气返回错误码：$code")
+        val ok = runCatching {
+            val obj = JSONObject(resp.body)
+            obj.optJSONObject("temperature")?.has("value") == true
+        }.getOrDefault(false)
+        if (!ok) {
+            throw IllegalStateException("和风天气响应格式异常，请核对接口域名")
         }
     }
 
@@ -142,19 +145,17 @@ object WeatherClient {
         if (!config.isConfigured) return null
         val host = config.normalizedHost
         val headers = mapOf("X-QW-Api-Key" to config.apiKey.trim())
-        val loc = String.format(java.util.Locale.US, "%.2f,%.2f", city.longitude, city.latitude)
+        val latStr = String.format(java.util.Locale.US, "%.2f", city.latitude)
+        val lonStr = String.format(java.util.Locale.US, "%.2f", city.longitude)
 
         fun getJson(path: String): JSONObject? = runCatching {
             val r = HttpLite.request("$host$path", headers = headers, readTimeoutMs = 12_000)
-            if (r.status == 200) {
-                val obj = JSONObject(r.body)
-                if (obj.optString("code") == "200") obj else null
-            } else null
+            if (r.status == 200) JSONObject(r.body) else null
         }.getOrNull()
 
-        val wJson = getJson("/v7/weather/now?location=$loc&lang=zh")
-        val aJson = getJson("/v7/air/now?location=$loc&lang=zh")
-        val iJson = getJson("/v7/indices/1d?type=7,9&location=$loc&lang=zh")
+        val wJson = getJson("/weather/v1/current/$latStr/$lonStr?lang=zh")
+        val aJson = getJson("/airquality/v1/current/$latStr/$lonStr?lang=zh")
+        val iJson = getJson("/v7/indices/1d?type=7,9&location=$lonStr,$latStr&lang=zh")
 
         var temp: Double? = null
         var hum: Double? = null
@@ -163,34 +164,83 @@ object WeatherClient {
         var pm25: Double? = null
         val ext = JSONObject().put("endpoint", "qweather")
 
-        wJson?.optJSONObject("now")?.let { now ->
-            temp = now.optString("temp").toDoubleOrNull()
-            hum = now.optString("humidity").toDoubleOrNull()
-            press = now.optString("pressure").toDoubleOrNull()
-            now.optString("feelsLike").toDoubleOrNull()?.let { ext.put("apparentTempC", it) }
-            now.optString("dew").toDoubleOrNull()?.let { ext.put("dewPointC", it) }
-            now.optString("windSpeed").toDoubleOrNull()?.let { ext.put("windSpeedKmh", it) }
-            now.optString("precip").toDoubleOrNull()?.let { ext.put("precipitationMm", it) }
-            now.optString("text").trim().takeIf { it.isNotEmpty() }?.let { ext.put("weatherText", it) }
+        wJson?.let { w ->
+            w.optJSONObject("temperature")?.optDouble("value")?.takeIf { !it.isNaN() }?.let {
+                temp = round(it * 10.0) / 10.0
+            }
+            w.optJSONObject("feelsLike")?.optDouble("value")?.takeIf { !it.isNaN() }?.let {
+                ext.put("apparentTempC", round(it * 10.0) / 10.0)
+            }
+            if (w.has("humidity") && !w.isNull("humidity")) {
+                val h = w.optDouble("humidity").takeIf { !it.isNaN() }
+                if (h != null) hum = if (h <= 1.0) round(h * 100.0) else round(h)
+            }
+            w.optJSONObject("pressure")?.optDouble("value")?.takeIf { !it.isNaN() }?.let {
+                press = round(it * 10.0) / 10.0
+            }
+            w.optJSONObject("dewPoint")?.optDouble("value")?.takeIf { !it.isNaN() }?.let {
+                ext.put("dewPointC", round(it * 10.0) / 10.0)
+            }
+            w.optJSONObject("wind")?.optJSONObject("speed")?.let { spd ->
+                val v = spd.optDouble("value").takeIf { !it.isNaN() }
+                if (v != null) {
+                    val kmh = if (spd.optString("unit") == "m/s") v * 3.6 else v
+                    ext.put("windSpeedKmh", round(kmh * 10.0) / 10.0)
+                }
+            }
+            w.optJSONObject("precipitation")?.optJSONObject("amount")?.optDouble("value")?.takeIf { !it.isNaN() }?.let {
+                ext.put("precipitationMm", it)
+            }
+            if (w.has("uvIndex") && !w.isNull("uvIndex")) {
+                w.optDouble("uvIndex").takeIf { !it.isNaN() }?.let { ext.put("uvIndex", it) }
+            }
+            w.optJSONObject("condition")?.optString("text", "")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                ext.put("weatherText", it)
+            }
         }
-        aJson?.optJSONObject("now")?.let { now ->
-            aqi = now.optString("aqi").toDoubleOrNull()?.let { round(it).toInt() }
-            pm25 = now.optString("pm2p5").toDoubleOrNull()
-            now.optString("pm10").toDoubleOrNull()?.let { ext.put("pm10", it) }
-            now.optString("o3").toDoubleOrNull()?.let { ext.put("ozone", it) }
-            now.optString("no2").toDoubleOrNull()?.let { ext.put("no2", it) }
-        }
-        iJson?.optJSONArray("daily")?.let { daily ->
-            for (i in 0 until daily.length()) {
-                val item = daily.optJSONObject(i) ?: continue
-                when (item.optString("type")) {
-                    "7" -> {
-                        item.optString("level").toIntOrNull()?.let { ext.put("allergyLevel", it) }
-                        item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("allergyCategory", it) }
+
+        aJson?.let { a ->
+            val indexes = a.optJSONArray("indexes")
+            if (indexes != null && indexes.length() > 0) {
+                var picked = indexes.optJSONObject(0)
+                for (i in 0 until indexes.length()) {
+                    val item = indexes.optJSONObject(i)
+                    if (item?.optString("code") == "cn-mee") {
+                        picked = item
+                        break
                     }
-                    "9" -> {
-                        item.optString("level").toIntOrNull()?.let { ext.put("fluLevel", it) }
-                        item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("fluCategory", it) }
+                }
+                picked?.optDouble("aqi")?.takeIf { !it.isNaN() }?.let { aqi = round(it).toInt() }
+            }
+            val pollutants = a.optJSONArray("pollutants")
+            if (pollutants != null) {
+                for (i in 0 until pollutants.length()) {
+                    val pol = pollutants.optJSONObject(i) ?: continue
+                    val v = pol.optJSONObject("concentration")?.optDouble("value")?.takeIf { !it.isNaN() } ?: continue
+                    val r = round(v * 10.0) / 10.0
+                    when (pol.optString("code")) {
+                        "pm2p5" -> pm25 = r
+                        "pm10" -> ext.put("pm10", r)
+                        "o3" -> ext.put("ozone", r)
+                        "no2" -> ext.put("no2", r)
+                    }
+                }
+            }
+        }
+
+        if (iJson?.optString("code") == "200") {
+            iJson.optJSONArray("daily")?.let { daily ->
+                for (i in 0 until daily.length()) {
+                    val item = daily.optJSONObject(i) ?: continue
+                    when (item.optString("type")) {
+                        "7" -> {
+                            item.optString("level").toIntOrNull()?.let { ext.put("allergyLevel", it) }
+                            item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("allergyCategory", it) }
+                        }
+                        "9" -> {
+                            item.optString("level").toIntOrNull()?.let { ext.put("fluLevel", it) }
+                            item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("fluCategory", it) }
+                        }
                     }
                 }
             }

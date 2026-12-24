@@ -140,7 +140,7 @@ public final class WeatherService: @unchecked Sendable {
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { throw RemoteServiceError.message("请先填写和风天气接口域名（API Host）") }
         guard !key.isEmpty else { throw RemoteServiceError.message("请先填写和风天气 API 密钥") }
-        guard let url = URL(string: "\(host)/v7/weather/now?location=116.41,39.90&lang=zh") else {
+        guard let url = URL(string: "\(host)/weather/v1/current/39.90/116.41?lang=zh") else {
             throw RemoteServiceError.message("接口域名格式有误")
         }
         var req = URLRequest(url: url)
@@ -149,15 +149,14 @@ public final class WeatherService: @unchecked Sendable {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
-            throw RemoteServiceError.message("和风天气密钥无效或无权限，请核对 API Host 与 Key")
+            throw RemoteServiceError.message("和风天气密钥无效或 API Host 未授权，请核对控制台配置")
         }
         guard (200..<300).contains(code),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tempObj = json["temperature"] as? [String: Any],
+              tempObj["value"] != nil
         else {
             throw RemoteServiceError.message("和风天气连接失败（状态码 \(code)）")
-        }
-        if let qwCode = json["code"] as? String, qwCode != "200" {
-            throw RemoteServiceError.message("和风天气返回错误码：\(qwCode)")
         }
     }
 
@@ -171,7 +170,8 @@ public final class WeatherService: @unchecked Sendable {
         let host = config.normalizedHost
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty, !key.isEmpty else { return nil }
-        let loc = String(format: "%.2f,%.2f", location.longitude, location.latitude)
+        let latStr = String(format: "%.2f", location.latitude)
+        let lonStr = String(format: "%.2f", location.longitude)
 
         let sessionRef = self.session
         let getJson: @Sendable (String) async -> [String: Any]? = { path in
@@ -181,15 +181,14 @@ public final class WeatherService: @unchecked Sendable {
             req.setValue(key, forHTTPHeaderField: "X-QW-Api-Key")
             guard let (data, resp) = try? await sessionRef.data(for: req),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (obj["code"] as? String) == "200"
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { return nil }
             return obj
         }
 
-        async let wTask = getJson("/v7/weather/now?location=\(loc)&lang=zh")
-        async let aTask = getJson("/v7/air/now?location=\(loc)&lang=zh")
-        async let iTask = getJson("/v7/indices/1d?type=7,9&location=\(loc)&lang=zh")
+        async let wTask = getJson("/weather/v1/current/\(latStr)/\(lonStr)?lang=zh")
+        async let aTask = getJson("/airquality/v1/current/\(latStr)/\(lonStr)?lang=zh")
+        async let iTask = getJson("/v7/indices/1d?type=7,9&location=\(lonStr),\(latStr)&lang=zh")
         let (wJson, aJson, iJson) = await (wTask, aTask, iTask)
 
         var tempC: Double?
@@ -199,26 +198,73 @@ public final class WeatherService: @unchecked Sendable {
         var pm25: Double?
         var ext: [String: Any] = ["endpoint": "qweather"]
 
-        if let now = wJson?["now"] as? [String: Any] {
-            if let s = now["temp"] as? String { tempC = Double(s) }
-            if let s = now["humidity"] as? String { humPct = Double(s) }
-            if let s = now["pressure"] as? String { pressHpa = Double(s) }
-            if let s = now["feelsLike"] as? String, let v = Double(s) { ext["apparentTempC"] = v }
-            if let s = now["dew"] as? String, let v = Double(s) { ext["dewPointC"] = v }
-            if let s = now["windSpeed"] as? String, let v = Double(s) { ext["windSpeedKmh"] = v }
-            if let s = now["precip"] as? String, let v = Double(s) { ext["precipitationMm"] = v }
-            if let t = now["text"] as? String, !t.isEmpty { ext["weatherText"] = t }
+        func asDouble(_ val: Any?) -> Double? {
+            if let d = val as? Double { return d }
+            if let i = val as? Int { return Double(i) }
+            return nil
         }
 
-        if let now = aJson?["now"] as? [String: Any] {
-            if let s = now["aqi"] as? String, let v = Double(s) { aqi = Int(v.rounded()) }
-            if let s = now["pm2p5"] as? String { pm25 = Double(s) }
-            if let s = now["pm10"] as? String, let v = Double(s) { ext["pm10"] = v }
-            if let s = now["o3"] as? String, let v = Double(s) { ext["ozone"] = v }
-            if let s = now["no2"] as? String, let v = Double(s) { ext["no2"] = v }
+        if let w = wJson {
+            if let v = asDouble((w["temperature"] as? [String: Any])?["value"]) {
+                tempC = (v * 10.0).rounded() / 10.0
+            }
+            if let v = asDouble((w["feelsLike"] as? [String: Any])?["value"]) {
+                ext["apparentTempC"] = (v * 10.0).rounded() / 10.0
+            }
+            if let h = asDouble(w["humidity"]) {
+                humPct = h <= 1.0 ? (h * 100.0).rounded() : h.rounded()
+            }
+            if let v = asDouble((w["pressure"] as? [String: Any])?["value"]) {
+                pressHpa = (v * 10.0).rounded() / 10.0
+            }
+            if let v = asDouble((w["dewPoint"] as? [String: Any])?["value"]) {
+                ext["dewPointC"] = (v * 10.0).rounded() / 10.0
+            }
+            if let wind = w["wind"] as? [String: Any],
+               let spd = wind["speed"] as? [String: Any],
+               let v = asDouble(spd["value"]) {
+                let unit = (spd["unit"] as? String) ?? ""
+                let kmh = unit == "m/s" ? v * 3.6 : v
+                ext["windSpeedKmh"] = (kmh * 10.0).rounded() / 10.0
+            }
+            if let precip = w["precipitation"] as? [String: Any],
+               let amt = precip["amount"] as? [String: Any],
+               let v = asDouble(amt["value"]) {
+                ext["precipitationMm"] = v
+            }
+            if let uv = asDouble(w["uvIndex"]) {
+                ext["uvIndex"] = uv
+            }
+            if let cond = w["condition"] as? [String: Any],
+               let t = cond["text"] as? String, !t.isEmpty {
+                ext["weatherText"] = t
+            }
         }
 
-        if let daily = iJson?["daily"] as? [[String: Any]] {
+        if let a = aJson {
+            if let indexes = a["indexes"] as? [[String: Any]], !indexes.isEmpty {
+                let cn = indexes.first(where: { ($0["code"] as? String) == "cn-mee" }) ?? indexes[0]
+                if let v = asDouble(cn["aqi"]) { aqi = Int(v.rounded()) }
+            }
+            if let pollutants = a["pollutants"] as? [[String: Any]] {
+                for pol in pollutants {
+                    guard let code = pol["code"] as? String,
+                          let conc = pol["concentration"] as? [String: Any],
+                          let v = asDouble(conc["value"])
+                    else { continue }
+                    let r = (v * 10.0).rounded() / 10.0
+                    switch code {
+                    case "pm2p5": pm25 = r
+                    case "pm10": ext["pm10"] = r
+                    case "o3": ext["ozone"] = r
+                    case "no2": ext["no2"] = r
+                    default: break
+                    }
+                }
+            }
+        }
+
+        if (iJson?["code"] as? String) == "200", let daily = iJson?["daily"] as? [[String: Any]] {
             for item in daily {
                 let t = item["type"] as? String
                 if t == "7" {

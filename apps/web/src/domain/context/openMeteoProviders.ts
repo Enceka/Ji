@@ -278,23 +278,26 @@ export async function testQWeatherConnection(
   if (!host) throw new Error('请先填写和风天气接口域名（API Host）');
   if (!key) throw new Error('请先填写和风天气 API 密钥');
 
-  const url = `${host}/v7/weather/now?location=116.41,39.90&lang=zh`;
+  const url = `${host}/weather/v1/current/39.90/116.41?lang=zh`;
   const res = await fetcher(url, { headers: { 'X-QW-Api-Key': key } });
   if (res.status === 401 || res.status === 403) {
-    throw new Error('和风天气密钥无效或无权限，请核对 API Host 与 Key');
+    throw new Error('和风天气密钥无效或 API Host 未授权，请核对控制台配置');
   }
   if (!res.ok) {
     throw new Error(`和风天气连接失败（状态码 ${res.status}）`);
   }
-  const data = (await res.json()) as { code?: string };
-  if (data.code && data.code !== '200') {
-    throw new Error(`和风天气返回错误码：${data.code}`);
+  const data = (await res.json()) as { temperature?: { value?: number }; error?: { detail?: string } };
+  if (data.error?.detail) {
+    throw new Error(`和风天气返回错误：${data.error.detail}`);
+  }
+  if (data.temperature?.value == null) {
+    throw new Error('和风天气响应格式异常，请核对接口域名');
   }
 }
 
 /**
- * 可选和风天气采集器（用户自填个人免费 Key，月 5 万次额度）：
- * - 仅在实时记录（<= 3h）时启用，拉取中国区实况天气、实时空气质量与过敏/感冒生活指数（type=7,9）；
+ * 可选和风天气采集器（用户自填个人免费 Key + 专属 API Host）：
+ * - 仅在实时记录（<= 3h）时启用，调用最新 V1 实况天气（/weather/v1/current）、V1 空气质量（/airquality/v1/current）与 V7 过敏/感冒指数（/v7/indices/1d?type=7,9）；
  * - 历史补记自动返回 null，由 Open-Meteo Archive 兜底。
  */
 export class QWeatherProvider implements ContextProvider {
@@ -314,13 +317,14 @@ export class QWeatherProvider implements ContextProvider {
     if (!host || !apiKey) return null;
 
     const { latitude, longitude, label } = query.location;
-    const loc = `${longitude.toFixed(2)},${latitude.toFixed(2)}`;
+    const latStr = latitude.toFixed(2);
+    const lonStr = longitude.toFixed(2);
     const headers = { 'X-QW-Api-Key': apiKey };
 
     const [weatherRes, airRes, indicesRes] = await Promise.allSettled([
-      this.fetcher(`${host}/v7/weather/now?location=${loc}&lang=zh`, { headers }),
-      this.fetcher(`${host}/v7/air/now?location=${loc}&lang=zh`, { headers }),
-      this.fetcher(`${host}/v7/indices/1d?type=7,9&location=${loc}&lang=zh`, { headers }),
+      this.fetcher(`${host}/weather/v1/current/${latStr}/${lonStr}?lang=zh`, { headers }),
+      this.fetcher(`${host}/airquality/v1/current/${latStr}/${lonStr}?lang=zh`, { headers }),
+      this.fetcher(`${host}/v7/indices/1d?type=7,9&location=${lonStr},${latStr}&lang=zh`, { headers }),
     ]);
 
     let temperatureC: number | null = null;
@@ -330,23 +334,40 @@ export class QWeatherProvider implements ContextProvider {
     let dewPointC: number | null = null;
     let windSpeedKmh: number | null = null;
     let precipitationMm: number | null = null;
+    let uvIndex: number | null = null;
     let weatherText: string | null = null;
 
     if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
       const w = (await weatherRes.value.json()) as {
-        code?: string;
-        now?: Record<string, string>;
+        condition?: { text?: string };
+        temperature?: { value?: number };
+        feelsLike?: { value?: number };
+        humidity?: number;
+        pressure?: { value?: number };
+        dewPoint?: { value?: number };
+        wind?: { speed?: { value?: number; unit?: string } };
+        precipitation?: { amount?: { value?: number } };
+        uvIndex?: number;
       };
-      if (w.code === '200' && w.now) {
-        temperatureC = toNumberOrNull(w.now.temp);
-        humidityPct = toNumberOrNull(w.now.humidity);
-        pressureHpa = toNumberOrNull(w.now.pressure);
-        apparentTempC = toNumberOrNull(w.now.feelsLike);
-        dewPointC = toNumberOrNull(w.now.dew);
-        windSpeedKmh = toNumberOrNull(w.now.windSpeed);
-        precipitationMm = toNumberOrNull(w.now.precip);
-        weatherText = w.now.text?.trim() || null;
+      const tVal = toNumberOrNull(w.temperature?.value);
+      if (tVal != null) temperatureC = round1(tVal);
+      const flVal = toNumberOrNull(w.feelsLike?.value);
+      if (flVal != null) apparentTempC = round1(flVal);
+      const humVal = toNumberOrNull(w.humidity);
+      if (humVal != null) {
+        humidityPct = humVal <= 1 ? Math.round(humVal * 100) : Math.round(humVal);
       }
+      const pVal = toNumberOrNull(w.pressure?.value);
+      if (pVal != null) pressureHpa = round1(pVal);
+      const dewVal = toNumberOrNull(w.dewPoint?.value);
+      if (dewVal != null) dewPointC = round1(dewVal);
+      const windVal = toNumberOrNull(w.wind?.speed?.value);
+      if (windVal != null) {
+        windSpeedKmh = w.wind?.speed?.unit === 'm/s' ? round1(windVal * 3.6) : round1(windVal);
+      }
+      precipitationMm = toNumberOrNull(w.precipitation?.amount?.value);
+      uvIndex = toNumberOrNull(w.uvIndex);
+      weatherText = w.condition?.text?.trim() || null;
     }
 
     let aqi: number | null = null;
@@ -357,16 +378,23 @@ export class QWeatherProvider implements ContextProvider {
 
     if (airRes.status === 'fulfilled' && airRes.value.ok) {
       const a = (await airRes.value.json()) as {
-        code?: string;
-        now?: Record<string, string>;
+        indexes?: Array<{ code?: string; aqi?: number }>;
+        pollutants?: Array<{ code?: string; concentration?: { value?: number } }>;
       };
-      if (a.code === '200' && a.now) {
-        const parsedAqi = toNumberOrNull(a.now.aqi);
-        aqi = parsedAqi != null ? Math.round(parsedAqi) : null;
-        pm25 = toNumberOrNull(a.now.pm2p5);
-        pm10 = toNumberOrNull(a.now.pm10);
-        ozone = toNumberOrNull(a.now.o3);
-        no2 = toNumberOrNull(a.now.no2);
+      if (Array.isArray(a.indexes) && a.indexes.length > 0) {
+        const cnIdx = a.indexes.find((x) => x.code === 'cn-mee') ?? a.indexes[0];
+        const parsedAqi = toNumberOrNull(cnIdx?.aqi);
+        if (parsedAqi != null) aqi = Math.round(parsedAqi);
+      }
+      if (Array.isArray(a.pollutants)) {
+        for (const pol of a.pollutants) {
+          const val = toNumberOrNull(pol.concentration?.value);
+          if (val == null) continue;
+          if (pol.code === 'pm2p5') pm25 = round1(val);
+          else if (pol.code === 'pm10') pm10 = round1(val);
+          else if (pol.code === 'o3') ozone = round1(val);
+          else if (pol.code === 'no2') no2 = round1(val);
+        }
       }
     }
 
@@ -424,6 +452,7 @@ export class QWeatherProvider implements ContextProvider {
         dewPointC,
         windSpeedKmh,
         precipitationMm,
+        uvIndex,
         pm10,
         ozone,
         no2,
