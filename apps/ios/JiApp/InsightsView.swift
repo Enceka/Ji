@@ -304,13 +304,26 @@ struct InsightsView: View {
                     }
 
                     if let rep = activeReport {
-                        Text(rep.markdownContent)
-                            .font(.footnote)
-                            .foregroundStyle(JiTheme.textPrimary)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(JiTheme.bgSubtle)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        let mdExport = "# \(activeTopic?.name ?? "事件") · \(rep.periodKey) 总结\n\n- 模型：\(rep.modelName ?? "AI")\n\n\(rep.markdownContent)\n"
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("\(rep.periodKey) · \(rep.modelName ?? "AI")")
+                                    .font(.caption2)
+                                    .foregroundStyle(JiTheme.textTertiary)
+                                Spacer()
+                                ShareLink(item: mdExport) {
+                                    Text("导出 Markdown")
+                                        .font(.caption2)
+                                }
+                            }
+                            Text(rep.markdownContent)
+                                .font(.footnote)
+                                .foregroundStyle(JiTheme.textPrimary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(JiTheme.bgSubtle)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
                         Text("点击「生成总结」获取当前周期的 AI 规律解读")
                             .font(.footnote)

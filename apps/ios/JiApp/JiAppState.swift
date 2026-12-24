@@ -200,16 +200,6 @@ public final class JiAppState: ObservableObject {
         var prompt: YesterdayPromptState? = nil
         var primaryRule: ReminderRule? = nil
         if let primary = activeTopics.first {
-            let yMs = DateKeyFormatter.nowMs() - 86_400_000
-            let yKey = DateKeyFormatter.formatLocalDateKey(ms: yMs)
-            let dismissed = (try? store.getMeta("dismiss_backfill_\(primary.id)_\(yKey)")) == "1"
-            let loggedYesterday = entries.contains {
-                $0.entry.topicId == primary.id && DateKeyFormatter.formatLocalDateKey(ms: $0.entry.occurredAt) == yKey
-            }
-            if !dismissed && !loggedYesterday {
-                prompt = YesterdayPromptState(topic: primary, yesterdayKey: yKey)
-            }
-
             let rules = (try? store.listReminderRules()) ?? []
             if let hit = rules.first(where: { $0.topicId == primary.id }) {
                 primaryRule = hit
@@ -228,6 +218,16 @@ public final class JiAppState: ObservableObject {
                 )
                 try? store.upsertReminderRule(created)
                 primaryRule = created
+            }
+
+            let yMs = DateKeyFormatter.nowMs() - 86_400_000
+            let yKey = DateKeyFormatter.formatLocalDateKey(ms: yMs)
+            let dismissed = (try? store.getMeta("dismiss_backfill_\(primary.id)_\(yKey)")) == "1"
+            let loggedYesterday = entries.contains {
+                $0.entry.topicId == primary.id && DateKeyFormatter.formatLocalDateKey(ms: $0.entry.occurredAt) == yKey
+            }
+            if (primaryRule?.enabled ?? true) && !dismissed && !loggedYesterday {
+                prompt = YesterdayPromptState(topic: primary, yesterdayKey: yKey)
             }
         }
 

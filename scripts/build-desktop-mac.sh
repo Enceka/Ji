@@ -13,6 +13,9 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$TARGET_DIR/release/ji-desktop" "$APP_DIR/Contents/MacOS/ji-desktop"
 chmod +x "$APP_DIR/Contents/MacOS/ji-desktop"
+if [ -f "$ROOT/apps/desktop/assets/AppIcon.icns" ]; then
+  cp "$ROOT/apps/desktop/assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+fi
 
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,6 +28,8 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <string>记</string>
   <key>CFBundleExecutable</key>
   <string>ji-desktop</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>app.ji.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key>

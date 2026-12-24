@@ -39,6 +39,7 @@ class JiAppController(context: Context) {
     var baselines by mutableStateOf<List<DailyWeatherBaseline>>(emptyList())
     var reports by mutableStateOf<List<AnalysisReport>>(emptyList())
     var yesterdayPrompt by mutableStateOf<YesterdayPrompt?>(null)
+    var reminderRule by mutableStateOf<ReminderRule?>(null)
     var defaultCityKey by mutableStateOf(PresetCity.DEFAULT_KEY)
     var defaultCity by mutableStateOf(PresetCity.lookup(PresetCity.DEFAULT_KEY))
     var geocodingConfig by mutableStateOf(GeocodingConfig())
@@ -78,14 +79,31 @@ class JiAppController(context: Context) {
         val theme = store.getMeta("theme_preference") ?: "system"
 
         var prompt: YesterdayPrompt? = null
+        var primaryRule: ReminderRule? = null
         val primary = active.firstOrNull()
         if (primary != null) {
+            val rules = store.listReminderRules()
+            primaryRule = rules.firstOrNull { it.topicId == primary.id } ?: run {
+                val nowMs = System.currentTimeMillis()
+                val created = ReminderRule(
+                    id = UUIDv7.generate(nowMs),
+                    topicId = primary.id,
+                    enabled = true,
+                    strategy = "next_day_morning",
+                    triggerTimeHhmm = "09:30",
+                    lookbackHours = 24,
+                    updatedAt = nowMs,
+                    deviceId = store.getDeviceId(),
+                )
+                store.upsertReminderRule(created)
+                created
+            }
             val yKey = LocalDate.now(zone).minusDays(1).toString()
             val dismissed = store.getMeta("dismiss_backfill_${primary.id}_$yKey") == "1"
             val logged = entries.any {
                 it.entry.topicId == primary.id && DateKeyUtils.formatLocalDateKey(it.entry.occurredAt, zone) == yKey
             }
-            if (!dismissed && !logged) prompt = YesterdayPrompt(primary, yKey)
+            if (primaryRule.enabled && !dismissed && !logged) prompt = YesterdayPrompt(primary, yKey)
         }
 
         allTopics = every
@@ -99,6 +117,7 @@ class JiAppController(context: Context) {
         baselines = store.listWeatherBaselines(resolvedCity.key)
         reports = store.listReports()
         yesterdayPrompt = prompt
+        reminderRule = primaryRule
         autoWeatherEnabled = autoW
         themePref = theme
         aiConfig = AiClientConfig(
@@ -185,6 +204,22 @@ class JiAppController(context: Context) {
         val p = yesterdayPrompt ?: return
         store.setMeta("dismiss_backfill_${p.topic.id}_${p.yesterdayKey}", "1")
         reload()
+    }
+
+    fun cycleReminderRule(): ReminderRule? {
+        val current = reminderRule ?: return null
+        val next = when {
+            !current.enabled -> current.copy(enabled = true, strategy = "next_day_morning", triggerTimeHhmm = "09:30")
+            current.strategy == "next_day_morning" -> current.copy(strategy = "same_day_evening", triggerTimeHhmm = "21:00")
+            else -> current.copy(enabled = false)
+        }.copy(
+            updatedAt = System.currentTimeMillis(),
+            syncVersion = current.syncVersion + 1,
+        )
+        store.upsertReminderRule(next)
+        ReminderNotifier.schedule(appContext, next)
+        reload()
+        return next
     }
 
     fun createTopic(name: String, icon: String, scale: Int, quickTags: List<String>, severityLabels: List<String> = emptyList()) {

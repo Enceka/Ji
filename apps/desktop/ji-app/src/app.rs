@@ -1,16 +1,23 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{Datelike, Local};
 use directories::{ProjectDirs, UserDirs};
-use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, Window, actions};
+use gpui::{
+    AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding,
+    PathPromptOptions, Window, actions,
+};
 use ji_core::{
     AiAnalysisClient, AiClientConfig, AnalysisReport, DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline,
     EnrichmentStatus, EntryWithContext, EventEntry, EventTopic, GeocodingConfig,
-    GeocodingProvider, PresetCity, ReportPeriodType, SqliteStore, SyncEnvelope, WeatherService,
-    WebDavConfig, WebDavSyncClient, analyze_cross_topic_links, build_analysis_digest_json,
-    decrypt_envelope, default_severity_labels, export_entries_to_csv, format_local_date_key,
-    generate_uuidv7, is_encrypted_payload, now_ms, resolve_severity_labels,
+    GeocodingProvider, PresetCity, ReminderRule, ReminderStrategy, ReportPeriodType, SqliteStore,
+    SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient, analyze_cross_topic_links,
+    build_analysis_digest_json, decrypt_envelope, default_severity_labels, export_entries_to_csv,
+    format_local_date_key, generate_uuidv7, is_encrypted_payload, now_ms, parse_local_date_key,
+    resolve_severity_labels,
 };
 
 use crate::text_input::TextInput;
@@ -50,6 +57,7 @@ pub enum ReviewPeriod {
 pub enum SettingsSubPage {
     Root,
     Topics,
+    Reminder,
     Location,
     Ai,
     Sync,
@@ -75,12 +83,24 @@ pub struct JiDesktopApp {
     pub ai_config: AiClientConfig,
     pub webdav_config: WebDavConfig,
     pub custom_severity_labels: HashMap<String, Vec<String>>,
+    pub reminder_rule: Option<ReminderRule>,
+    pub yesterday_prompt: Option<(EventTopic, String)>,
+    pub icon_image_cache: HashMap<String, Arc<Image>>,
 
     // Record tab form state
     pub record_severity: i32,
-    pub record_backfill_days: i64, // 0 = now, 1 = yesterday, 2 = day before
+    pub record_backfill_days: i64, // 0 = now, 1 = yesterday, 2 = day before, -1 = custom date
+    pub record_custom_date_input: Entity<TextInput>,
     pub record_selected_tags: HashSet<String>,
     pub note_input: Entity<TextInput>,
+    pub enriching_entry_ids: HashSet<String>,
+
+    // Inline entry editing state
+    pub editing_entry_id: Option<String>,
+    pub edit_date_input: Entity<TextInput>,
+    pub edit_severity: i32,
+    pub edit_selected_tags: HashSet<String>,
+    pub edit_note_input: Entity<TextInput>,
 
     // Review tab state
     pub review_period: ReviewPeriod,
@@ -91,13 +111,20 @@ pub struct JiDesktopApp {
     // Insights tab state
     pub insight_period: ReportPeriodType,
     pub insight_include_notes: bool,
+    pub selected_report_id: Option<String>,
     pub is_ai_loading: bool,
     pub is_baseline_loading: bool,
+
+    // Settings: Reminder state
+    pub reminder_enabled: bool,
+    pub reminder_strategy: ReminderStrategy,
+    pub reminder_time_input: Entity<TextInput>,
 
     // Settings: Topic editor state
     pub editing_topic_id: Option<String>,
     pub topic_name_input: Entity<TextInput>,
     pub topic_icon_input: Entity<TextInput>,
+    pub topic_custom_image_icon: Option<String>,
     pub topic_quantified: bool,
     pub topic_severity_scale: i32,
     pub topic_sev_inputs: [Entity<TextInput>; 5],
@@ -207,6 +234,17 @@ impl JiDesktopApp {
             false,
             false,
         );
+        let default_custom_date = format_local_date_key(now_ms() - 3 * 86_400_000);
+        let record_custom_date_input = make_input(
+            cx,
+            "YYYY-MM-DD",
+            &default_custom_date,
+            false,
+            false,
+        );
+        let edit_date_input = make_input(cx, "YYYY-MM-DD", "", false, false);
+        let edit_note_input = make_input(cx, "修改备注内容", "", false, false);
+        let reminder_time_input = make_input(cx, "HH:mm，如 09:30", "09:30", false, false);
         let topic_name_input = make_input(cx, "例如：鼻炎鼻塞、偏头痛、噩梦", "", false, false);
         let topic_icon_input = make_input(cx, "输入图标或简称，如 🌙", "📝", false, false);
         let defaults5 = default_severity_labels(5);
@@ -294,7 +332,7 @@ impl JiDesktopApp {
             false,
         );
 
-        Self {
+        let mut app = Self {
             db_path,
             focus_handle: cx.focus_handle(),
             theme,
@@ -310,21 +348,36 @@ impl JiDesktopApp {
             ai_config,
             webdav_config,
             custom_severity_labels,
+            reminder_rule: None,
+            yesterday_prompt: None,
+            icon_image_cache: HashMap::new(),
             record_severity: 3,
             record_backfill_days: 0,
+            record_custom_date_input,
             record_selected_tags: HashSet::new(),
             note_input,
+            enriching_entry_ids: HashSet::new(),
+            editing_entry_id: None,
+            edit_date_input,
+            edit_severity: 3,
+            edit_selected_tags: HashSet::new(),
+            edit_note_input,
             review_period: ReviewPeriod::Month,
             review_year,
             review_month,
             review_quarter,
             insight_period: ReportPeriodType::Year,
             insight_include_notes: true,
+            selected_report_id: None,
             is_ai_loading: false,
             is_baseline_loading: false,
+            reminder_enabled: true,
+            reminder_strategy: ReminderStrategy::NextDayMorning,
+            reminder_time_input,
             editing_topic_id: None,
             topic_name_input,
             topic_icon_input,
+            topic_custom_image_icon: None,
             topic_quantified: true,
             topic_severity_scale: 5,
             topic_sev_inputs,
@@ -350,7 +403,16 @@ impl JiDesktopApp {
             is_syncing: false,
             import_path_input,
             status_message: None,
+        };
+        app.reload_from_db();
+        if let Some(ref rule) = app.reminder_rule {
+            app.reminder_enabled = rule.enabled;
+            app.reminder_strategy = rule.strategy.clone();
+            let hhmm = rule.trigger_time_hhmm.clone();
+            app.reminder_time_input
+                .update(cx, |i, cx| i.set_value(hhmm, cx));
         }
+        app
     }
 
     pub fn active_topics(&self) -> Vec<&EventTopic> {
@@ -405,7 +467,74 @@ impl JiDesktopApp {
                 .unwrap_or_default();
             self.reports = store.list_reports(None).unwrap_or_default();
             self.custom_severity_labels = store.load_topic_severity_labels().unwrap_or_default();
+
+            // Rebuild decoded image cache for any data:image/ topic icons
+            let icons: Vec<String> = self.topics.iter().map(|t| t.icon.clone()).collect();
+            for icon in icons {
+                self.ensure_icon_cached(&icon);
+            }
+
+            // Load / initialize primary reminder rule & yesterday prompt
+            let mut prompt = None;
+            let mut primary_rule = None;
+            if let Some(primary) = self.topics.iter().find(|t| !t.is_archived).cloned() {
+                let rules = store.list_reminder_rules().unwrap_or_default();
+                let rule = if let Some(hit) = rules.into_iter().find(|r| r.topic_id == primary.id) {
+                    hit
+                } else {
+                    let now = now_ms();
+                    let dev = store.get_device_id().unwrap_or_else(|_| "dev-desktop".into());
+                    let created = ReminderRule {
+                        id: generate_uuidv7(Some(now)),
+                        topic_id: primary.id.clone(),
+                        enabled: true,
+                        strategy: ReminderStrategy::NextDayMorning,
+                        trigger_time_hhmm: "09:30".into(),
+                        lookback_hours: 24,
+                        updated_at: now,
+                        deleted_at: None,
+                        device_id: dev,
+                        sync_version: 1,
+                    };
+                    let _ = store.upsert_reminder(&created);
+                    created
+                };
+                let y_key = format_local_date_key(now_ms() - 86_400_000);
+                let dismiss_key = format!("dismiss_backfill_{}_{}", primary.id, y_key);
+                let dismissed = store.get_meta(&dismiss_key).ok().flatten().as_deref() == Some("1");
+                let logged_yesterday = self.entries.iter().any(|e| {
+                    e.entry.topic_id == primary.id
+                        && format_local_date_key(e.entry.occurred_at) == y_key
+                });
+                if rule.enabled && !dismissed && !logged_yesterday {
+                    prompt = Some((primary, y_key));
+                }
+                primary_rule = Some(rule);
+            }
+            self.reminder_rule = primary_rule;
+            self.yesterday_prompt = prompt;
         }
+    }
+
+    pub fn ensure_icon_cached(&mut self, icon: &str) {
+        if !icon.starts_with("data:image/") || self.icon_image_cache.contains_key(icon) {
+            return;
+        }
+        let Some((header, b64)) = icon.split_once(',') else {
+            return;
+        };
+        let Ok(bytes) = BASE64.decode(b64.trim()) else {
+            return;
+        };
+        let format = if header.contains("png") {
+            ImageFormat::Png
+        } else if header.contains("webp") {
+            ImageFormat::Webp
+        } else {
+            ImageFormat::Jpeg
+        };
+        let img = Arc::new(Image::from_bytes(format, bytes));
+        self.icon_image_cache.insert(icon.to_string(), img);
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
@@ -424,6 +553,10 @@ impl JiDesktopApp {
         }
         let all_inputs = [
             &self.note_input,
+            &self.record_custom_date_input,
+            &self.edit_date_input,
+            &self.edit_note_input,
+            &self.reminder_time_input,
             &self.topic_name_input,
             &self.topic_icon_input,
             &self.topic_sev_inputs[0],
@@ -469,8 +602,20 @@ impl JiDesktopApp {
             return;
         };
         let now = now_ms();
-        let occurred_at = now - self.record_backfill_days * 86_400_000;
-        let is_backfill = self.record_backfill_days > 0;
+        let (occurred_at, is_backfill) = if self.record_backfill_days == -1 {
+            let raw_date = self.record_custom_date_input.read(cx).value().trim().to_string();
+            let Some(parsed_ms) = parse_local_date_key(&raw_date, 12, 0) else {
+                self.set_status("日期格式有误，请按 YYYY-MM-DD 填写（如 2026-12-20）", true, cx);
+                return;
+            };
+            let today_key = format_local_date_key(now);
+            (parsed_ms, raw_date != today_key)
+        } else {
+            (
+                now - self.record_backfill_days * 86_400_000,
+                self.record_backfill_days > 0,
+            )
+        };
         let severity = if topic.severity_scale <= 1 {
             1
         } else {
@@ -518,29 +663,194 @@ impl JiDesktopApp {
         self.set_status("已记录，正在后台补充天气与空气质量…", false, cx);
 
         // Background weather enrichment
+        self.refetch_entry_weather(entry_id, cx);
+    }
+
+    pub fn refetch_entry_weather(&mut self, entry_id: String, cx: &mut Context<Self>) {
+        if self.enriching_entry_ids.contains(&entry_id) {
+            return;
+        }
+        self.enriching_entry_ids.insert(entry_id.clone());
+        cx.notify();
         let db_path = self.db_path.clone();
         let city = self.default_city.clone();
+        let eid = entry_id.clone();
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_executor()
                 .spawn(async move {
                     if let Ok(bg_store) = SqliteStore::open(&db_path) {
-                        WeatherService::enrich_entry(&bg_store, &entry_id, &city)
+                        WeatherService::enrich_entry(&bg_store, &eid, &city)
                     } else {
                         false
                     }
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                view.enriching_entry_ids.remove(&entry_id);
                 view.reload_from_db();
                 if ok {
-                    view.set_status("已记录并补充天气信息", false, cx);
+                    view.set_status("已更新天气与空气质量信息", false, cx);
                 } else {
-                    view.set_status("已保存本地记录（天气稍后可补采）", false, cx);
+                    view.set_status("天气获取失败，可稍后重试", true, cx);
                 }
             });
         })
         .detach();
+    }
+
+    pub fn start_edit_entry(&mut self, item: &EntryWithContext, cx: &mut Context<Self>) {
+        self.editing_entry_id = Some(item.entry.id.clone());
+        let date_str = format_local_date_key(item.entry.occurred_at);
+        self.edit_date_input
+            .update(cx, |i, cx| i.set_value(date_str, cx));
+        self.edit_severity = item.entry.severity;
+        self.edit_selected_tags = item.entry.tags.iter().cloned().collect();
+        self.edit_note_input
+            .update(cx, |i, cx| i.set_value(item.entry.note.clone(), cx));
+        cx.notify();
+    }
+
+    pub fn cancel_edit_entry(&mut self, cx: &mut Context<Self>) {
+        self.editing_entry_id = None;
+        cx.notify();
+    }
+
+    pub fn save_edit_entry(&mut self, refetch_weather: bool, cx: &mut Context<Self>) {
+        let Some(ref eid) = self.editing_entry_id.clone() else {
+            return;
+        };
+        let Some(existing) = self.entries.iter().find(|e| &e.entry.id == eid).cloned() else {
+            return;
+        };
+        let date_raw = self.edit_date_input.read(cx).value().trim().to_string();
+        let orig_date = format_local_date_key(existing.entry.occurred_at);
+        let occurred_at = if date_raw == orig_date {
+            existing.entry.occurred_at
+        } else if let Some(ms) = parse_local_date_key(&date_raw, 12, 0) {
+            ms
+        } else {
+            self.set_status("日期格式有误，请按 YYYY-MM-DD 填写", true, cx);
+            return;
+        };
+        let mut tags: Vec<String> = self.edit_selected_tags.iter().cloned().collect();
+        tags.sort();
+        let note = self.edit_note_input.read(cx).value().trim().to_string();
+        let scale = existing
+            .topic
+            .as_ref()
+            .map(|t| t.severity_scale)
+            .unwrap_or(5);
+        let severity = if scale <= 1 {
+            1
+        } else {
+            self.edit_severity.clamp(1, scale)
+        };
+
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let now = now_ms();
+            let dev = store.get_device_id().unwrap_or_else(|_| "dev-desktop".into());
+            let updated = EventEntry {
+                occurred_at,
+                is_backfill: date_raw != format_local_date_key(existing.entry.recorded_at),
+                severity,
+                tags,
+                note,
+                updated_at: now,
+                device_id: dev,
+                sync_version: existing.entry.sync_version + 1,
+                ..existing.entry
+            };
+            if let Err(e) = store.upsert_entry(&updated) {
+                self.set_status(format!("保存修改失败：{e}"), true, cx);
+                return;
+            }
+            self.editing_entry_id = None;
+            self.reload_from_db();
+            if refetch_weather || date_raw != orig_date {
+                self.set_status("已保存修改，正在更新天气…", false, cx);
+                self.refetch_entry_weather(updated.id, cx);
+            } else {
+                self.set_status("记录已更新", false, cx);
+            }
+        }
+    }
+
+    pub fn dismiss_yesterday_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some((topic, y_key)) = self.yesterday_prompt.clone() else {
+            return;
+        };
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let key = format!("dismiss_backfill_{}_{}", topic.id, y_key);
+            let _ = store.set_meta(&key, "1", None);
+            self.reload_from_db();
+            cx.notify();
+        }
+    }
+
+    pub fn save_reminder_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(mut rule) = self.reminder_rule.clone() else {
+            return;
+        };
+        let raw_time = self.reminder_time_input.read(cx).value().trim().to_string();
+        let valid_time = {
+            let parts: Vec<&str> = raw_time.split(':').collect();
+            if parts.len() == 2 {
+                if let (Ok(h), Ok(m)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
+                    if h < 24 && m < 60 {
+                        Some(format!("{h:02}:{m:02}"))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        let Some(hhmm) = valid_time else {
+            self.set_status("时间格式有误，请按 HH:mm 填写（如 09:30）", true, cx);
+            return;
+        };
+        rule.enabled = self.reminder_enabled;
+        rule.strategy = self.reminder_strategy.clone();
+        rule.trigger_time_hhmm = hhmm.clone();
+        rule.updated_at = now_ms();
+        rule.sync_version += 1;
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let _ = store.upsert_reminder(&rule);
+            self.reminder_time_input
+                .update(cx, |i, cx| i.set_value(hhmm, cx));
+            self.reload_from_db();
+            self.set_status("补记提醒设置已保存", false, cx);
+        }
+    }
+
+    pub fn export_report_markdown(&mut self, report: &AnalysisReport, cx: &mut Context<Self>) {
+        let topic_name = self
+            .topics
+            .iter()
+            .find(|t| t.id == report.topic_id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "事件".into());
+        let date = format_local_date_key(report.created_at);
+        let md = format!(
+            "# {topic_name} · {} 总结\n\n- 生成日期：{date}\n- 模型：{}\n\n{}\n",
+            report.period_key,
+            report.model_name.as_deref().unwrap_or("AI"),
+            report.markdown_content.trim()
+        );
+        let safe_name: String = topic_name
+            .chars()
+            .map(|c| if c == '/' || c == '\\' { '-' } else { c })
+            .collect();
+        let out_path =
+            Self::downloads_dir().join(format!("ji-insight-{safe_name}-{}.md", report.period_key));
+        match std::fs::write(&out_path, md) {
+            Ok(()) => self.set_status(format!("已导出 Markdown 至 {}", out_path.display()), false, cx),
+            Err(e) => self.set_status(format!("导出失败：{e}"), true, cx),
+        }
     }
 
     pub fn delete_entry(&mut self, entry_id: String, cx: &mut Context<Self>) {
@@ -678,6 +988,7 @@ impl JiDesktopApp {
         self.editing_topic_id = None;
         self.topic_name_input.update(cx, |i, cx| i.clear(cx));
         self.topic_icon_input.update(cx, |i, cx| i.set_value("📝", cx));
+        self.topic_custom_image_icon = None;
         self.topic_quantified = true;
         self.topic_severity_scale = 5;
         let defs = default_severity_labels(5);
@@ -693,8 +1004,15 @@ impl JiDesktopApp {
         self.editing_topic_id = Some(topic.id.clone());
         self.topic_name_input
             .update(cx, |i, cx| i.set_value(topic.name.clone(), cx));
-        self.topic_icon_input
-            .update(cx, |i, cx| i.set_value(topic.icon.clone(), cx));
+        if topic.icon.starts_with("data:image/") {
+            self.topic_custom_image_icon = Some(topic.icon.clone());
+            self.ensure_icon_cached(&topic.icon);
+            self.topic_icon_input.update(cx, |i, cx| i.clear(cx));
+        } else {
+            self.topic_custom_image_icon = None;
+            self.topic_icon_input
+                .update(cx, |i, cx| i.set_value(topic.icon.clone(), cx));
+        }
         let scale = topic.severity_scale.clamp(1, 5);
         self.topic_quantified = scale > 1;
         self.topic_severity_scale = if scale > 1 { scale } else { 5 };
@@ -735,17 +1053,63 @@ impl JiDesktopApp {
         cx.notify();
     }
 
+    pub fn pick_topic_image_icon(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择事件图标图片".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let encoded = cx
+                .background_executor()
+                .spawn(async move {
+                    let img = image::open(&path).map_err(|_| "无法读取图片，请选择 JPG/PNG/WebP 文件".to_string())?;
+                    let thumb = img.resize_to_fill(96, 96, image::imageops::FilterType::Triangle);
+                    let rgb_img = thumb.to_rgb8();
+                    let mut buf = Cursor::new(Vec::new());
+                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 78);
+                    enc.encode_image(&rgb_img)
+                        .map_err(|_| "图片压缩失败".to_string())?;
+                    Ok::<String, String>(format!(
+                        "data:image/jpeg;base64,{}",
+                        BASE64.encode(buf.into_inner())
+                    ))
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| match encoded {
+                Ok(data_url) => {
+                    view.ensure_icon_cached(&data_url);
+                    view.topic_custom_image_icon = Some(data_url);
+                    view.set_status("已载入图片图标，点击「保存事件」生效", false, cx);
+                }
+                Err(e) => view.set_status(e, true, cx),
+            });
+        })
+        .detach();
+    }
+
     pub fn save_topic_form(&mut self, cx: &mut Context<Self>) {
         let name = self.topic_name_input.read(cx).value().trim().to_string();
         if name.is_empty() {
             self.set_status("请输入事件名称", true, cx);
             return;
         }
-        let icon_raw = self.topic_icon_input.read(cx).value().trim().to_string();
-        let icon = if icon_raw.is_empty() {
-            "📝".to_string()
+        let icon = if let Some(ref img_data) = self.topic_custom_image_icon {
+            img_data.clone()
         } else {
-            icon_raw
+            let icon_raw = self.topic_icon_input.read(cx).value().trim().to_string();
+            if icon_raw.is_empty() {
+                "📝".to_string()
+            } else {
+                icon_raw
+            }
         };
         let scale = if self.topic_quantified {
             self.topic_severity_scale.clamp(2, 5)

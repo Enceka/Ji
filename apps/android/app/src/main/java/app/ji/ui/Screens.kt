@@ -776,7 +776,9 @@ private fun KpiMini(palette: JiPalette, title: String, value: String, sub: Strin
 
 @Composable
 fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
+    val context = LocalContext.current
     var selectedTopicId by remember { mutableStateOf<String?>(null) }
+    var selectedReportId by remember { mutableStateOf<String?>(null) }
     var periodType by remember { mutableStateOf("year") }
     var includeNotes by remember { mutableStateOf(true) }
     var showDigest by remember { mutableStateOf(false) }
@@ -797,7 +799,8 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
     val crossLinks = remember(activeTopic, controller.topics, controller.allEntries) {
         activeTopic?.let { JiAnalytics.analyzeCrossTopicLinks(it.id, controller.topics, controller.allEntries) } ?: emptyList()
     }
-    val latestReport = activeTopic?.let { t -> controller.reports.firstOrNull { it.topicId == t.id } }
+    val topicReports = activeTopic?.let { t -> controller.reports.filter { it.topicId == t.id } } ?: emptyList()
+    val activeReport = topicReports.firstOrNull { it.id == selectedReportId } ?: topicReports.firstOrNull()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(palette.bgApp),
@@ -905,11 +908,35 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bgApp).padding(8.dp),
                     )
                 }
+                if (topicReports.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        topicReports.take(6).forEach { rep ->
+                            PillChip(rep.periodKey, activeReport?.id == rep.id, palette) {
+                                selectedReportId = rep.id
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
+                if (activeReport != null) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${activeReport.periodKey} · ${activeReport.modelName ?: "AI"}", fontSize = 11.sp, color = palette.textTertiary)
+                        TextButton(onClick = {
+                            val md = "# ${activeTopic?.name ?: "事件"} · ${activeReport.periodKey} 总结\n\n- 模型：${activeReport.modelName ?: "AI"}\n\n${activeReport.markdownContent}\n"
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "${activeTopic?.name ?: "记"} · ${activeReport.periodKey} 总结")
+                                putExtra(Intent.EXTRA_TEXT, md)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "导出 Markdown"))
+                        }) { Text("导出 Markdown", fontSize = 11.sp) }
+                    }
+                }
                 Text(
-                    latestReport?.markdownContent ?: "点击「生成总结」获取当前周期的 AI 规律解读",
+                    activeReport?.markdownContent ?: "点击「生成总结」获取当前周期的 AI 规律解读",
                     fontSize = 13.sp,
-                    color = if (latestReport != null) palette.textPrimary else palette.textTertiary,
+                    color = if (activeReport != null) palette.textPrimary else palette.textTertiary,
                 )
             }
         }
@@ -985,6 +1012,20 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
         }
     }
 
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            notice = "未授予通知权限，将在应用内保留温和提醒"
+        }
+    }
+
+    val reminderSummary = controller.reminderRule?.let { r ->
+        if (!r.enabled) "已关闭"
+        else if (r.strategy == "same_day_evening") "每晚 ${r.triggerTimeHhmm}"
+        else "次日 ${r.triggerTimeHhmm}"
+    } ?: "已关闭"
+
     fun shareText(title: String, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -1026,7 +1067,7 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                     SettingsNavRow(
                         title = "记录与提醒",
                         desc = "常用事件与补记偏好",
-                        meta = "${controller.topics.size} 项",
+                        meta = "${controller.topics.size} 项 · $reminderSummary",
                         palette = palette,
                     ) { notice = null; subPage = "record" }
                     HorizontalDivider(color = palette.borderSubtle)
@@ -1080,6 +1121,24 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                     Text("管理名称、程度档位与常用标签", fontSize = 11.sp, color = palette.textTertiary)
                                 }
                                 OutlinedButton(onClick = { showManageTopics = true }) { Text("管理", fontSize = 12.sp) }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("补记提醒", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    Text("未记录时温和提醒，可切换次日晨间、每晚或关闭", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                OutlinedButton(onClick = {
+                                    val updated = controller.cycleReminderRule()
+                                    if (updated?.enabled == true && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    notice = when {
+                                        updated == null || !updated.enabled -> "已关闭补记提醒"
+                                        updated.strategy == "same_day_evening" -> "已设为每晚 ${updated.triggerTimeHhmm} 提醒"
+                                        else -> "已设为次日 ${updated.triggerTimeHhmm} 提醒"
+                                    }
+                                }) { Text(reminderSummary, fontSize = 12.sp) }
                             }
                         }
                     }

@@ -366,6 +366,29 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn list_reminder_rules(&self) -> Result<Vec<ReminderRule>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, topic_id, enabled, strategy, trigger_time_hhmm, lookback_hours,
+                    updated_at, deleted_at, device_id, sync_version
+             FROM reminder_rules WHERE deleted_at IS NULL ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ReminderRule {
+                id: row.get(0)?,
+                topic_id: row.get(1)?,
+                enabled: row.get::<_, i32>(2)? != 0,
+                strategy: ReminderStrategy::from_str_lossy(&row.get::<_, String>(3)?),
+                trigger_time_hhmm: row.get(4)?,
+                lookback_hours: row.get(5)?,
+                updated_at: row.get(6)?,
+                deleted_at: row.get(7)?,
+                device_id: row.get(8)?,
+                sync_version: row.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     pub fn upsert_reminder(&self, r: &ReminderRule) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT INTO reminder_rules(

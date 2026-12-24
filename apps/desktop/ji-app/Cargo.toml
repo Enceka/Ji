@@ -9,9 +9,11 @@ path = "src/main.rs"
 
 [dependencies]
 ji-core = { path = "../ji-core" }
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 serde_json = "1"
 unicode-segmentation = "1"

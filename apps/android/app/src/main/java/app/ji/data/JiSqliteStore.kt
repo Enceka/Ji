@@ -461,6 +461,44 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
         }
     }
 
+    fun listReminderRules(includeDeleted: Boolean = false): List<ReminderRule> {
+        val where = if (includeDeleted) "" else "WHERE deleted_at IS NULL"
+        val out = mutableListOf<ReminderRule>()
+        readableDatabase.rawQuery("SELECT * FROM reminder_rules $where ORDER BY updated_at DESC", null).use { c ->
+            while (c.moveToNext()) {
+                out.add(ReminderRule(
+                    id = c.getString(0),
+                    topicId = c.getString(1),
+                    enabled = c.getInt(2) != 0,
+                    strategy = c.getString(3),
+                    triggerTimeHhmm = c.getString(4),
+                    lookbackHours = c.getInt(5),
+                    updatedAt = c.getLong(6),
+                    deletedAt = c.optLong(7),
+                    deviceId = c.getString(8),
+                    syncVersion = c.getInt(9),
+                ))
+            }
+        }
+        return out
+    }
+
+    fun upsertReminderRule(r: ReminderRule) {
+        val cv = ContentValues().apply {
+            put("id", r.id)
+            put("topic_id", r.topicId)
+            put("enabled", if (r.enabled) 1 else 0)
+            put("strategy", r.strategy)
+            put("trigger_time_hhmm", r.triggerTimeHhmm)
+            put("lookback_hours", r.lookbackHours)
+            put("updated_at", r.updatedAt)
+            if (r.deletedAt != null) put("deleted_at", r.deletedAt) else putNull("deleted_at")
+            put("device_id", r.deviceId)
+            put("sync_version", r.syncVersion)
+        }
+        writableDatabase.insertWithOnConflict("reminder_rules", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
     fun exportSyncEnvelope(nowMs: Long = System.currentTimeMillis()): SyncEnvelope = SyncEnvelope(
         schemaVersion = 1,
         exportedAt = nowMs,
@@ -469,7 +507,7 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
             topics = listTopics(includeArchived = true, includeDeleted = true),
             entries = listEntries(limit = 50_000, includeDeleted = true),
             contexts = listContexts(includeDeleted = true),
-            reminders = emptyList(),
+            reminders = listReminderRules(includeDeleted = true),
             reports = listReports(includeDeleted = true),
         ),
     )
@@ -478,6 +516,7 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
         var tM = 0
         var eM = 0
         var cM = 0
+        var remM = 0
         var repM = 0
 
         val localTopics = listTopics(includeArchived = true, includeDeleted = true).associateBy { it.id }
@@ -501,6 +540,13 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
                 upsertContext(inc); cM++
             }
         }
+        val localReminders = listReminderRules(includeDeleted = true).associateBy { it.id }
+        for (inc in env.records.reminders) {
+            val loc = localReminders[inc.id]
+            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                upsertReminderRule(inc); remM++
+            }
+        }
         val localReports = listReports(includeDeleted = true).associateBy { it.id }
         for (inc in env.records.reports) {
             val loc = localReports[inc.id]
@@ -508,6 +554,6 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
                 upsertReport(inc); repM++
             }
         }
-        return MergeResult(tM, eM, cM, 0, repM)
+        return MergeResult(tM, eM, cM, remM, repM)
     }
 }

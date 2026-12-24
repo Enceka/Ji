@@ -1,11 +1,12 @@
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, Context, Div, ElementId, FontWeight, SharedString, Window, div, img, prelude::*,
+    px, rgb,
 };
 use ji_core::{
     AiProviderPreset, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS, MergedWeatherView, PresetCity,
-    ReportPeriodType, analyze_cross_topic_links, analyze_local_correlations, build_month_summary,
-    build_quarter_summary, build_year_summary, format_local_date_key, format_local_time_hm,
+    ReminderStrategy, ReportPeriodType, analyze_cross_topic_links, analyze_local_correlations,
+    build_month_summary, build_quarter_summary, build_year_summary, format_local_date_key,
+    format_local_time_hm,
 };
 
 use crate::app::{JiDesktopApp, MainTab, ReviewPeriod, SettingsSubPage};
@@ -217,12 +218,30 @@ impl JiDesktopApp {
             )
     }
 
+    fn render_topic_icon(&self, icon: &str, size_px: f32) -> AnyElement {
+        if let Some(cached) = self.icon_image_cache.get(icon) {
+            img(cached.clone())
+                .w(px(size_px))
+                .h(px(size_px))
+                .rounded(px(size_px * 0.25))
+                .into_any_element()
+        } else {
+            div()
+                .text_sm()
+                .child(if icon.starts_with("data:image/") {
+                    "🖼️".to_string()
+                } else {
+                    icon.to_string()
+                })
+                .into_any_element()
+        }
+    }
+
     fn render_topic_bar(&self, t: JiTheme, cx: &mut Context<Self>) -> Div {
         let mut row = div().flex().flex_row().flex_wrap().gap(px(8.0));
         for topic in self.active_topics() {
             let selected = topic.id == self.active_topic_id;
             let tid = topic.id.clone();
-            let label = format!("{} {}", topic.icon, topic.name);
             row = row.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("topic-{}", topic.id))))
@@ -235,7 +254,12 @@ impl JiDesktopApp {
                     .border_color(if selected { t.accent } else { t.border_subtle })
                     .text_sm()
                     .text_color(if selected { rgb(0xFFFFFF) } else { t.text_primary })
-                    .child(label)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.render_topic_icon(&topic.icon, 18.0))
+                    .child(topic.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_topic(tid.clone(), cx);
                     })),
@@ -254,22 +278,83 @@ impl JiDesktopApp {
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child(self.page_title(t, "记录", "随手记一笔，自动补充天气"))
-            .child(self.render_topic_bar(t, cx));
+            .child(self.page_title(t, "记录", "随手记一笔，自动补充天气"));
+
+        // Yesterday gentle backfill reminder banner
+        if let Some((ref y_topic, ref y_key)) = self.yesterday_prompt {
+            let y_tid = y_topic.id.clone();
+            let y_name = y_topic.name.clone();
+            page = page.child(
+                div()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(t.warm_bg)
+                    .border_1()
+                    .border_color(t.warm_border)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(t.warm_text)
+                            .child(format!("昨天（{y_key}）未记录「{y_name}」，需要补记吗？")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(self.primary_btn(
+                                "yesterday-backfill-go",
+                                "补记昨天",
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.active_topic_id = y_tid.clone();
+                                    this.record_backfill_days = 1;
+                                    this.set_status("已切换为补记昨天，填好后点「记一笔」即可", false, cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "yesterday-backfill-dismiss",
+                                "忽略",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.dismiss_yesterday_prompt(cx);
+                                }),
+                            )),
+                    ),
+            );
+        }
+
+        page = page.child(self.render_topic_bar(t, cx));
 
         if let Some(ref topic) = topic {
             let sev_labels = self.severity_labels_for(topic);
             let mut card = self.card(t).gap(px(14.0));
 
-            // Backfill selector
-            let backfill_opts = [(0i64, "刚刚发生"), (1, "昨天补记"), (2, "前天补记")];
-            let mut bf_row = div().flex().flex_row().items_center().gap(px(8.0)).child(
-                div()
-                    .text_xs()
-                    .text_color(t.text_secondary)
-                    .mr(px(4.0))
-                    .child("时间"),
-            );
+            // Backfill selector (including custom date)
+            let backfill_opts = [
+                (0i64, "刚刚发生"),
+                (1, "昨天补记"),
+                (2, "前天补记"),
+                (-1, "指定日期"),
+            ];
+            let mut bf_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_secondary)
+                        .mr(px(4.0))
+                        .child("时间"),
+                );
             for (days, label) in backfill_opts {
                 let active = self.record_backfill_days == days;
                 bf_row = bf_row.child(self.pill_btn(
@@ -284,6 +369,23 @@ impl JiDesktopApp {
                 ));
             }
             card = card.child(bf_row);
+            if self.record_backfill_days == -1 {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(div().text_xs().text_color(t.text_secondary).child("发生日期"))
+                        .child(div().w(px(180.0)).child(self.record_custom_date_input.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.text_tertiary)
+                                .child("按 YYYY-MM-DD 格式填写，将自动补采当日历史天气"),
+                        ),
+                );
+            }
 
             // Severity selector (only if quantifiable: severity_scale > 1)
             if topic.severity_scale > 1 {
@@ -449,6 +551,114 @@ impl JiDesktopApp {
                 };
 
                 let entry_id = item.entry.id.clone();
+                let entry_id_weather = item.entry.id.clone();
+                let item_for_edit = item.clone();
+                let is_editing = self.editing_entry_id.as_deref() == Some(item.entry.id.as_str());
+                let is_enriching = self.enriching_entry_ids.contains(&item.entry.id);
+
+                if is_editing {
+                    let mut edit_card = self
+                        .card(t)
+                        .gap(px(10.0))
+                        .border_color(t.accent)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(self.section_heading(t, "编辑记录"))
+                                .child(self.secondary_btn(
+                                    format!("cancel-edit-{}", item.entry.id),
+                                    "取消",
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.cancel_edit_entry(cx);
+                                    }),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(self.field_label(t, "日期"))
+                                .child(div().w(px(160.0)).child(self.edit_date_input.clone())),
+                        );
+
+                    if is_quantified {
+                        let max_scale = topic.as_ref().map(|tp| tp.severity_scale).unwrap_or(5).clamp(2, 5);
+                        let mut sev_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+                        for level in 1..=max_scale {
+                            let active = self.edit_severity == level;
+                            let sname = sev_labels
+                                .get((level - 1) as usize)
+                                .cloned()
+                                .unwrap_or_else(|| format!("{level}级"));
+                            sev_row = sev_row.child(self.pill_btn(
+                                format!("edit-sev-{level}"),
+                                format!("{level} · {sname}"),
+                                active,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.edit_severity = level;
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        edit_card = edit_card.child(sev_row);
+                    }
+
+                    if let Some(ref tp) = topic
+                        && !tp.quick_tags.is_empty()
+                    {
+                        let mut trow = div().flex().flex_row().flex_wrap().gap(px(6.0));
+                        for tg in &tp.quick_tags {
+                            let active = self.edit_selected_tags.contains(tg);
+                            let tg_c = tg.clone();
+                            trow = trow.child(self.pill_btn(
+                                format!("edit-tag-{tg}"),
+                                tg.clone(),
+                                active,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    if !this.edit_selected_tags.remove(&tg_c) {
+                                        this.edit_selected_tags.insert(tg_c.clone());
+                                    }
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        edit_card = edit_card.child(trow);
+                    }
+
+                    edit_card = edit_card.child(self.edit_note_input.clone()).child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(self.primary_btn(
+                                format!("save-edit-{}", item.entry.id),
+                                "保存修改",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_edit_entry(false, cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                format!("save-refetch-{}", item.entry.id),
+                                "保存并重采天气",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_edit_entry(true, cx);
+                                }),
+                            )),
+                    );
+                    list_section = list_section.child(edit_card);
+                    continue;
+                }
+
                 let header = div()
                     .flex()
                     .flex_row()
@@ -501,14 +711,43 @@ impl JiDesktopApp {
                     )
                     .child(
                         div()
-                            .id(SharedString::from(format!("del-entry-{}", item.entry.id)))
-                            .text_xs()
-                            .text_color(t.text_tertiary)
-                            .cursor_pointer()
-                            .child("删除")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.delete_entry(entry_id.clone(), cx);
-                            })),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("refetch-entry-{}", item.entry.id)))
+                                    .text_xs()
+                                    .text_color(t.accent_text)
+                                    .cursor_pointer()
+                                    .child(if is_enriching { "采集中…" } else { "重采天气" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.refetch_entry_weather(entry_id_weather.clone(), cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("edit-entry-{}", item.entry.id)))
+                                    .text_xs()
+                                    .text_color(t.text_secondary)
+                                    .cursor_pointer()
+                                    .child("编辑")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_edit_entry(&item_for_edit, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("del-entry-{}", item.entry.id)))
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .cursor_pointer()
+                                    .child("删除")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.delete_entry(entry_id.clone(), cx);
+                                    })),
+                            ),
                     );
 
                 let mut entry_card = self.card(t).py(px(14.0)).gap(px(6.0)).child(header);
@@ -1148,7 +1387,33 @@ impl JiDesktopApp {
                 )),
         );
 
-        if let Some(latest) = topic_reports.first() {
+        let active_report = self
+            .selected_report_id
+            .as_deref()
+            .and_then(|rid| topic_reports.iter().copied().find(|r| r.id == rid))
+            .or_else(|| topic_reports.first().copied());
+
+        if !topic_reports.is_empty() {
+            let mut hist_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+            for rep in topic_reports.iter().take(6) {
+                let rid = rep.id.clone();
+                let selected = active_report.is_some_and(|a| a.id == rep.id);
+                hist_row = hist_row.child(self.pill_btn(
+                    format!("rep-hist-{}", rep.id),
+                    format!("{} · {}", rep.period_key, format_local_date_key(rep.created_at)),
+                    selected,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.selected_report_id = Some(rid.clone());
+                        cx.notify();
+                    }),
+                ));
+            }
+            ai_card = ai_card.child(hist_row);
+        }
+
+        if let Some(latest) = active_report {
+            let latest_clone = latest.clone();
             let mut report_box = div()
                 .p(px(14.0))
                 .rounded(px(12.0))
@@ -1158,13 +1423,28 @@ impl JiDesktopApp {
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(t.text_tertiary)
-                        .child(format!(
-                            "{} · {} · {}",
-                            latest.period_key,
-                            latest.model_name.as_deref().unwrap_or("AI"),
-                            format_local_date_key(latest.created_at)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.text_tertiary)
+                                .child(format!(
+                                    "{} · {} · {}",
+                                    latest.period_key,
+                                    latest.model_name.as_deref().unwrap_or("AI"),
+                                    format_local_date_key(latest.created_at)
+                                )),
+                        )
+                        .child(self.secondary_btn(
+                            "export-report-md",
+                            "导出 Markdown",
+                            t,
+                            cx.listener(move |this, _, _, cx| {
+                                this.export_report_markdown(&latest_clone, cx);
+                            }),
                         )),
                 );
             for line in latest.markdown_content.lines() {
@@ -1363,6 +1643,7 @@ impl JiDesktopApp {
         match self.settings_page {
             SettingsSubPage::Root => self.render_settings_root(t, cx),
             SettingsSubPage::Topics => self.render_settings_topics(t, cx),
+            SettingsSubPage::Reminder => self.render_settings_reminder(t, cx),
             SettingsSubPage::Location => self.render_settings_location(t, cx),
             SettingsSubPage::Ai => self.render_settings_ai(t, cx),
             SettingsSubPage::Sync => self.render_settings_sync(t, cx),
@@ -1396,11 +1677,27 @@ impl JiDesktopApp {
     }
 
     fn render_settings_root(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
-        let rows: [(SettingsSubPage, &str, String); 6] = [
+        let reminder_desc = match &self.reminder_rule {
+            Some(r) if r.enabled => {
+                if r.strategy == ReminderStrategy::SameDayEvening {
+                    format!("每晚 {}", r.trigger_time_hhmm)
+                } else {
+                    format!("次日 {}", r.trigger_time_hhmm)
+                }
+            }
+            _ => "已关闭".to_string(),
+        };
+
+        let rows: [(SettingsSubPage, &str, String); 7] = [
             (
                 SettingsSubPage::Topics,
                 "事件管理",
                 format!("{} 个事件 · 图标、程度与快捷标签", self.topics.len()),
+            ),
+            (
+                SettingsSubPage::Reminder,
+                "补记提醒",
+                reminder_desc,
             ),
             (
                 SettingsSubPage::Location,
@@ -1521,7 +1818,7 @@ impl JiDesktopApp {
                             .flex_row()
                             .items_center()
                             .gap(px(8.0))
-                            .child(div().text_base().child(topic.icon.clone()))
+                            .child(self.render_topic_icon(&topic.icon, 24.0))
                             .child(
                                 div()
                                     .flex()
@@ -1583,7 +1880,7 @@ impl JiDesktopApp {
         }
 
         // Editor card
-        let mut emoji_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+        let mut emoji_row = div().flex().flex_row().flex_wrap().items_center().gap(px(6.0));
         for em in EMOJI_PRESETS {
             let em_s = (*em).to_string();
             emoji_row = emoji_row.child(self.secondary_btn(
@@ -1591,8 +1888,28 @@ impl JiDesktopApp {
                 *em,
                 t,
                 cx.listener(move |this, _, _, cx| {
+                    this.topic_custom_image_icon = None;
                     this.topic_icon_input
                         .update(cx, |i, cx| i.set_value(em_s.clone(), cx));
+                }),
+            ));
+        }
+        emoji_row = emoji_row.child(self.secondary_btn(
+            "pick-topic-image",
+            "上传图片",
+            t,
+            cx.listener(|this, _, _, cx| {
+                this.pick_topic_image_icon(cx);
+            }),
+        ));
+        if self.topic_custom_image_icon.is_some() {
+            emoji_row = emoji_row.child(self.secondary_btn(
+                "clear-topic-image",
+                "改回文字图标",
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.topic_custom_image_icon = None;
+                    cx.notify();
                 }),
             ));
         }
@@ -1627,8 +1944,18 @@ impl JiDesktopApp {
             )
             .child(self.field_label(t, "事件名称"))
             .child(self.topic_name_input.clone())
-            .child(self.field_label(t, "图标（可输入任意表情或短字）"))
-            .child(self.topic_icon_input.clone())
+            .child(self.field_label(t, "图标（可输入表情/短字，或上传本地图片）"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .when_some(self.topic_custom_image_icon.as_deref(), |el, icon| {
+                        el.child(self.render_topic_icon(icon, 32.0))
+                    })
+                    .child(div().flex_1().child(self.topic_icon_input.clone())),
+            )
             .child(emoji_row)
             .child(
                 div()
@@ -1741,6 +2068,98 @@ impl JiDesktopApp {
             .child(self.settings_sub_header(t, "事件管理", cx))
             .child(existing_card)
             .child(editor)
+            .into_any_element()
+    }
+
+    fn render_settings_reminder(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "补记提醒", cx))
+            .child(
+                self.card(t)
+                    .gap(px(12.0))
+                    .child(self.section_heading(t, "温和提醒设置"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(self.field_label(t, "状态"))
+                            .child(self.pill_btn(
+                                "rem-on",
+                                "开启",
+                                self.reminder_enabled,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reminder_enabled = true;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(self.pill_btn(
+                                "rem-off",
+                                "关闭",
+                                !self.reminder_enabled,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reminder_enabled = false;
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(self.field_label(t, "提醒策略"))
+                            .child(self.pill_btn(
+                                "rem-next-morning",
+                                "次日晨间补记",
+                                self.reminder_strategy == ReminderStrategy::NextDayMorning,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reminder_strategy = ReminderStrategy::NextDayMorning;
+                                    this.reminder_time_input
+                                        .update(cx, |i, cx| i.set_value("09:30", cx));
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(self.pill_btn(
+                                "rem-same-evening",
+                                "当日晚间提醒",
+                                self.reminder_strategy == ReminderStrategy::SameDayEvening,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reminder_strategy = ReminderStrategy::SameDayEvening;
+                                    this.reminder_time_input
+                                        .update(cx, |i, cx| i.set_value("21:00", cx));
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(self.field_label(t, "提醒时间（HH:mm，同步至移动端）"))
+                    .child(div().w(px(180.0)).child(self.reminder_time_input.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_tertiary)
+                            .child("桌面端会在打开时温和提示昨日未记事件，时间配置可通过云同步带到手机端。"),
+                    )
+                    .child(
+                        div().pt(px(4.0)).child(self.primary_btn(
+                            "save-reminder-btn",
+                            "保存设置",
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.save_reminder_settings(cx);
+                            }),
+                        )),
+                    ),
+            )
             .into_any_element()
     }
 
