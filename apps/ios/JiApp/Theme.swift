@@ -12,10 +12,10 @@ public enum JiTheme {
         })
     }
 
-    public static let bgApp = dynamic(light: 0xF7F5F0, dark: 0x141412)
-    public static let bgSurface = dynamic(light: 0xFFFFFF, dark: 0x1D1D1A)
-    public static let bgSubtle = dynamic(light: 0xF1EEE7, dark: 0x252420)
-    public static let borderSubtle = dynamic(light: 0xE6E1D6, dark: 0x2E2D28)
+    public static let bgApp = dynamic(light: 0xF6F3EC, dark: 0x141412)
+    public static let bgSurface = dynamic(light: 0xFFFEFB, dark: 0x1D1D1A)
+    public static let bgSubtle = dynamic(light: 0xEFECE3, dark: 0x252420)
+    public static let borderSubtle = dynamic(light: 0xE7E1D5, dark: 0x2E2D28)
     public static let textPrimary = dynamic(light: 0x1E1D1A, dark: 0xEFECE4)
     public static let textSecondary = dynamic(light: 0x68645B, dark: 0xA6A196)
     public static let textTertiary = dynamic(light: 0x9A958A, dark: 0x736F66)
@@ -107,13 +107,14 @@ public struct TopicIconView: View {
 public struct JiCardModifier: ViewModifier {
     public func body(content: Content) -> some View {
         content
-            .padding(15)
+            .padding(16)
             .background(JiTheme.bgSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(JiTheme.borderSubtle, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(JiTheme.borderSubtle, lineWidth: 0.75)
             )
+            .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 2)
     }
 }
 

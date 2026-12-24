@@ -44,10 +44,10 @@ data class JiPalette(
 )
 
 val LightJiPalette = JiPalette(
-    bgApp = Color(0xFFF7F5F0),
-    bgSurface = Color(0xFFFFFFFF),
-    bgSubtle = Color(0xFFF1EEE7),
-    borderSubtle = Color(0xFFE6E1D6),
+    bgApp = Color(0xFFF6F3EC),
+    bgSurface = Color(0xFFFFFEFB),
+    bgSubtle = Color(0xFFEFECE3),
+    borderSubtle = Color(0xFFE7E1D5),
     textPrimary = Color(0xFF1E1D1A),
     textSecondary = Color(0xFF68645B),
     textTertiary = Color(0xFF9A958A),

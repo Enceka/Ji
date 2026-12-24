@@ -3,12 +3,12 @@
   "version": 1,
   "themes": {
     "light": {
-      "bgApp": "#F7F5F0",
-      "bgSurface": "#FFFFFF",
-      "bgSubtle": "#F1EEE7",
-      "bgElevated": "#FFFFFF",
-      "borderSubtle": "#E6E1D6",
-      "borderStrong": "#D3CCC0",
+      "bgApp": "#F6F3EC",
+      "bgSurface": "#FFFEFB",
+      "bgSubtle": "#EFECE3",
+      "bgElevated": "#FFFEFB",
+      "borderSubtle": "#E7E1D5",
+      "borderStrong": "#D3CBBF",
       "textPrimary": "#1E1D1A",
       "textSecondary": "#68645B",
       "textTertiary": "#9A958A",
@@ -43,8 +43,8 @@
   },
   "radii": {
     "sm": 10,
-    "md": 16,
-    "lg": 22,
+    "md": 18,
+    "lg": 24,
     "pill": 999
   },
   "severityLabels": {

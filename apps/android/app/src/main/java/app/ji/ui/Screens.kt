@@ -45,11 +45,12 @@ import kotlin.math.roundToInt
 private fun JiCard(palette: JiPalette, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = palette.bgSurface,
-        border = BorderStroke(1.dp, palette.borderSubtle),
+        shadowElevation = 1.dp,
+        border = BorderStroke(0.8.dp, palette.borderSubtle),
     ) {
-        Column(modifier = Modifier.padding(15.dp), content = content)
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
 }
 
@@ -63,7 +64,7 @@ private fun PillChip(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = if (active) palette.accentSoft else palette.bgSurface,
-        border = BorderStroke(1.dp, if (active) palette.accent else palette.borderSubtle),
+        border = BorderStroke(if (active) 1.dp else 0.8.dp, if (active) palette.accent else palette.borderSubtle),
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Text(
@@ -72,7 +73,7 @@ private fun PillChip(
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             color = if (active) palette.accentText else palette.textSecondary,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }
 }
@@ -183,22 +184,23 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
                                 val isPrimary = rowIdx == 0 && colIdx == 0
                                 Surface(
                                     modifier = Modifier.weight(1f).clickable { quickBackfill = false; quickTopic = topic },
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     color = palette.bgSurface,
-                                    border = BorderStroke(1.dp, if (isPrimary) palette.accent else palette.borderSubtle),
+                                    shadowElevation = 1.dp,
+                                    border = BorderStroke(if (isPrimary) 1.dp else 0.8.dp, if (isPrimary) palette.accent.copy(alpha = 0.48f) else palette.borderSubtle),
                                 ) {
-                                    Column(modifier = Modifier.padding(13.dp)) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Box(
-                                                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(palette.bgSubtle),
+                                                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(palette.bgSubtle),
                                                 contentAlignment = Alignment.Center,
-                                            ) { TopicIconView(topic.icon, 18.dp) }
+                                            ) { TopicIconView(topic.icon, 19.dp) }
                                             Box(
-                                                modifier = Modifier.size(22.dp).clip(CircleShape).background(palette.accentSoft),
+                                                modifier = Modifier.size(24.dp).clip(CircleShape).background(palette.accentSoft),
                                                 contentAlignment = Alignment.Center,
-                                            ) { Text("＋", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentText) }
+                                            ) { Text("＋", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.accentText) }
                                         }
-                                        Spacer(Modifier.height(8.dp))
+                                        Spacer(Modifier.height(10.dp))
                                         Text(topic.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                                         Text("本月 ${controller.monthCounts[topic.id] ?: 0} 次", fontSize = 11.sp, color = palette.textTertiary)
                                     }
@@ -760,6 +762,7 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
     var year by remember { mutableStateOf(today.year) }
     var month by remember { mutableStateOf(today.monthValue) }
     var quarter by remember { mutableStateOf(((today.monthValue - 1) / 3) + 1) }
+    var selectedHmKey by remember { mutableStateOf<String?>(null) }
 
     val activeTopic = controller.topics.firstOrNull { it.id == selectedTopicId } ?: controller.topics.firstOrNull()
     val topicEntries = remember(controller.allEntries, activeTopic) {
@@ -923,6 +926,50 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
                 }
             }
             item {
+                val selectedCell = summary.heatmapDays.firstOrNull { it.dateKey == selectedHmKey }
+                val weeks = remember(summary.heatmapDays) { summary.heatmapDays.chunked(7) }
+                JiCard(palette) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("全年热力图", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        Text(
+                            selectedCell?.let { "${it.label} · ${it.count}次" } ?: "点选方格查看当日",
+                            fontSize = 11.sp,
+                            color = palette.textTertiary,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        weeks.forEach { week ->
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                week.forEach { cell ->
+                                    val sev = cell.maxSeverity.coerceIn(0, 5)
+                                    val selected = selectedHmKey == cell.dateKey
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(RoundedCornerShape(2.5.dp))
+                                            .background(palette.sev[sev])
+                                            .border(
+                                                width = if (selected) 1.dp else 0.dp,
+                                                color = if (selected) palette.textPrimary else Color.Transparent,
+                                                shape = RoundedCornerShape(2.5.dp),
+                                            )
+                                            .clickable { selectedHmKey = cell.dateKey },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 JiCard(palette) {
                     Text("12 个月趋势", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                     Spacer(Modifier.height(10.dp))
@@ -977,10 +1024,16 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
 
 @Composable
 private fun KpiMini(palette: JiPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = palette.bgSurface, border = BorderStroke(1.dp, palette.borderSubtle)) {
-        Column(modifier = Modifier.padding(11.dp)) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = palette.bgSurface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(0.8.dp, palette.borderSubtle),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 11.sp, color = palette.textTertiary, maxLines = 1)
-            Text(value, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1)
+            Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1)
             Text(sub, fontSize = 11.sp, color = palette.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

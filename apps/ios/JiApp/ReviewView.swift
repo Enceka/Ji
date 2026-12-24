@@ -339,19 +339,27 @@ struct ReviewView: View {
     }
 
     private func kpiBox(title: String, value: String, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption2).foregroundStyle(JiTheme.textTertiary)
-            Text(value).font(.headline).foregroundStyle(JiTheme.textPrimary)
-            Text(sub).font(.caption2).foregroundStyle(JiTheme.accentText).lineLimit(1)
+            Text(value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(JiTheme.textPrimary)
+            Text(sub)
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(JiTheme.accentText)
+                .lineLimit(1)
         }
-        .padding(11)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(JiTheme.bgSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(JiTheme.borderSubtle, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(JiTheme.borderSubtle, lineWidth: 0.75)
         )
+        .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
     }
 
     private func stepMonth(_ delta: Int) {

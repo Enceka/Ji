@@ -289,9 +289,16 @@ impl JiDesktopApp {
                     .id(SharedString::from(format!("nav-{label}")))
                     .px(px(14.0))
                     .py(px(10.0))
-                    .rounded(px(10.0))
+                    .rounded(px(12.0))
                     .cursor_pointer()
                     .bg(if active { t.accent_soft } else { t.bg_surface })
+                    .hover(move |s| {
+                        if active {
+                            s.bg(t.accent_soft)
+                        } else {
+                            s.bg(t.bg_subtle)
+                        }
+                    })
                     .text_color(if active { t.accent_text } else { t.text_secondary })
                     .flex()
                     .items_center()
@@ -3358,11 +3365,13 @@ impl JiDesktopApp {
     fn card(&self, t: JiTheme) -> Div {
         div()
             .w_full()
-            .p(px(18.0))
-            .rounded(px(16.0))
+            .px(px(20.0))
+            .py(px(18.0))
+            .rounded(px(18.0))
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .shadow_xs()
             .flex()
             .flex_col()
     }
@@ -3377,17 +3386,18 @@ impl JiDesktopApp {
         div()
             .flex_1()
             .p(px(16.0))
-            .rounded(px(14.0))
+            .rounded(px(16.0))
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .shadow_xs()
             .flex()
             .flex_col()
             .gap(px(4.0))
             .child(div().text_xs().text_color(t.text_tertiary).child(label))
             .child(
                 div()
-                    .text_xl()
+                    .text_2xl()
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.text_primary)
                     .child(value.into()),
@@ -3395,7 +3405,7 @@ impl JiDesktopApp {
             .child(
                 div()
                     .text_xs()
-                    .text_color(t.text_secondary)
+                    .text_color(t.accent_text)
                     .child(sub.into()),
             )
     }
@@ -3410,13 +3420,20 @@ impl JiDesktopApp {
     ) -> impl IntoElement {
         div()
             .id(ElementId::Name(id.into()))
-            .px(px(12.0))
+            .px(px(13.0))
             .py(px(6.0))
             .rounded(px(999.0))
             .cursor_pointer()
-            .bg(if active { t.accent_soft } else { t.bg_subtle })
+            .bg(if active { t.accent_soft } else { t.bg_surface })
             .border_1()
             .border_color(if active { t.accent } else { t.border_subtle })
+            .hover(move |s| {
+                if active {
+                    s.bg(t.accent_soft)
+                } else {
+                    s.bg(t.bg_subtle).border_color(t.border_strong)
+                }
+            })
             .text_xs()
             .text_color(if active { t.accent_text } else { t.text_secondary })
             .child(label.into())
@@ -3432,11 +3449,12 @@ impl JiDesktopApp {
     ) -> impl IntoElement {
         div()
             .id(ElementId::Name(id.into()))
-            .px(px(16.0))
-            .py(px(8.0))
-            .rounded(px(10.0))
+            .px(px(18.0))
+            .py(px(9.0))
+            .rounded(px(999.0))
             .cursor_pointer()
             .bg(t.accent)
+            .hover(|s| s.opacity(0.92))
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(0xFFFFFF))
@@ -3453,13 +3471,14 @@ impl JiDesktopApp {
     ) -> impl IntoElement {
         div()
             .id(ElementId::Name(id.into()))
-            .px(px(12.0))
+            .px(px(13.0))
             .py(px(7.0))
-            .rounded(px(9.0))
+            .rounded(px(999.0))
             .cursor_pointer()
-            .bg(t.bg_subtle)
+            .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .hover(move |s| s.bg(t.bg_subtle).border_color(t.border_strong))
             .text_xs()
             .text_color(t.text_primary)
             .child(label.into())
@@ -3475,13 +3494,14 @@ impl JiDesktopApp {
     ) -> impl IntoElement {
         div()
             .id(ElementId::Name(id.into()))
-            .px(px(12.0))
+            .px(px(13.0))
             .py(px(7.0))
-            .rounded(px(9.0))
+            .rounded(px(999.0))
             .cursor_pointer()
             .bg(t.warm_bg)
             .border_1()
             .border_color(t.danger)
+            .hover(|s| s.opacity(0.88))
             .text_xs()
             .text_color(t.danger)
             .child(label.into())

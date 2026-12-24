@@ -27,11 +27,11 @@ impl JiTheme {
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            bg_app: rgb(0xF7F5F0),
-            bg_surface: rgb(0xFFFFFF),
-            bg_subtle: rgb(0xF1EEE7),
-            border_subtle: rgb(0xE6E1D6),
-            border_strong: rgb(0xD3CCC0),
+            bg_app: rgb(0xF6F3EC),
+            bg_surface: rgb(0xFFFEFB),
+            bg_subtle: rgb(0xEFECE3),
+            border_subtle: rgb(0xE7E1D5),
+            border_strong: rgb(0xD3CBBF),
             text_primary: rgb(0x1E1D1A),
             text_secondary: rgb(0x68645B),
             text_tertiary: rgb(0x9A958A),

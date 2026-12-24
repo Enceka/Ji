@@ -92,6 +92,8 @@ struct SettingsView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(JiTheme.bgApp.ignoresSafeArea())
             .navigationTitle("设置")
         }
     }

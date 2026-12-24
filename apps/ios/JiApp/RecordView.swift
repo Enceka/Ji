@@ -129,35 +129,39 @@ struct RecordView: View {
                                 quickPreset = .now
                                 quickTopic = topic
                             } label: {
-                                VStack(alignment: .leading, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 10) {
                                     HStack {
-                                        TopicIconView(icon: topic.icon, size: 18)
-                                            .frame(width: 28, height: 28)
+                                        TopicIconView(icon: topic.icon, size: 19)
+                                            .frame(width: 30, height: 30)
                                             .background(JiTheme.bgSubtle)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                         Spacer()
                                         Text("＋")
                                             .font(.caption.weight(.bold))
                                             .foregroundStyle(JiTheme.accentText)
-                                            .frame(width: 22, height: 22)
+                                            .frame(width: 24, height: 24)
                                             .background(JiTheme.accentSoft)
                                             .clipShape(Circle())
                                     }
-                                    Text(topic.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(JiTheme.textPrimary)
-                                    Text("本月 \(state.monthCounts[topic.id] ?? 0) 次")
-                                        .font(.caption2)
-                                        .foregroundStyle(JiTheme.textTertiary)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(topic.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(JiTheme.textPrimary)
+                                        Text("本月 \(state.monthCounts[topic.id] ?? 0) 次")
+                                            .font(.caption2)
+                                            .monospacedDigit()
+                                            .foregroundStyle(JiTheme.textTertiary)
+                                    }
                                 }
-                                .padding(13)
+                                .padding(14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(JiTheme.bgSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .stroke(idx == 0 ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(idx == 0 ? JiTheme.accent.opacity(0.45) : JiTheme.borderSubtle, lineWidth: idx == 0 ? 1 : 0.75)
                                 )
+                                .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 2)
                             }
                             .buttonStyle(.plain)
                         }
