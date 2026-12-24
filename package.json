@@ -18,6 +18,7 @@
     "desktop:test": "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_TARGET_DIR=\"${TMPDIR:-/tmp}/ji-desktop-target\" cargo test -p ji-core --manifest-path apps/desktop/Cargo.toml",
     "desktop:run": "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_TARGET_DIR=\"${TMPDIR:-/tmp}/ji-desktop-target\" cargo run -p ji-app --manifest-path apps/desktop/Cargo.toml",
     "desktop:build-mac": "bash scripts/build-desktop-mac.sh",
+    "desktop:build-linux": "bash scripts/build-desktop-linux.sh",
     "test": "npm --prefix apps/web run test",
     "typecheck": "npm --prefix apps/web run typecheck"
   }

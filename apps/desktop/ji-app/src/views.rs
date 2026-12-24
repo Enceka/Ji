@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, SharedString, Window, div, img, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, ElementId, Focusable, FontWeight, SharedString, Window, div, img,
+    prelude::*, px, rgb,
 };
 use ji_core::{
     AiProviderPreset, ComparisonMode, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS,
@@ -69,6 +69,8 @@ impl Render for JiDesktopApp {
             .on_action(cx.listener(Self::on_tab_review))
             .on_action(cx.listener(Self::on_tab_insights))
             .on_action(cx.listener(Self::on_tab_settings))
+            .on_action(cx.listener(Self::on_quick_record))
+            .on_action(cx.listener(Self::on_submit_record))
             .on_action(cx.listener(Self::on_quit))
             .child(sidebar)
             .child(
@@ -189,6 +191,30 @@ impl JiDesktopApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("sidebar-quick-record")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(t.accent_soft)
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.accent_text)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child("＋ 快速记录")
+                            .child(div().text_xs().text_color(t.text_tertiary).child("⌘N"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.active_tab = MainTab::Record;
+                                this.record_backfill_days = 0;
+                                let fh = this.note_input.read(cx).focus_handle(cx);
+                                window.focus(&fh, cx);
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         div()
                             .px(px(8.0))
@@ -483,7 +509,7 @@ impl JiDesktopApp {
                     )
                     .child(self.primary_btn(
                         "submit-record",
-                        "记一笔",
+                        "记一笔（⌘↵）",
                         t,
                         cx.listener(|this, _, _, cx| {
                             this.submit_record(cx);
@@ -2356,14 +2382,27 @@ impl JiDesktopApp {
                             .child("桌面端会在打开时温和提示昨日未记事件，时间配置可通过云同步带到手机端。"),
                     )
                     .child(
-                        div().pt(px(4.0)).child(self.primary_btn(
-                            "save-reminder-btn",
-                            "保存设置",
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                this.save_reminder_settings(cx);
-                            }),
-                        )),
+                        div()
+                            .pt(px(4.0))
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(self.primary_btn(
+                                "save-reminder-btn",
+                                "保存设置",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_reminder_settings(cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "test-reminder-notif-btn",
+                                "发送测试通知",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.send_test_notification(cx);
+                                }),
+                            )),
                     ),
             )
             .into_any_element()

@@ -18,6 +18,7 @@ function jiOfflineSwPlugin(): Plugin {
         '/favicon.png',
         '/icon-192.png',
         '/icon-512.png',
+        '/icon-maskable-512.png',
       ];
 
       const sortedKeys = Object.keys(bundle).sort();

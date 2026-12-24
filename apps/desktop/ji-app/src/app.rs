@@ -27,17 +27,91 @@ use crate::theme::JiTheme;
 
 actions!(
     ji_desktop,
-    [TabRecord, TabReview, TabInsights, TabSettings, QuitApp]
+    [
+        TabRecord,
+        TabReview,
+        TabInsights,
+        TabSettings,
+        QuickRecord,
+        SubmitRecord,
+        QuitApp
+    ]
 );
 
 pub fn bind_app_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("cmd-1", TabRecord, None),
+        KeyBinding::new("ctrl-1", TabRecord, None),
         KeyBinding::new("cmd-2", TabReview, None),
+        KeyBinding::new("ctrl-2", TabReview, None),
         KeyBinding::new("cmd-3", TabInsights, None),
+        KeyBinding::new("ctrl-3", TabInsights, None),
         KeyBinding::new("cmd-4", TabSettings, None),
+        KeyBinding::new("ctrl-4", TabSettings, None),
+        KeyBinding::new("cmd-n", QuickRecord, None),
+        KeyBinding::new("ctrl-n", QuickRecord, None),
+        KeyBinding::new("cmd-enter", SubmitRecord, None),
+        KeyBinding::new("ctrl-enter", SubmitRecord, None),
         KeyBinding::new("cmd-q", QuitApp, None),
+        KeyBinding::new("ctrl-q", QuitApp, None),
     ]);
+}
+
+pub fn send_desktop_notification(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            esc(body),
+            esc(title)
+        );
+        let status = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .status()
+            .map_err(|e| format!("无法调用系统通知：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("系统通知发送失败，请检查系统通知权限".into())
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::process::Command::new("notify-send")
+            .args([title, body])
+            .status()
+            .map_err(|e| format!("未找到 notify-send：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("桌面通知发送失败".into())
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let esc = |s: &str| s.replace('\'', "''");
+        let ps = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+            $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+            $nodes = $xml.GetElementsByTagName('text'); \
+            $nodes.Item(0).AppendChild($xml.CreateTextNode('{}')) | Out-Null; \
+            $nodes.Item(1).AppendChild($xml.CreateTextNode('{}')) | Out-Null; \
+            $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
+            [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('记').Show($toast)",
+            esc(title),
+            esc(body)
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .status()
+            .map_err(|e| format!("无法调用系统通知：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("系统通知发送失败".into())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,7 +517,53 @@ impl JiDesktopApp {
             app.reminder_time_input
                 .update(cx, |i, cx| i.set_value(hhmm, cx));
         }
+        app.maybe_fire_startup_reminder_notification();
         app
+    }
+
+    fn maybe_fire_startup_reminder_notification(&self) {
+        let Some((ref topic, ref y_key)) = self.yesterday_prompt else {
+            return;
+        };
+        let Some(ref rule) = self.reminder_rule else {
+            return;
+        };
+        if !rule.enabled {
+            return;
+        }
+        let today_key = format_local_date_key(now_ms());
+        let Ok(store) = SqliteStore::open(&self.db_path) else {
+            return;
+        };
+        if store
+            .get_meta("last_desktop_notif_date")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(today_key.as_str())
+        {
+            return;
+        }
+        let _ = store.set_meta("last_desktop_notif_date", &today_key, None);
+        let body = format!("昨天（{y_key}）未记录「{}」，有空可顺手补记", topic.name);
+        std::thread::spawn(move || {
+            let _ = send_desktop_notification("记", &body);
+        });
+    }
+
+    pub fn send_test_notification(&mut self, cx: &mut Context<Self>) {
+        let body = "温和提醒测试：每天顺手记一笔，规律慢慢显现。".to_string();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { send_desktop_notification("记", &body) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(()) => view.set_status("已发送系统提醒通知", false, cx),
+                Err(e) => view.set_status(e, true, cx),
+            });
+        })
+        .detach();
     }
 
     pub fn active_topics(&self) -> Vec<&EventTopic> {
@@ -1750,6 +1870,18 @@ impl JiDesktopApp {
         self.active_tab = MainTab::Settings;
         self.settings_page = SettingsSubPage::Root;
         cx.notify();
+    }
+    pub fn on_quick_record(&mut self, _: &QuickRecord, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_tab = MainTab::Record;
+        self.record_backfill_days = 0;
+        let note_fh = self.note_input.read(cx).focus_handle(cx);
+        window.focus(&note_fh, cx);
+        cx.notify();
+    }
+    pub fn on_submit_record(&mut self, _: &SubmitRecord, _: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == MainTab::Record {
+            self.submit_record(cx);
+        }
     }
     pub fn on_quit(&mut self, _: &QuitApp, _: &mut Window, cx: &mut Context<Self>) {
         cx.quit();

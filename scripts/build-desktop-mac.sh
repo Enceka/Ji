@@ -29,7 +29,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundleExecutable</key>
   <string>ji-desktop</string>
   <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
+  <string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key>
   <string>app.ji.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -49,6 +49,12 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </dict>
 </plist>
 EOF
+
+# Ad-hoc sign the full .app bundle so Info.plist & AppIcon.icns are properly sealed on macOS,
+# then refresh LaunchServices cache so Finder & Dock display the icon immediately.
+codesign --force --deep --sign - "$APP_DIR"
+touch "$APP_DIR"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
 du -sh "$APP_DIR"
 ls -lh "$APP_DIR/Contents/MacOS/ji-desktop"
