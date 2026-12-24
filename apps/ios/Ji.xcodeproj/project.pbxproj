@@ -14,6 +14,7 @@
 		110000050000000000000001 /* ReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000050000000000000001 /* ReviewView.swift */; };
 		110000060000000000000001 /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000060000000000000001 /* InsightsView.swift */; };
 		110000070000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000070000000000000001 /* SettingsView.swift */; };
+		110000100000000000000001 /* HealthKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000100000000000000001 /* HealthKitService.swift */; };
 		110000080000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 120000080000000000000001 /* Assets.xcassets */; };
 		110000090000000000000001 /* JiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 180000010000000000000001 /* JiCore */; };
 /* End PBXBuildFile section */
@@ -29,6 +30,8 @@
 		120000070000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		120000080000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		120000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		120000100000000000000001 /* HealthKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitService.swift; sourceTree = "<group>"; };
+		120000110000000000000001 /* Ji.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Ji.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,8 +64,10 @@
 				120000050000000000000001 /* ReviewView.swift */,
 				120000060000000000000001 /* InsightsView.swift */,
 				120000070000000000000001 /* SettingsView.swift */,
+				120000100000000000000001 /* HealthKitService.swift */,
 				120000080000000000000001 /* Assets.xcassets */,
 				120000090000000000000001 /* Info.plist */,
+				120000110000000000000001 /* Ji.entitlements */,
 			);
 			path = JiApp;
 			sourceTree = "<group>";
@@ -152,6 +157,7 @@
 				110000050000000000000001 /* ReviewView.swift in Sources */,
 				110000060000000000000001 /* InsightsView.swift in Sources */,
 				110000070000000000000001 /* SettingsView.swift in Sources */,
+				110000100000000000000001 /* HealthKitService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -184,6 +190,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_ENTITLEMENTS = JiApp/Ji.entitlements;
 				INFOPLIST_FILE = JiApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ji.native;
@@ -198,6 +205,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_ENTITLEMENTS = JiApp/Ji.entitlements;
 				INFOPLIST_FILE = JiApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ji.native;

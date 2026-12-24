@@ -161,6 +161,7 @@ export function analyzeLocalCorrelations(
   const withPressureDelta = enriched.filter((x) => x.ctx?.pressureDelta24hHpa != null);
   const withPm10 = enriched.filter((x) => x.ctx?.pm10 != null);
   const withAllergy = enriched.filter((x) => x.ctx?.allergyLevel != null);
+  const withSleep = enriched.filter((x) => x.ctx?.sleepHours != null);
 
   const weatherCoveredCount = enriched.filter(
     (x) =>
@@ -216,6 +217,16 @@ export function analyzeLocalCorrelations(
             '过敏易发 ≥ 3 级',
             withAllergy,
             (x) => (x.ctx!.allergyLevel ?? 0) >= 3
+          ),
+        ]
+      : []),
+    ...(withSleep.length > 0
+      ? [
+          makeFactor(
+            'sleep_lt_6',
+            '睡眠不足 < 6h',
+            withSleep,
+            (x) => (x.ctx!.sleepHours ?? 24) < 6
           ),
         ]
       : []),

@@ -228,6 +228,15 @@ export function RecordPage() {
                     {weather.uvIndex != null && weather.uvIndex >= 5 && (
                       <span className="ctx-chip">紫外线 {weather.uvIndex.toFixed(1)}</span>
                     )}
+                    {weather.sleepHours != null && (
+                      <span className="ctx-chip">睡眠 {weather.sleepHours.toFixed(1)}h</span>
+                    )}
+                    {weather.steps != null && (
+                      <span className="ctx-chip">步数 {Math.round(weather.steps)}</span>
+                    )}
+                    {weather.restingHr != null && (
+                      <span className="ctx-chip">心率 {Math.round(weather.restingHr)}</span>
+                    )}
                   </div>
                 ) : (
                   <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>

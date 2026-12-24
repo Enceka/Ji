@@ -34,6 +34,9 @@ pub struct MergedWeatherView {
     pub allergy_category: Option<String>,
     pub flu_level: Option<i32>,
     pub flu_category: Option<String>,
+    pub sleep_hours: Option<f64>,
+    pub steps: Option<i32>,
+    pub resting_hr: Option<i32>,
 }
 
 impl MergedWeatherView {
@@ -42,7 +45,11 @@ impl MergedWeatherView {
             return None;
         }
         let mut ordered: Vec<&ContextSnapshot> = contexts.iter().collect();
-        ordered.sort_by_key(|c| if c.provider_key == "qweather_live" { 0 } else { 1 });
+        ordered.sort_by_key(|c| match c.provider_key.as_str() {
+            "qweather_live" => 0,
+            "device_health" => 2,
+            _ => 1,
+        });
 
         let mut out = Self::default();
         for ctx in ordered {
@@ -99,6 +106,13 @@ impl MergedWeatherView {
                         out.flu_level = num("fluLevel").map(|v| v.round() as i32);
                     }
                     if out.flu_category.is_none() { out.flu_category = str_v("fluCategory"); }
+                    if out.sleep_hours.is_none() { out.sleep_hours = num("sleepHours"); }
+                    if out.steps.is_none() {
+                        out.steps = num("steps").map(|v| v.round() as i32);
+                    }
+                    if out.resting_hr.is_none() {
+                        out.resting_hr = num("restingHr").map(|v| v.round() as i32);
+                    }
                 }
             }
         }
@@ -774,6 +788,15 @@ pub fn analyze_local_correlations(
     if allergy_factor.eligible_count > 0 {
         factors.push(allergy_factor);
     }
+    let sleep_factor = make_factor(
+        "sleep_lt_6",
+        "睡眠不足 < 6h",
+        |w| w.sleep_hours.is_some(),
+        |w| w.sleep_hours.unwrap_or(24.0) < 6.0,
+    );
+    if sleep_factor.eligible_count > 0 {
+        factors.push(sleep_factor);
+    }
 
     let mut tag_counts: HashMap<String, usize> = HashMap::new();
     for item in entries {
@@ -1031,6 +1054,15 @@ pub fn build_analysis_digest_json(
                 if let Some(d) = wv.dust.filter(|v| *v >= 50.0) {
                     w_parts.push(format!("沙{}", d.round() as i32));
                 }
+                if let Some(sl) = wv.sleep_hours {
+                    w_parts.push(format!("睡{sl:.1}h"));
+                }
+                if let Some(hr) = wv.resting_hr {
+                    w_parts.push(format!("心率{hr}"));
+                }
+                if let Some(st) = wv.steps {
+                    w_parts.push(format!("步{st}"));
+                }
             }
             let raw_note = item.entry.note.trim();
             let clipped: String = if raw_note.chars().count() > 48 {
@@ -1101,7 +1133,7 @@ pub fn build_analysis_digest_json(
 
 pub fn export_entries_to_csv(entries: &[EntryWithContext]) -> String {
     let mut lines = vec![
-        "\u{FEFF}日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,PM10,扬沙,臭氧,24h气压变化hPa,露点C,紫外线,过敏指数".to_string(),
+        "\u{FEFF}日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,PM10,扬沙,臭氧,24h气压变化hPa,露点C,紫外线,过敏指数,睡眠(h),步数,静息心率".to_string(),
     ];
     let esc = |s: &str| -> String {
         if s.contains(',') || s.contains('"') || s.contains('\n') {
@@ -1172,6 +1204,18 @@ pub fn export_entries_to_csv(entries: &[EntryWithContext]) -> String {
                 .unwrap_or_default(),
             w.as_ref()
                 .and_then(|x| x.allergy_category.clone())
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.sleep_hours)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.steps)
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.resting_hr)
+                .map(|v| v.to_string())
                 .unwrap_or_default(),
         ];
         lines.push(cols.iter().map(|c| esc(c)).collect::<Vec<_>>().join(","));

@@ -43,6 +43,9 @@ export function exportEntriesToCsv(items: EntryWithContext[]): string {
     '露点(°C)',
     '紫外线',
     '过敏指数',
+    '睡眠(h)',
+    '步数',
+    '静息心率',
   ];
 
   const rows = items.map(({ entry, topic, contexts }) => {
@@ -69,6 +72,9 @@ export function exportEntriesToCsv(items: EntryWithContext[]): string {
       ctx?.dewPointC ?? '',
       ctx?.uvIndex ?? '',
       ctx?.allergyCategory ?? '',
+      ctx?.sleepHours ?? '',
+      ctx?.steps ?? '',
+      ctx?.restingHr ?? '',
     ]
       .map(escapeCsvCell)
       .join(',');

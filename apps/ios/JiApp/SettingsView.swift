@@ -55,6 +55,18 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        HealthSettingsView()
+                    } label: {
+                        HStack {
+                            Text("健康数据")
+                            Spacer()
+                            Text(state.healthSyncEnabled ? "已开启" : "未开启")
+                                .font(.caption)
+                                .foregroundStyle(JiTheme.textTertiary)
+                        }
+                    }
+
+                    NavigationLink {
                         AiSettingsView()
                     } label: {
                         HStack {
@@ -253,6 +265,92 @@ private struct WeatherLocationSettingsView: View {
             })
             .environmentObject(state)
         }
+    }
+}
+
+private struct HealthSettingsView: View {
+    @EnvironmentObject private var state: JiAppState
+    @State private var busy = false
+    @State private var notice: String? = nil
+    @State private var latestPreview: String? = nil
+
+    var body: some View {
+        Form {
+            if let notice {
+                Section {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(JiTheme.accentText)
+                }
+            }
+
+            Section("系统健康（Apple 健康）") {
+                Toggle("记录时自动附带健康数据", isOn: Binding(
+                    get: { state.healthSyncEnabled },
+                    set: { enabled in
+                        if enabled {
+                            busy = true
+                            notice = nil
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    let metrics = try await state.requestHealthAuthorizationAndTest()
+                                    latestPreview = metrics.summaryText
+                                    notice = "已开启健康数据记录"
+                                } catch {
+                                    state.setHealthSyncEnabled(false)
+                                    notice = error.localizedDescription
+                                }
+                            }
+                        } else {
+                            state.setHealthSyncEnabled(false)
+                            notice = "已关闭健康数据记录"
+                        }
+                    }
+                ))
+                .disabled(busy || !state.isHealthDataAvailable)
+
+                Text("仅在您主动授权后读取当日睡眠时长、步数与静息心率，用于关联分析。")
+                    .font(.caption)
+                    .foregroundStyle(JiTheme.textTertiary)
+
+                if !state.isHealthDataAvailable {
+                    Text("当前设备不支持系统健康数据")
+                        .font(.caption)
+                        .foregroundStyle(JiTheme.danger)
+                }
+            }
+
+            Section("授权与测试") {
+                Button(busy ? "读取中…" : "授权并测试读取今日数据") {
+                    busy = true
+                    notice = nil
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let metrics = try await state.requestHealthAuthorizationAndTest()
+                            latestPreview = metrics.summaryText
+                            notice = "读取完成"
+                        } catch {
+                            notice = error.localizedDescription
+                        }
+                    }
+                }
+                .disabled(busy || !state.isHealthDataAvailable)
+
+                if let latestPreview {
+                    Text(latestPreview)
+                        .font(.caption)
+                        .foregroundStyle(JiTheme.textSecondary)
+                }
+
+                Text("如需撤销权限，可在系统「健康 → 共享 → App → 记」中随时关闭。")
+                    .font(.caption2)
+                    .foregroundStyle(JiTheme.textTertiary)
+            }
+        }
+        .navigationTitle("健康数据")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

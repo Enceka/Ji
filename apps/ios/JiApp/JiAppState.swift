@@ -135,6 +135,7 @@ public final class JiAppState: ObservableObject {
     @Published public var geocodingConfig: GeocodingConfig = GeocodingConfig()
     @Published public var qweatherConfig: QWeatherConfig = QWeatherConfig()
     @Published public var autoWeatherEnabled: Bool = true
+    @Published public var healthSyncEnabled: Bool = false
     @Published public var themePreference: ThemePreference = .system
     @Published public var reminderRule: ReminderRule? = nil
     @Published public var aiConfig: AiClientConfig = AiClientConfig()
@@ -146,8 +147,13 @@ public final class JiAppState: ObservableObject {
 
     private let store: SQLiteStore
     private let weatherService = WeatherService()
+    private let healthService = HealthKitService()
     private let aiClient = AiAnalysisClient()
     private let webdavClient = WebDavSyncClient()
+
+    public var isHealthDataAvailable: Bool {
+        healthService.isAvailable
+    }
 
     public init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -189,6 +195,7 @@ public final class JiAppState: ObservableObject {
         let geoCustomUrl = (try? store.getMeta("geocoding_custom_url")) ?? ""
         let qwHost = (try? store.getMeta("qweather_api_host")) ?? ""
         let autoWeather = ((try? store.getMeta("auto_weather_enabled")) ?? "1") != "0"
+        let healthSync = ((try? store.getMeta("health_sync_enabled")) ?? "0") == "1"
         let themeRaw = (try? store.getMeta("theme_preference")) ?? "system"
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
         let savedModel = (try? store.getMeta("ai_model")) ?? "deepseek-chat"
@@ -253,6 +260,7 @@ public final class JiAppState: ObservableObject {
         )
         self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: resolvedCity.key)) ?? []
         self.autoWeatherEnabled = autoWeather
+        self.healthSyncEnabled = healthSync
         self.themePreference = ThemePreference(rawValue: themeRaw) ?? .system
         self.aiConfig = AiClientConfig(
             baseUrl: savedBaseUrl,
@@ -300,7 +308,7 @@ public final class JiAppState: ObservableObject {
         try? store.upsertEntry(entry)
         reload()
 
-        if autoWeatherEnabled {
+        if autoWeatherEnabled || healthSyncEnabled {
             triggerEnrichment(entryId: entry.id, overrideCityKey: overrideCityKey, overrideCity: overrideCity)
         }
     }
@@ -324,7 +332,7 @@ public final class JiAppState: ObservableObject {
         try? store.upsertEntry(entry)
         reload()
 
-        if refetchWeather && autoWeatherEnabled {
+        if refetchWeather && (autoWeatherEnabled || healthSyncEnabled) {
             triggerEnrichment(entryId: entryId, overrideCityKey: overrideCityKey)
         }
     }
@@ -338,14 +346,55 @@ public final class JiAppState: ObservableObject {
         let city = overrideCity ?? (overrideCityKey != nil ? PresetCity.lookup(overrideCityKey) : defaultCity)
         let loc = ResolvedLocation.fromCity(city)
         let qw = qweatherConfig
+        let fetchWeather = autoWeatherEnabled
+        let fetchHealth = healthSyncEnabled && healthService.isAvailable
+        let storeRef = store
+        let weatherRef = weatherService
+        let healthRef = healthService
         enrichingEntryIds.insert(entryId)
         Task {
-            _ = await weatherService.enrichEntry(store: store, entryId: entryId, location: loc, qweatherConfig: qw)
+            if fetchWeather {
+                _ = await weatherRef.enrichEntry(store: storeRef, entryId: entryId, location: loc, qweatherConfig: qw)
+            }
+            if fetchHealth, let entry = try? storeRef.getEntryById(entryId) {
+                let metrics = await healthRef.fetchMetrics(for: entry.occurredAt)
+                if let rawJson = metrics.toRawPayloadJson() {
+                    let nowMs = DateKeyFormatter.nowMs()
+                    let devId = (try? storeRef.getDeviceId()) ?? "dev-ios"
+                    let isHistorical = (nowMs - entry.occurredAt) > 3 * 3600 * 1000
+                    let snap = ContextSnapshot(
+                        id: UUIDv7.generate(nowMs: nowMs),
+                        entryId: entry.id,
+                        providerKey: "device_health",
+                        sourceMode: isHistorical ? .historical : .live,
+                        capturedAt: nowMs,
+                        rawPayloadJson: rawJson,
+                        updatedAt: nowMs,
+                        deviceId: devId
+                    )
+                    try? storeRef.upsertContextSnapshot(snap)
+                }
+            }
             await MainActor.run {
                 self.enrichingEntryIds.remove(entryId)
                 self.reload()
             }
         }
+    }
+
+    public func setHealthSyncEnabled(_ enabled: Bool) {
+        try? store.setMeta("health_sync_enabled", value: enabled ? "1" : "0")
+        reload()
+    }
+
+    public func requestHealthAuthorizationAndTest() async throws -> HealthSnapshotMetrics {
+        try await healthService.requestAuthorization()
+        setHealthSyncEnabled(true)
+        return await healthService.fetchMetrics(for: DateKeyFormatter.nowMs())
+    }
+
+    public func testReadTodayHealth() async -> HealthSnapshotMetrics {
+        await healthService.fetchMetrics(for: DateKeyFormatter.nowMs())
     }
 
     public func saveQWeatherConfig(_ config: QWeatherConfig) {

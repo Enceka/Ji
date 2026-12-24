@@ -284,6 +284,9 @@ private struct EntryCardRow: View {
                             if let p10 = w.pm10, p10 > 80 { ctxPill("PM10 \(Int(p10.rounded()))") }
                             if let dust = w.dust, dust >= 50 { ctxPill("扬沙 \(Int(dust.rounded()))") }
                             if let uv = w.uvIndex, uv >= 5 { ctxPill("紫外线 \(String(format: "%.1f", uv))") }
+                            if let sl = w.sleepHours { ctxPill(String(format: "睡眠 %.1fh", sl)) }
+                            if let st = w.steps { ctxPill("步数 \(st)") }
+                            if let hr = w.restingHr { ctxPill("心率 \(hr)") }
                         }
                     }
                 } else {

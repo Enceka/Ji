@@ -33,11 +33,20 @@ data class MergedWeatherView(
     val allergyCategory: String? = null,
     val fluLevel: Int? = null,
     val fluCategory: String? = null,
+    val sleepHours: Double? = null,
+    val steps: Int? = null,
+    val restingHr: Int? = null,
 ) {
     companion object {
         fun merge(contexts: List<ContextSnapshot>): MergedWeatherView? {
             if (contexts.isEmpty()) return null
-            val ordered = contexts.sortedBy { if (it.providerKey == "qweather_live") 0 else 1 }
+            val ordered = contexts.sortedBy {
+                when (it.providerKey) {
+                    "qweather_live" -> 0
+                    "device_health" -> 2
+                    else -> 1
+                }
+            }
             var loc: String? = null
             var code: String? = null
             var text: String? = null
@@ -61,6 +70,9 @@ data class MergedWeatherView(
             var allergyCategory: String? = null
             var fluLevel: Int? = null
             var fluCategory: String? = null
+            var sleepHours: Double? = null
+            var steps: Int? = null
+            var restingHr: Int? = null
 
             for (c in ordered) {
                 if (loc == null) loc = c.locationLabel
@@ -92,6 +104,9 @@ data class MergedWeatherView(
                         if (allergyCategory == null) allergyCategory = str("allergyCategory")
                         if (fluLevel == null) fluLevel = num("fluLevel")?.let { round(it).toInt() }
                         if (fluCategory == null) fluCategory = str("fluCategory")
+                        if (sleepHours == null) sleepHours = num("sleepHours")
+                        if (steps == null) steps = num("steps")?.let { round(it).toInt() }
+                        if (restingHr == null) restingHr = num("restingHr")?.let { round(it).toInt() }
                     }
                 }
             }
@@ -100,6 +115,7 @@ data class MergedWeatherView(
                 loc, code, text, temp, hum, press, delta, aqi, pm25,
                 apparent, dew, pressDelta, wind, precip, pm10, dust, ozone, no2, uv,
                 allergyLevel, allergyCategory, fluLevel, fluCategory,
+                sleepHours, steps, restingHr,
             )
         }
     }
@@ -370,6 +386,7 @@ object JiAnalytics {
         val withPressureDelta = enriched.filter { it.second?.pressureDelta24hHpa != null }
         val withPm10 = enriched.filter { it.second?.pm10 != null }
         val withAllergy = enriched.filter { it.second?.allergyLevel != null }
+        val withSleep = enriched.filter { it.second?.sleepHours != null }
 
         val weatherCovered = enriched.count { (_, c) ->
             c != null && (c.humidityPct != null || c.temperatureC != null || c.tempDelta24hC != null || c.pm25 != null)
@@ -401,6 +418,9 @@ object JiAnalytics {
         }
         if (withAllergy.isNotEmpty()) {
             factors.add(makeFactor("allergy_high", "过敏易发 ≥ 3 级", withAllergy) { (it.allergyLevel ?: 0) >= 3 })
+        }
+        if (withSleep.isNotEmpty()) {
+            factors.add(makeFactor("sleep_lt_6", "睡眠不足 < 6h", withSleep) { (it.sleepHours ?: 24.0) < 6.0 })
         }
 
         val tagCounts = mutableMapOf<String, Int>()
@@ -612,6 +632,9 @@ object JiAnalytics {
             }
             w?.allergyCategory?.let { wParts.add("过敏:$it") }
             w?.dust?.takeIf { it >= 50.0 }?.let { wParts.add("沙${round(it).toInt()}") }
+            w?.sleepHours?.let { wParts.add(String.format(java.util.Locale.US, "睡%.1fh", it)) }
+            w?.restingHr?.let { wParts.add("心率$it") }
+            w?.steps?.let { wParts.add("步$it") }
             val rawNote = item.entry.note.trim()
             val clipped = if (rawNote.length > 48) rawNote.take(47) + "…" else rawNote
 
@@ -675,7 +698,7 @@ object JiAnalytics {
         val tf = DateTimeFormatter.ofPattern("HH:mm")
         fun esc(s: String): String =
             if (s.contains(",") || s.contains("\"") || s.contains("\n")) "\"${s.replace("\"", "\"\"")}\"" else s
-        val sb = StringBuilder("\uFEFF日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5\n")
+        val sb = StringBuilder("\uFEFF日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,睡眠(h),步数,静息心率\n")
         for (item in entries) {
             val zdt = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone)
             val w = MergedWeatherView.merge(item.contexts)
@@ -693,6 +716,9 @@ object JiAnalytics {
                 w?.humidityPct?.let { round(it).toInt().toString() } ?: "",
                 w?.tempDelta24hC?.toString() ?: "",
                 w?.pm25?.let { round(it).toInt().toString() } ?: "",
+                w?.sleepHours?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "",
+                w?.steps?.toString() ?: "",
+                w?.restingHr?.toString() ?: "",
             )
             sb.append(cols.joinToString(",", transform = ::esc)).append('\n')
         }

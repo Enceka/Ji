@@ -33,6 +33,9 @@ function parseExtendedMetrics(raw: string | null | undefined): ExtendedContextMe
       allergyCategory: str('allergyCategory'),
       fluLevel: num('fluLevel'),
       fluCategory: str('fluCategory'),
+      sleepHours: num('sleepHours'),
+      steps: num('steps'),
+      restingHr: num('restingHr'),
     };
   } catch {
     return {};
@@ -45,9 +48,9 @@ function parseExtendedMetrics(raw: string | null | undefined): ExtendedContextMe
 export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedContextSummary | null {
   if (snapshots.length === 0) return null;
 
-  // 优先读取 qweather_live（国内精细实况与过敏指数），其余字段由 Open-Meteo 自动补齐
+  // 优先读取 qweather_live（国内精细实况与过敏指数），其余字段由 Open-Meteo 与系统健康快照补齐
   const ordered = [...snapshots].sort((a, b) => {
-    const rank = (k: string) => (k === 'qweather_live' ? 0 : 1);
+    const rank = (k: string) => (k === 'qweather_live' ? 0 : k === 'device_health' ? 2 : 1);
     return rank(a.providerKey) - rank(b.providerKey);
   });
 
@@ -75,6 +78,9 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
   let allergyCategory: string | null = null;
   let fluLevel: number | null = null;
   let fluCategory: string | null = null;
+  let sleepHours: number | null = null;
+  let steps: number | null = null;
+  let restingHr: number | null = null;
 
   for (const s of ordered) {
     if (locationLabel == null && s.locationLabel != null) locationLabel = s.locationLabel;
@@ -105,6 +111,9 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
     if (allergyCategory == null && ext.allergyCategory != null) allergyCategory = ext.allergyCategory;
     if (fluLevel == null && ext.fluLevel != null) fluLevel = ext.fluLevel;
     if (fluCategory == null && ext.fluCategory != null) fluCategory = ext.fluCategory;
+    if (sleepHours == null && ext.sleepHours != null) sleepHours = ext.sleepHours;
+    if (steps == null && ext.steps != null) steps = Math.round(ext.steps);
+    if (restingHr == null && ext.restingHr != null) restingHr = Math.round(ext.restingHr);
   }
 
   return {
@@ -131,6 +140,9 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
     allergyCategory,
     fluLevel,
     fluCategory,
+    sleepHours,
+    steps,
+    restingHr,
   };
 }
 

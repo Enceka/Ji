@@ -45,6 +45,7 @@ class JiAppController(context: Context) {
     var geocodingConfig by mutableStateOf(GeocodingConfig())
     var qweatherConfig by mutableStateOf(QWeatherConfig())
     var autoWeatherEnabled by mutableStateOf(true)
+    var healthSyncEnabled by mutableStateOf(false)
     var themePref by mutableStateOf("system")
     var aiConfig by mutableStateOf(AiClientConfig())
     var webdavConfig by mutableStateOf(WebDavConfig())
@@ -77,6 +78,7 @@ class JiAppController(context: Context) {
         val geoProvider = store.getMeta("geocoding_provider") ?: "nominatim"
         val geoCustomUrl = store.getMeta("geocoding_custom_url") ?: ""
         val autoW = (store.getMeta("auto_weather_enabled") ?: "1") != "0"
+        val healthSync = (store.getMeta("health_sync_enabled") ?: "0") == "1"
         val theme = store.getMeta("theme_preference") ?: "system"
 
         var prompt: YesterdayPrompt? = null
@@ -124,6 +126,7 @@ class JiAppController(context: Context) {
         yesterdayPrompt = prompt
         reminderRule = primaryRule
         autoWeatherEnabled = autoW
+        healthSyncEnabled = healthSync
         themePref = theme
         aiConfig = AiClientConfig(
             baseUrl = store.getMeta("ai_base_url") ?: "https://api.deepseek.com/v1",
@@ -166,7 +169,7 @@ class JiAppController(context: Context) {
         )
         store.upsertEntry(entry)
         reload()
-        if (autoWeatherEnabled) triggerEnrichment(entry.id, overrideCityKey)
+        if (autoWeatherEnabled || healthSyncEnabled) triggerEnrichment(entry.id, overrideCityKey)
     }
 
     fun updateEntry(entry: EventEntry, severity: Int, tags: List<String>, note: String) {
@@ -190,19 +193,68 @@ class JiAppController(context: Context) {
         val city = if (overrideCityKey != null) PresetCity.lookup(overrideCityKey) else defaultCity
         val devId = store.getDeviceId()
         val qw = qweatherConfig
+        val fetchWeather = autoWeatherEnabled
+        val fetchHealth = healthSyncEnabled && HealthConnectService.isAvailable(appContext)
         enrichingIds = enrichingIds + entryId
         scope.launch {
-            val snaps = withContext(Dispatchers.IO) {
-                WeatherClient.fetchSnapshots(target.id, target.occurredAt, city, devId, qw)
+            if (fetchWeather) {
+                val snaps = withContext(Dispatchers.IO) {
+                    WeatherClient.fetchSnapshots(target.id, target.occurredAt, city, devId, qw)
+                }
+                for (s in snaps) store.upsertContext(s)
+                store.upsertEntry(target.copy(
+                    enrichmentStatus = if (snaps.isNotEmpty()) "done" else "failed",
+                    updatedAt = System.currentTimeMillis(),
+                    syncVersion = target.syncVersion + 1,
+                ))
             }
-            for (s in snaps) store.upsertContext(s)
-            store.upsertEntry(target.copy(
-                enrichmentStatus = if (snaps.isNotEmpty()) "done" else "failed",
-                updatedAt = System.currentTimeMillis(),
-                syncVersion = target.syncVersion + 1,
-            ))
+            if (fetchHealth) {
+                val metrics = withContext(Dispatchers.IO) {
+                    HealthConnectService.fetchMetrics(appContext, target.occurredAt)
+                }
+                metrics.toRawPayloadJson()?.let { rawJson ->
+                    val now = System.currentTimeMillis()
+                    val isHistorical = (now - target.occurredAt) > 3 * 3600 * 1000L
+                    store.upsertContext(ContextSnapshot(
+                        id = UUIDv7.generate(now),
+                        entryId = target.id,
+                        providerKey = "device_health",
+                        sourceMode = if (isHistorical) "historical" else "live",
+                        capturedAt = now,
+                        rawPayloadJson = rawJson,
+                        updatedAt = now,
+                        deviceId = devId,
+                    ))
+                }
+            }
             enrichingIds = enrichingIds - entryId
             reload()
+        }
+    }
+
+    fun isHealthAvailable(): Boolean = HealthConnectService.isAvailable(appContext)
+    fun healthStatusText(): String = HealthConnectService.statusDescription(appContext)
+
+    fun setHealthSync(enabled: Boolean) {
+        store.setMeta("health_sync_enabled", if (enabled) "1" else "0")
+        reload()
+    }
+
+    fun checkHealthPermissions(onDone: (hasAny: Boolean) -> Unit) {
+        scope.launch {
+            val granted = withContext(Dispatchers.IO) {
+                HealthConnectService.grantedPermissions(appContext)
+            }
+            onDone(granted.any { it in HealthConnectService.PERMISSIONS })
+        }
+    }
+
+    fun testReadTodayHealth(onDone: (String) -> Unit) {
+        scope.launch {
+            val metrics = withContext(Dispatchers.IO) {
+                HealthConnectService.fetchMetrics(appContext, System.currentTimeMillis())
+            }
+            onDone(metrics.summaryText())
         }
     }
 

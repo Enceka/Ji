@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SqliteStore } from '@/db/sqliteStore';
+import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
+import { analyzeLocalCorrelations } from '@/domain/analytics/correlations';
 import { parseStoredCity, searchCities, serializeCity } from '@/domain/context/cities';
 import {
   ContextEnrichmentPipeline,
@@ -438,5 +440,75 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
     expect(summary?.pressureDelta24hHpa).toBe(-7);
     expect(summary?.dust).toBe(68);
     expect(summary?.uvIndex).toBe(4);
+  });
+
+  it('merges device_health snapshots into analytics correlations and AI digest', async () => {
+    const store = new SqliteStore(createNodeSqliteExecutor());
+    await store.init();
+    const recSvc = new RecordingService(store);
+    const topic = await recSvc.createTopic({ name: '偏头痛' });
+    const nowMs = new Date(2026, 11, 24, 9, 0, 0).getTime();
+
+    const sleepSamples = [5.1, 5.4, 5.8, 7.6];
+    const items = [];
+    for (let i = 0; i < sleepSamples.length; i += 1) {
+      const occurredAt = nowMs - i * 86_400_000;
+      const entry = await recSvc.recordEvent({
+        topicId: topic.id,
+        occurredAt,
+        recordedAt: nowMs,
+        severity: sleepSamples[i] < 6 ? 4 : 2,
+        note: `样本${i + 1}`,
+      });
+      await store.upsertContextSnapshot({
+        id: `ctx-health-${i}`,
+        entryId: entry.id,
+        providerKey: 'device_health',
+        sourceMode: 'live',
+        capturedAt: nowMs,
+        latitude: null,
+        longitude: null,
+        locationLabel: null,
+        temperatureC: null,
+        humidityPct: null,
+        pressureHpa: null,
+        tempDelta24hC: null,
+        aqi: null,
+        pm25: null,
+        weatherCode: null,
+        rawPayloadJson: JSON.stringify({
+          endpoint: 'device_health',
+          sleepHours: sleepSamples[i],
+          steps: 6500 + i * 500,
+          restingHr: 64 + i,
+        }),
+        updatedAt: nowMs,
+        deletedAt: null,
+        deviceId: 'test-dev',
+        syncVersion: 1,
+      });
+      const contexts = await store.listContextsByEntryIds([entry.id]);
+      items.push({ entry, topic, contexts });
+    }
+
+    const merged = mergeContextSnapshots(items[0].contexts);
+    expect(merged?.sleepHours).toBe(5.1);
+    expect(merged?.steps).toBe(6500);
+    expect(merged?.restingHr).toBe(64);
+
+    const corr = analyzeLocalCorrelations(items);
+    const sleepFactor = corr.factors.find((f) => f.key === 'sleep_lt_6');
+    expect(sleepFactor?.matchedCount).toBe(3);
+    expect(sleepFactor?.eligibleCount).toBe(4);
+    expect(sleepFactor?.highlight).toBe(true);
+
+    const digest = buildAnalysisDigest({
+      topicName: topic.name,
+      periodType: 'month',
+      periodKey: '2026-12',
+      entries: items,
+    });
+    expect(digest.notableSamples.some((s) => s.weather?.includes('睡5.1h'))).toBe(true);
+    expect(digest.notableSamples.some((s) => s.weather?.includes('心率64'))).toBe(true);
   });
 });

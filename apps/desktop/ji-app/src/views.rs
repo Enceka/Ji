@@ -553,6 +553,15 @@ impl JiDesktopApp {
                         if let Some(uv) = w.uv_index.filter(|v| *v >= 5.0) {
                             parts.push(format!("紫外线 {:.1}", uv));
                         }
+                        if let Some(sl) = w.sleep_hours {
+                            parts.push(format!("睡眠 {:.1}h", sl));
+                        }
+                        if let Some(st) = w.steps {
+                            parts.push(format!("步数 {st}"));
+                        }
+                        if let Some(hr) = w.resting_hr {
+                            parts.push(format!("心率 {hr}"));
+                        }
                         if parts.is_empty() {
                             "已记录环境".to_string()
                         } else {

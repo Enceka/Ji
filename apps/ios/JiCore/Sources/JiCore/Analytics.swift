@@ -24,12 +24,20 @@ public struct MergedWeatherView: Equatable, Sendable {
     public var allergyCategory: String?
     public var fluLevel: Int?
     public var fluCategory: String?
+    public var sleepHours: Double?
+    public var steps: Int?
+    public var restingHr: Int?
 
     public static func merge(_ contexts: [ContextSnapshot]) -> MergedWeatherView? {
         guard !contexts.isEmpty else { return nil }
-        let ordered = contexts.sorted {
-            ($0.providerKey == "qweather_live" ? 0 : 1) < ($1.providerKey == "qweather_live" ? 0 : 1)
+        func rank(_ key: String) -> Int {
+            switch key {
+            case "qweather_live": return 0
+            case "device_health": return 2
+            default: return 1
+            }
         }
+        let ordered = contexts.sorted { rank($0.providerKey) < rank($1.providerKey) }
         var out = MergedWeatherView()
         for ctx in ordered {
             if out.locationLabel == nil { out.locationLabel = ctx.locationLabel }
@@ -64,6 +72,9 @@ public struct MergedWeatherView: Equatable, Sendable {
                 if out.allergyCategory == nil, let s = obj["allergyCategory"] as? String, !s.isEmpty { out.allergyCategory = s }
                 if out.fluLevel == nil, let v = num("fluLevel") { out.fluLevel = Int(v.rounded()) }
                 if out.fluCategory == nil, let s = obj["fluCategory"] as? String, !s.isEmpty { out.fluCategory = s }
+                if out.sleepHours == nil { out.sleepHours = num("sleepHours") }
+                if out.steps == nil, let v = num("steps") { out.steps = Int(v.rounded()) }
+                if out.restingHr == nil, let v = num("restingHr") { out.restingHr = Int(v.rounded()) }
             }
         }
         if out.weatherText == nil, let code = out.weatherCode {
@@ -495,6 +506,7 @@ public enum JiAnalytics {
         let withPressureDelta = enriched.filter { $0.1?.pressureDelta24hHpa != nil }
         let withPm10 = enriched.filter { $0.1?.pm10 != nil }
         let withAllergy = enriched.filter { $0.1?.allergyLevel != nil }
+        let withSleep = enriched.filter { $0.1?.sleepHours != nil }
 
         let weatherCovered = enriched.filter { row in
             guard let c = row.1 else { return false }
@@ -535,6 +547,9 @@ public enum JiAnalytics {
         }
         if !withAllergy.isEmpty {
             factors.append(makeFactor(key: "allergy_high", label: "过敏易发 ≥ 3 级", pool: withAllergy) { ($0.allergyLevel ?? 0) >= 3 })
+        }
+        if !withSleep.isEmpty {
+            factors.append(makeFactor(key: "sleep_lt_6", label: "睡眠不足 < 6h", pool: withSleep) { ($0.sleepHours ?? 24) < 6 })
         }
 
         var tagCounts: [String: Int] = [:]
@@ -779,6 +794,9 @@ public enum JiAnalytics {
             }
             if let ac = w?.allergyCategory { wParts.append("过敏:\(ac)") }
             if let dust = w?.dust, dust >= 50 { wParts.append("沙\(Int(dust.rounded()))") }
+            if let sl = w?.sleepHours { wParts.append(String(format: "睡%.1fh", sl)) }
+            if let hr = w?.restingHr { wParts.append("心率\(hr)") }
+            if let st = w?.steps { wParts.append("步\(st)") }
             let rawNote = item.entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
             let clippedNote = rawNote.count > 48 ? String(rawNote.prefix(47)) + "…" : rawNote
 
@@ -838,7 +856,7 @@ public enum JiAnalytics {
     }
 
     public static func exportEntriesToCsv(_ entries: [EntryWithContext]) -> String {
-        var lines = ["日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5"]
+        var lines = ["日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,睡眠(h),步数,静息心率"]
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let tf = DateFormatter()
@@ -868,6 +886,9 @@ public enum JiAnalytics {
                 w?.humidityPct.map { String(Int($0.rounded())) } ?? "",
                 w?.tempDelta24hC.map { String($0) } ?? "",
                 w?.pm25.map { String(Int($0.rounded())) } ?? "",
+                w?.sleepHours.map { String(format: "%.1f", $0) } ?? "",
+                w?.steps.map { String($0) } ?? "",
+                w?.restingHr.map { String($0) } ?? "",
             ].map(esc)
             lines.append(cols.joined(separator: ","))
         }

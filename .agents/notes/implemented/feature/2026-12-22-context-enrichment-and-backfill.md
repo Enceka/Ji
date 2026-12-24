@@ -13,8 +13,9 @@ Status: implemented
 1. **先落盘后异步采集**：`RecordingService.recordEvent` 立即将记录以 `enrichmentStatus = 'pending'` 落盘并刷新 UI，随后由 `AppContext` 在后台异步调用 `pipeline.enrichEntry(entry.id)`，不阻塞保存流程。
 2. **实时 vs 历史自动路由与扩展环境指标**：
    - **默认免 Key 源（Open-Meteo）**：根据 `|nowMs - occurredAt| > 3–6 小时` 自动切换 Forecast API 与 Historical Archive API；除基础温湿度、气压、24 小时温差、PM2.5、AQI 外，四端同步扩展采集 **24 小时气压变化（`pressureDelta24hHpa`）、露点温度（`dewPointC`）、体感温度（`apparentTempC`）、风速（`windSpeedKmh`）、降水量（`precipitationMm`）、PM10（`pm10`）、扬沙/沙尘（`dust`）、臭氧（`ozone`）、二氧化氮（`no2`）与紫外线指数（`uvIndex`）**；
-   - **可选国内精细源（和风天气 QWeather，BYOK）**：用户可在「设置 → 天气与定位」选填专属 API Host 与个人免费 Key（月 5 万次免费额度，请求头 `X-QW-Api-Key`）；实时记录时优先抓取和风实况天气、国内实时 AQI/PM2.5/PM10/O₃/NO₂ 与生活健康指数（`type=7,9,8`：**过敏指数 / 感冒指数 / 舒适度**），补记历史日期时自动回退 Open-Meteo Archive 兜底；
-   - **零 Schema 破坏的扩展序列化**：全部扩展指标以统一的扁平 camelCase JSON 存入 `context_snapshots.raw_payload_json`，`spec/schema.sql` 与 `SyncEnvelope v1` 保持 100% 向后兼容，并参与四端本地相关性统计（新增「气压骤降 < -5 hPa」「PM10 > 100」「过敏易发 ≥ 3 级」）、AI 摘要与 CSV 导出。
+   - **可选国内精细源（和风天气 QWeather，BYOK）**：用户可在「设置 → 天气与定位」选填专属 API Host 与个人免费 Key（请求头 `X-QW-Api-Key`）；实时记录时优先抓取和风实况天气（`/weather/v1/current/{lat}/{lon}`）、国内实时空气质量（`/airquality/v1/current/{lat}/{lon}`）与生活健康指数（`/v7/indices/1d?type=7,9`：**过敏指数 / 感冒指数**），补记历史日期时自动回退 Open-Meteo Archive 兜底；
+   - **可选移动端系统健康数据（`device_health`）**：默认关闭（`sync_metadata.health_sync_enabled = "0"`），绝不在启动时自动弹窗请求权限；仅当用户主动进入「设置 → 健康数据」开启开关或点击「授权并测试读取今日数据」时，iOS 调用原生 Apple HealthKit（`HealthKitService.swift`），Android 调用 Jetpack Health Connect（`HealthConnectService.kt`）申请只读权限并读取当日**睡眠时长（`sleepHours`，合并重叠睡眠区间）、步数（`steps`）与静息心率（`restingHr`）**。开启后每次记录/补记同步写入一条 `provider_key = "device_health"` 快照（与天气快照解耦，不阻塞或跳过离线天气重试队列）；Web 与 Desktop 端自动解析、展示与分析跨端同步而来的健康快照；
+   - **零 Schema 破坏的扩展序列化**：全部扩展气象与健康指标以统一的扁平 camelCase JSON 存入 `context_snapshots.raw_payload_json`，`spec/schema.sql` 与 `SyncEnvelope v1` 保持 100% 向后兼容，并参与四端本地相关性统计（新增「气压骤降 > 5hPa」「PM10 > 100」「过敏易发 ≥ 3 级」「睡眠不足 < 6h」）、AI 摘要与 CSV 导出。
 3. **三合一城市与定位解析（自动定位 / 任意城市搜索 / 快捷选择）**：
    - **自动定位**：iOS 使用原生 `CoreLocation` + `CLGeocoder`，Android 使用原生 `LocationManager`（`ACCESS_COARSE_LOCATION`，免 Google Play 服务）+ `Geocoder`，Web 使用浏览器 `navigator.geolocation` + 反向地理编码；在设置页支持一键「自动定位」并落盘为当前常用城市坐标。
    - **可配置城市/区县搜索源**：三端默认使用 OpenStreetMap Nominatim 行政区划过滤源（`class=boundary|place`，`accept-language=zh-CN`，精确支持省市区县及同名区县层级区分），并在「设置 → 天气与定位」二级页支持用户切换 `OpenStreetMap` / `Open-Meteo` 或配置自定义搜索接口（支持 `{query}` 模板，持久化于 `sync_metadata.geocoding_provider` 与 `geocoding_custom_url`），离线时自动回退至内置 20 个常用城市模糊匹配。
@@ -28,9 +29,9 @@ Status: implemented
 
 ## Consequences
 
-- **收益**：免 API Key 全球可用、实时与历史补记均自动匹配准确时段天气、断网不丢记录且联网自动补齐。
-- **代价与触发重访信号**：任意城市搜索依赖 Open-Meteo Geocoding 在线服务（离线仅支持内置 20 城）；若未来需要完全离线的全国县级市词典，可在 `spec/` 中内置精简版城市坐标表。
+- **收益**：免 API Key 全球可用、实时与历史补记均自动匹配准确时段天气、断网不丢记录且联网自动补齐；移动端系统健康数据采用用户显式授权开启，兼顾隐私边界与「睡眠不足 ↔ 发作规律」深度关联能力。
+- **代价与触发重访信号**：iOS HealthKit 真机运行依赖包含 HealthKit 能力的签名证书（未签名 IPA 或免付费个人签名需在正式签名后生效），Android Health Connect 需系统已安装或内置 Google Health Connect 服务（Android 14+ 原生内置）；未满足条件时设置页明确提示并优雅降级，不影响基础记录与天气采集。
 
 ## Verification
 
-运行 `npm test` 执行 `tests/context-enrichment.test.ts`，验证 Forecast / Archive 端点自动路由、24 小时温差计算、AQI 局部降级与断网 `pending` 队列恢复补齐。
+运行 `npm run web:test` 执行 `apps/web/tests/context-enrichment.test.ts`（含 `device_health` 合并、`sleep_lt_6` 相关性与 AI 摘要测试），并通过四端单元测试与打包门禁（`ios:test` / `ios:build-sim` / `ios:build-ipa` / `android:test` / `android:build-release` / `desktop:test` / `desktop:build-mac`）。

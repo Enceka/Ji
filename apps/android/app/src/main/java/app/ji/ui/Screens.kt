@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.health.connect.client.PermissionController
 import app.ji.core.*
 import java.time.Instant
 import java.time.LocalDate
@@ -270,6 +271,9 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
                                     weather.pm10?.takeIf { it > 80.0 }?.let { "PM10 ${it.roundToInt()}" },
                                     weather.dust?.takeIf { it >= 50.0 }?.let { "扬沙 ${it.roundToInt()}" },
                                     weather.uvIndex?.takeIf { it >= 5.0 }?.let { "紫外线 ${String.format(java.util.Locale.US, "%.1f", it)}" },
+                                    weather.sleepHours?.let { "睡眠 ${String.format(java.util.Locale.US, "%.1f", it)}h" },
+                                    weather.steps?.let { "步数 $it" },
+                                    weather.restingHr?.let { "心率 $it" },
                                 ).forEach { chip ->
                                     Text(chip, fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
                                 }
@@ -1002,6 +1006,8 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var qwKey by remember(controller.qweatherConfig) { mutableStateOf(controller.qweatherConfig.apiKey) }
 
     var notice by remember { mutableStateOf<String?>(null) }
+    var healthPreview by remember { mutableStateOf<String?>(null) }
+    var healthBusy by remember { mutableStateOf(false) }
 
     BackHandler(enabled = subPage != "root") {
         notice = null
@@ -1010,6 +1016,23 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var cityQuery by remember { mutableStateOf("") }
     var cityResults by remember { mutableStateOf<List<PresetCity>>(emptyList()) }
     var searchingCity by remember { mutableStateOf(false) }
+
+    val healthPermissionLauncher = rememberLauncherForActivityResult(
+        PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        if (granted.any { it in HealthConnectService.PERMISSIONS }) {
+            controller.setHealthSync(true)
+            healthBusy = true
+            controller.testReadTodayHealth { summary ->
+                healthPreview = summary
+                healthBusy = false
+                notice = "已开启健康数据记录"
+            }
+        } else {
+            controller.setHealthSync(false)
+            notice = "未授予健康数据权限"
+        }
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1047,6 +1070,7 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     val subTitles = mapOf(
         "record" to "记录与提醒",
         "location" to "天气与定位",
+        "health" to "健康数据",
         "ai" to "AI 分析",
         "sync" to "数据与同步",
     )
@@ -1086,6 +1110,13 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                         meta = if (controller.autoWeatherEnabled) controller.defaultCity.label else "已关闭",
                         palette = palette,
                     ) { notice = null; subPage = "location" }
+                    HorizontalDivider(color = palette.borderSubtle)
+                    SettingsNavRow(
+                        title = "健康数据",
+                        desc = "睡眠、步数与静息心率授权",
+                        meta = if (controller.healthSyncEnabled) "已开启" else "未开启",
+                        palette = palette,
+                    ) { notice = null; subPage = "health" }
                     HorizontalDivider(color = palette.borderSubtle)
                     SettingsNavRow(
                         title = "AI 分析",
@@ -1301,6 +1332,89 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                     notice = if (qwHost.isNotBlank() && qwKey.isNotBlank()) "已保存和风天气配置" else "已清除和风天气配置"
                                 }) { Text("保存") }
                             }
+                        }
+                    }
+                }
+
+                "health" -> {
+                    val available = controller.isHealthAvailable()
+                    item {
+                        JiCard(palette) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("记录时自动附带健康数据", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    Text("仅在您授权后读取当日睡眠、步数与静息心率", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                Switch(
+                                    checked = controller.healthSyncEnabled,
+                                    enabled = available && !healthBusy,
+                                    onCheckedChange = { enabled ->
+                                        if (!enabled) {
+                                            controller.setHealthSync(false)
+                                            notice = "已关闭健康数据记录"
+                                        } else {
+                                            controller.checkHealthPermissions { hasAny ->
+                                                if (hasAny) {
+                                                    controller.setHealthSync(true)
+                                                    healthBusy = true
+                                                    controller.testReadTodayHealth { summary ->
+                                                        healthPreview = summary
+                                                        healthBusy = false
+                                                        notice = "已开启健康数据记录"
+                                                    }
+                                                } else {
+                                                    healthPermissionLauncher.launch(HealthConnectService.PERMISSIONS)
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                controller.healthStatusText(),
+                                fontSize = 11.sp,
+                                color = if (available) palette.textTertiary else palette.danger,
+                            )
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("授权与测试", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                enabled = available && !healthBusy,
+                                onClick = {
+                                    notice = null
+                                    controller.checkHealthPermissions { hasAny ->
+                                        if (hasAny) {
+                                            controller.setHealthSync(true)
+                                            healthBusy = true
+                                            controller.testReadTodayHealth { summary ->
+                                                healthPreview = summary
+                                                healthBusy = false
+                                                notice = "读取完成"
+                                            }
+                                        } else {
+                                            healthPermissionLauncher.launch(HealthConnectService.PERMISSIONS)
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            ) {
+                                Text(if (healthBusy) "读取中…" else "授权并测试读取今日数据", fontSize = 12.sp)
+                            }
+                            healthPreview?.let { preview ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(preview, fontSize = 12.sp, color = palette.textSecondary)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "如需撤销权限，可在系统「设置 → 健康连接」中随时关闭。",
+                                fontSize = 11.sp,
+                                color = palette.textTertiary,
+                            )
                         }
                     }
                 }

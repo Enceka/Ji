@@ -175,6 +175,9 @@ export function buildAnalysisDigest(params: {
     }
     if (ctx?.allergyCategory) weatherParts.push(`过敏:${ctx.allergyCategory}`);
     if (ctx?.dust != null && ctx.dust >= 50) weatherParts.push(`沙${Math.round(ctx.dust)}`);
+    if (ctx?.sleepHours != null) weatherParts.push(`睡${ctx.sleepHours.toFixed(1)}h`);
+    if (ctx?.restingHr != null) weatherParts.push(`心率${Math.round(ctx.restingHr)}`);
+    if (ctx?.steps != null) weatherParts.push(`步${Math.round(ctx.steps)}`);
 
     return {
       date: formatLocalDateKey(item.entry.occurredAt),

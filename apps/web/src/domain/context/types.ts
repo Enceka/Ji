@@ -48,6 +48,9 @@ export interface ExtendedContextMetrics {
   allergyCategory?: string | null;
   fluLevel?: number | null;
   fluCategory?: string | null;
+  sleepHours?: number | null;
+  steps?: number | null;
+  restingHr?: number | null;
 }
 
 export interface ContextQuery {
@@ -103,4 +106,7 @@ export interface MergedContextSummary {
   allergyCategory?: string | null;
   fluLevel?: number | null;
   fluCategory?: string | null;
+  sleepHours?: number | null;
+  steps?: number | null;
+  restingHr?: number | null;
 }
