@@ -41,6 +41,11 @@ jobs:
         run: npm test
       - name: Build lightweight Web PWA
         run: npm run build
+      - name: Upload Web PWA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-web-pwa
+          path: apps/web/dist
 
   ios:
     runs-on: macos-15
@@ -51,6 +56,17 @@ jobs:
         run: swift test --package-path apps/ios/JiCore
       - name: Build native SwiftUI iOS Simulator Release app
         run: xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/ji-ios-derived" build
+      - name: Package unsigned iOS IPA
+        run: |
+          xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -derivedDataPath "$RUNNER_TEMP/ji-ios-device-derived" build
+          mkdir -p "$RUNNER_TEMP/ji-ipa-stage/Payload" build-outputs
+          cp -R "$RUNNER_TEMP/ji-ios-device-derived/Build/Products/Release-iphoneos/Ji.app" "$RUNNER_TEMP/ji-ipa-stage/Payload/Ji.app"
+          (cd "$RUNNER_TEMP/ji-ipa-stage" && zip -qry "$GITHUB_WORKSPACE/build-outputs/ji-ios-native-unsigned.ipa" Payload)
+      - name: Upload iOS unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-ios-unsigned-ipa
+          path: build-outputs/ji-ios-native-unsigned.ipa
 
   android:
     runs-on: ubuntu-latest
@@ -69,6 +85,17 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
       - name: Build R8-shrunk native Android Release APK
         run: ./gradlew assembleRelease --no-daemon
+      - name: Verify APK size budget (< 8 MB)
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          SIZE=$(stat -c%s "$APK")
+          echo "Android Release APK size: $SIZE bytes"
+          test "$SIZE" -lt 8388608
+      - name: Upload Android Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-android-release-apk
+          path: apps/android/app/build/outputs/apk/release/app-release.apk
 
   desktop-core:
     runs-on: ubuntu-latest
@@ -87,5 +114,52 @@ jobs:
         uses: actions/checkout@v4
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-      - name: Build native Rust + GPUI desktop app
-        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" cargo build --release -p ji-app --manifest-path apps/desktop/Cargo.toml
+      - name: Build and package macOS Ji.app
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" bash scripts/build-desktop-mac.sh
+      - name: Upload macOS Desktop App
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-desktop-macos-app
+          path: build-outputs/Ji.app
+
+  desktop-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Linux desktop GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake \
+            libfontconfig1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libx11-dev libwayland-dev libvulkan-dev
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build and package Linux desktop bundle
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" bash scripts/build-desktop-linux.sh
+      - name: Upload Linux Desktop bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-desktop-linux
+          path: build-outputs/ji-desktop-linux
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build and package Windows desktop bundle
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP "ji-desktop-target"
+          pwsh -File scripts/build-desktop-win.ps1
+      - name: Upload Windows Desktop bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ji-desktop-windows
+          path: build-outputs/ji-desktop-win
