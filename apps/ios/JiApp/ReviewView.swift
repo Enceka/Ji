@@ -2,6 +2,7 @@ import JiCore
 import SwiftUI
 
 struct ReviewView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
 
     @State private var selectedTopicId: String? = nil
@@ -27,7 +28,7 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("回顾")
                     .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(JiTheme.textPrimary)
+                    .foregroundStyle(palette.textPrimary)
 
                 if !state.topics.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -45,11 +46,11 @@ struct ReviewView: View {
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(active ? JiTheme.accentSoft : JiTheme.bgSurface)
-                                .foregroundStyle(active ? JiTheme.accentText : JiTheme.textSecondary)
-                                .clipShape(Capsule())
+                                .background(active ? palette.accentSoft : palette.bgSurface)
+                                .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                                .clipShape(palette.controlShape)
                                 .overlay(
-                                    Capsule().stroke(active ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1)
+                                    palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1)
                                 )
                             }
                         }
@@ -74,7 +75,7 @@ struct ReviewView: View {
             }
             .padding(16)
         }
-        .background(JiTheme.bgApp.ignoresSafeArea())
+        .background(palette.pageBackground)
         .sheet(isPresented: Binding(get: { backfillDate != nil && activeTopic != nil }, set: { if !$0 { backfillDate = nil } })) {
             if let topic = activeTopic, let d = backfillDate {
                 QuickRecordSheet(topic: topic, initialPreset: .custom, initialDate: d)
@@ -116,7 +117,7 @@ struct ReviewView: View {
                     ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { w in
                         Text(w)
                             .font(.caption2)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textTertiary)
                     }
                     ForEach(0..<leadingBlanks, id: \.self) { _ in
                         Color.clear.frame(height: 36)
@@ -130,11 +131,11 @@ struct ReviewView: View {
                                 .font(.caption)
                                 .frame(maxWidth: .infinity, minHeight: 36)
                                 .background(JiTheme.severityColor(maxSev))
-                                .foregroundStyle(maxSev >= 4 ? .white : JiTheme.textPrimary)
+                                .foregroundStyle(maxSev >= 4 ? .white : palette.textPrimary)
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(selectedDay == d ? JiTheme.textPrimary : .clear, lineWidth: 1.5)
+                                        .stroke(selectedDay == d ? palette.textPrimary : .clear, lineWidth: 1.5)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -153,13 +154,13 @@ struct ReviewView: View {
                             backfillDate = cal.date(from: DateComponents(year: year, month: month, day: min(selectedDay, daysInMonth), hour: 9))
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                     }
                 }
                 if dayEntries.isEmpty {
                     Text("当天无记录")
                         .font(.footnote)
-                        .foregroundStyle(JiTheme.textTertiary)
+                        .foregroundStyle(palette.textTertiary)
                 } else {
                     ForEach(dayEntries) { item in
                         VStack(alignment: .leading, spacing: 2) {
@@ -168,7 +169,7 @@ struct ReviewView: View {
                             if !item.entry.note.isEmpty {
                                 Text(item.entry.note)
                                     .font(.caption)
-                                    .foregroundStyle(JiTheme.textSecondary)
+                                    .foregroundStyle(palette.textSecondary)
                             }
                         }
                         .padding(.vertical, 4)
@@ -214,18 +215,18 @@ struct ReviewView: View {
                         VStack(spacing: 4) {
                             Text(m.count > 0 ? "\(m.count)" : " ")
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.textSecondary)
+                                .foregroundStyle(palette.textSecondary)
                                 .frame(height: 14)
                             VStack {
                                 Spacer(minLength: 0)
                                 RoundedRectangle(cornerRadius: m.count > 0 ? 6 : 2, style: .continuous)
-                                    .fill(m.count > 0 ? JiTheme.accent : JiTheme.bgSubtle)
+                                    .fill(m.count > 0 ? palette.accent : palette.bgSubtle)
                                     .frame(height: barH)
                             }
                             .frame(height: 86)
                             Text(m.label)
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                                 .frame(height: 14)
                         }
                         .frame(maxWidth: .infinity)
@@ -238,15 +239,15 @@ struct ReviewView: View {
                 Text("时段分布").font(.footnote.weight(.semibold))
                 ForEach(summary.timeOfDayBuckets) { b in
                     HStack(spacing: 8) {
-                        Text(b.label).font(.caption).foregroundStyle(JiTheme.textSecondary).frame(width: 78, alignment: .leading)
+                        Text(b.label).font(.caption).foregroundStyle(palette.textSecondary).frame(width: 78, alignment: .leading)
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Capsule().fill(JiTheme.bgSubtle)
-                                Capsule().fill(JiTheme.accent).frame(width: geo.size.width * CGFloat(b.share))
+                                palette.controlShape.fill(palette.bgSubtle)
+                                palette.controlShape.fill(palette.accent).frame(width: geo.size.width * CGFloat(b.share))
                             }
                         }
                         .frame(height: 8)
-                        Text("\(b.count) 次").font(.caption).foregroundStyle(JiTheme.textSecondary).frame(width: 42, alignment: .trailing)
+                        Text("\(b.count) 次").font(.caption).foregroundStyle(palette.textSecondary).frame(width: 42, alignment: .trailing)
                     }
                 }
             }
@@ -284,7 +285,7 @@ struct ReviewView: View {
                     Spacer()
                     Text(selectedCell.map { "\($0.label) · \($0.count)次" } ?? "点选方格查看当日")
                         .font(.caption2)
-                        .foregroundStyle(JiTheme.textTertiary)
+                        .foregroundStyle(palette.textTertiary)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     let rows = Array(repeating: GridItem(.fixed(11), spacing: 3), count: 7)
@@ -295,7 +296,7 @@ struct ReviewView: View {
                                 .frame(width: 11, height: 11)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                        .stroke(selectedHmKey == cell.dateKey ? JiTheme.textPrimary : .clear, lineWidth: 1)
+                                        .stroke(selectedHmKey == cell.dateKey ? palette.textPrimary : .clear, lineWidth: 1)
                                 )
                                 .onTapGesture { selectedHmKey = cell.dateKey }
                         }
@@ -313,20 +314,20 @@ struct ReviewView: View {
                         VStack(spacing: 3) {
                             Text(m.count > 0 ? "\(m.count)" : " ")
                                 .font(.system(size: 9))
-                                .foregroundStyle(JiTheme.textSecondary)
+                                .foregroundStyle(palette.textSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                                 .frame(height: 13)
                             VStack {
                                 Spacer(minLength: 0)
                                 RoundedRectangle(cornerRadius: m.count > 0 ? 4 : 1.5, style: .continuous)
-                                    .fill(m.count > 0 ? JiTheme.accent : JiTheme.bgSubtle)
+                                    .fill(m.count > 0 ? palette.accent : palette.bgSubtle)
                                     .frame(height: barH)
                             }
                             .frame(height: 84)
                             Text("\(m.month)")
                                 .font(.system(size: 10))
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                                 .lineLimit(1)
                                 .frame(height: 14)
                         }
@@ -340,24 +341,24 @@ struct ReviewView: View {
 
     private func kpiBox(title: String, value: String, sub: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+            Text(title).font(.caption2).foregroundStyle(palette.textTertiary)
             Text(value)
                 .font(.title3.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(JiTheme.textPrimary)
+                .foregroundStyle(palette.textPrimary)
             Text(sub)
                 .font(.caption2)
                 .monospacedDigit()
-                .foregroundStyle(JiTheme.accentText)
+                .foregroundStyle(palette.accentText)
                 .lineLimit(1)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(JiTheme.bgSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(palette.bgSurface)
+        .clipShape(RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(JiTheme.borderSubtle, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous)
+                .stroke(palette.borderSubtle, lineWidth: 0.75)
         )
         .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
     }

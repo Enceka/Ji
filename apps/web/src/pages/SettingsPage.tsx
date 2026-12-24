@@ -1,3 +1,4 @@
+import { styles, paperInk } from '@/appearance';
 import React, { useEffect, useRef, useState } from 'react';
 import { TopicManageModal } from '@/components/Modals';
 import { AI_PROVIDER_PRESETS } from '@/domain/ai/presets';
@@ -42,6 +43,8 @@ export function SettingsPage() {
     geocodingConfig,
     qweatherConfig,
     autoWeatherEnabled,
+    interfaceStyle,
+    setInterfaceStyle,
     themePreference,
     reminderRule,
     aiConfig,
@@ -296,6 +299,7 @@ export function SettingsPage() {
                 ).map(([k, label]) => (
                   <button
                     key={k}
+                    aria-pressed={themePreference === k}
                     className={themePreference === k ? 'active' : ''}
                     onClick={() => void setThemePreference(k)}
                   >
@@ -303,6 +307,23 @@ export function SettingsPage() {
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="style-options" role="group" aria-label="界面风格">
+              {styles.map((style) => (
+                <button
+                  key={style.id}
+                  aria-pressed={interfaceStyle === style}
+                  onClick={() => void setInterfaceStyle(style)}
+                >
+                  <span
+                    className="style-sample"
+                    data-sample={style.id}
+                    style={{ backgroundColor: style.light.accent ?? paperInk, borderRadius: style.cardRadius / 2 }}
+                    aria-hidden="true"
+                  />
+                  {style.label}
+                </button>
+              ))}
             </div>
           </div>
 

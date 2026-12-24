@@ -894,7 +894,7 @@ impl Render for TextInput {
             .w_full()
             .px(px(12.0))
             .py(px(8.0))
-            .rounded(px(10.0))
+            .rounded(px(self.theme.control_radius.min(10.0)))
             .bg(self.theme.bg_subtle)
             .border_1()
             .border_color(border_color)

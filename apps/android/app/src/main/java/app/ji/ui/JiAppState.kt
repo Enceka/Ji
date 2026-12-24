@@ -47,6 +47,9 @@ class JiAppController(context: Context) {
     var qweatherConfig by mutableStateOf(QWeatherConfig())
     var autoWeatherEnabled by mutableStateOf(true)
     var healthSyncEnabled by mutableStateOf(false)
+    val styles = InterfaceStyle.load(appContext)
+    var interfaceStyle by mutableStateOf(styles.first())
+        private set
     var themePref by mutableStateOf("system")
     var aiConfig by mutableStateOf(AiClientConfig())
     var webdavConfig by mutableStateOf(WebDavConfig())
@@ -92,6 +95,7 @@ class JiAppController(context: Context) {
         val geoCustomUrl = store.getMeta("geocoding_custom_url") ?: ""
         val autoW = (store.getMeta("auto_weather_enabled") ?: "1") != "0"
         val healthSync = (store.getMeta("health_sync_enabled") ?: "0") == "1"
+        val styleId = store.getMeta("interface_style")
         val theme = store.getMeta("theme_preference") ?: "system"
 
         var prompt: YesterdayPrompt? = null
@@ -142,6 +146,7 @@ class JiAppController(context: Context) {
         reminderRule = primaryRule
         autoWeatherEnabled = autoW
         healthSyncEnabled = healthSync
+        interfaceStyle = styles.firstOrNull { it.id == styleId } ?: styles.first()
         themePref = theme
         aiConfig = AiClientConfig(
             baseUrl = store.getMeta("ai_base_url") ?: "https://api.deepseek.com/v1",
@@ -386,6 +391,11 @@ class JiAppController(context: Context) {
             syncVersion = topic.syncVersion + 1,
         ))
         reload()
+    }
+
+    fun selectInterfaceStyle(style: InterfaceStyle) {
+        store.setMeta("interface_style", style.id)
+        interfaceStyle = style
     }
 
     fun setTheme(pref: String) {

@@ -137,6 +137,7 @@ public final class JiAppState: ObservableObject {
     @Published public var qweatherConfig: QWeatherConfig = QWeatherConfig()
     @Published public var autoWeatherEnabled: Bool = true
     @Published public var healthSyncEnabled: Bool = false
+    @Published private(set) var interfaceStyle = InterfaceStyle.resolve("paper")
     @Published public var themePreference: ThemePreference = .system
     @Published public var reminderRule: ReminderRule? = nil
     @Published public var aiConfig: AiClientConfig = AiClientConfig()
@@ -279,6 +280,7 @@ public final class JiAppState: ObservableObject {
         self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: resolvedCity.key)) ?? []
         self.autoWeatherEnabled = autoWeather
         self.healthSyncEnabled = healthSync
+        self.interfaceStyle = InterfaceStyle.resolve((try? store.getMeta("interface_style")) ?? "paper")
         self.themePreference = ThemePreference(rawValue: themeRaw) ?? .system
         self.aiConfig = AiClientConfig(
             baseUrl: savedBaseUrl,
@@ -522,6 +524,12 @@ public final class JiAppState: ObservableObject {
     public func setAutoWeather(_ enabled: Bool) {
         try? store.setMeta("auto_weather_enabled", value: enabled ? "1" : "0")
         reload()
+    }
+
+    func setInterfaceStyle(_ id: String) {
+        let style = InterfaceStyle.resolve(id)
+        try? store.setMeta("interface_style", value: style.id)
+        interfaceStyle = style
     }
 
     public func setTheme(_ pref: ThemePreference) {

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 public enum JiTheme {
-    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
+    fileprivate static func dynamic(light: UInt32, dark: UInt32) -> Color {
         Color(UIColor { traits in
             let hex = traits.userInterfaceStyle == .dark ? dark : light
             let r = CGFloat((hex >> 16) & 0xFF) / 255.0
@@ -12,16 +12,6 @@ public enum JiTheme {
         })
     }
 
-    public static let bgApp = dynamic(light: 0xF6F3EC, dark: 0x141412)
-    public static let bgSurface = dynamic(light: 0xFFFEFB, dark: 0x1D1D1A)
-    public static let bgSubtle = dynamic(light: 0xEFECE3, dark: 0x252420)
-    public static let borderSubtle = dynamic(light: 0xE7E1D5, dark: 0x2E2D28)
-    public static let textPrimary = dynamic(light: 0x1E1D1A, dark: 0xEFECE4)
-    public static let textSecondary = dynamic(light: 0x68645B, dark: 0xA6A196)
-    public static let textTertiary = dynamic(light: 0x9A958A, dark: 0x736F66)
-    public static let accent = dynamic(light: 0x2D6A62, dark: 0x52A89B)
-    public static let accentSoft = dynamic(light: 0xE5F0EE, dark: 0x203532)
-    public static let accentText = dynamic(light: 0x1F4E48, dark: 0x8AD1C6)
     public static let warmBg = dynamic(light: 0xFBF4E8, dark: 0x2C2418)
     public static let warmBorder = dynamic(light: 0xEEDBB8, dark: 0x5A4524)
     public static let warmText = dynamic(light: 0x7A5420, dark: 0xE9BE82)
@@ -104,22 +94,132 @@ public struct TopicIconView: View {
     }
 }
 
-public struct JiCardModifier: ViewModifier {
-    public func body(content: Content) -> some View {
-        content
-            .padding(16)
-            .background(JiTheme.bgSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(JiTheme.borderSubtle, lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 2)
+struct InterfaceStyle: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let topicLayout: String
+    let cardRadius: CGFloat
+    let controlRadius: CGFloat
+    let elevation: CGFloat
+    let light: [String: String]
+    let dark: [String: String]
+
+    struct Tokens: Decodable {
+        let styles: [InterfaceStyle]
+        let tileColors: [String]
+        let themes: [String: Paper]
+
+        struct Paper: Decodable {
+            let bgApp, bgSurface, bgSubtle, borderSubtle: String
+            let textPrimary, textSecondary, textTertiary: String
+            let accent, accentSoft, accentText, onAccent: String
+        }
+    }
+
+    static let tokens: Tokens = {
+        guard let url = Bundle.main.url(forResource: "design-tokens", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let tokens = try? JSONDecoder().decode(Tokens.self, from: data),
+              !tokens.styles.isEmpty else {
+            preconditionFailure("Missing interface styles")
+        }
+        return tokens
+    }()
+
+    static func resolve(_ id: String) -> InterfaceStyle {
+        tokens.styles.first { $0.id == id } ?? tokens.styles[0]
+    }
+
+    private func color(_ name: String, _ fallback: KeyPath<Tokens.Paper, String>) -> Color {
+        let day = light[name] ?? Self.tokens.themes["light"]![keyPath: fallback]
+        let night = dark[name] ?? Self.tokens.themes["dark"]![keyPath: fallback]
+        return JiTheme.dynamic(
+            light: UInt32(day.dropFirst(), radix: 16)!,
+            dark: UInt32(night.dropFirst(), radix: 16)!
+        )
+    }
+
+    var bgApp: Color { color("bgApp", \.bgApp) }
+    var bgSurface: Color { color("bgSurface", \.bgSurface) }
+    var bgSubtle: Color { color("bgSubtle", \.bgSubtle) }
+    var borderSubtle: Color { color("borderSubtle", \.borderSubtle) }
+    var textPrimary: Color { color("textPrimary", \.textPrimary) }
+    var textSecondary: Color { color("textSecondary", \.textSecondary) }
+    var textTertiary: Color { color("textSecondary", \.textTertiary) }
+    var accent: Color { color("accent", \.accent) }
+    var accentSoft: Color { color("accentSoft", \.accentSoft) }
+    var accentText: Color { color("accentText", \.accentText) }
+    var onAccent: Color { color("onAccent", \.onAccent) }
+    var controlShape: RoundedRectangle { RoundedRectangle(cornerRadius: controlRadius) }
+
+    var pageBackground: AnyShapeStyle {
+        guard topicLayout == "deck" else { return AnyShapeStyle(bgApp) }
+        return AnyShapeStyle(LinearGradient(
+            colors: [bgApp, color("sky", \.bgApp), color("lagoon", \.bgApp), bgApp, color("twilight", \.bgApp)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        ))
+    }
+
+    func tileColor(_ index: Int) -> Color {
+        let colors = Self.tokens.tileColors
+        let value = UInt32(colors[index % colors.count].dropFirst(), radix: 16)!
+        return JiTheme.dynamic(light: value, dark: value)
     }
 }
 
-public extension View {
-    func jiCard() -> some View {
-        modifier(JiCardModifier())
+private struct InterfaceStyleKey: EnvironmentKey {
+    static let defaultValue = InterfaceStyle.resolve("paper")
+}
+
+extension EnvironmentValues {
+    var jiStyle: InterfaceStyle {
+        get { self[InterfaceStyleKey.self] }
+        set { self[InterfaceStyleKey.self] = newValue }
+    }
+}
+
+struct GlassCircle: ViewModifier {
+    @Environment(\.jiStyle) private var palette
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let circle = content.frame(width: 56, height: 56)
+        if reduceTransparency {
+            circle.background(palette.bgSurface, in: Circle())
+        } else if #available(iOS 26.0, *) {
+            circle.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            circle.background(.regularMaterial, in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.45)))
+        }
+    }
+}
+
+private struct JiCardModifier: ViewModifier {
+    @Environment(\.jiStyle) private var palette
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var topicIndex: Int?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous)
+        if let topicIndex, palette.id == "metro" {
+            content.background(palette.tileColor(topicIndex))
+        } else if palette.id == "glass" {
+            content.background(palette.bgSurface.opacity(reduceTransparency ? 1 : 0.66), in: shape)
+        } else {
+            content
+                .background(palette.bgSurface, in: shape)
+                .overlay(shape.stroke(palette.borderSubtle, lineWidth: palette.id == "material3" ? 0 : 0.75))
+                .shadow(color: .black.opacity(palette.elevation > 0 ? 0.15 : 0),
+                        radius: palette.elevation, y: palette.elevation)
+        }
+    }
+}
+
+extension View {
+    func jiCard(topicIndex: Int? = nil) -> some View {
+        padding(topicIndex == nil ? 16 : 14).modifier(JiCardModifier(topicIndex: topicIndex))
     }
 }

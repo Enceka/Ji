@@ -28,6 +28,7 @@ fn main() {
 
         cx.open_window(options, |window, cx| {
             let view = cx.new(JiDesktopApp::new);
+            window.set_background_appearance(view.read(cx).theme.window_appearance());
             let fh = view.read(cx).focus_handle.clone();
             window.focus(&fh, cx);
             view

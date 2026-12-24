@@ -288,11 +288,8 @@ impl JiDesktopApp {
             .flatten()
             .as_deref()
             == Some("dark");
-        let theme = if is_dark {
-            JiTheme::dark()
-        } else {
-            JiTheme::light()
-        };
+        let style = store.get_meta("interface_style").ok().flatten();
+        let theme = JiTheme::new(is_dark, style.as_deref().unwrap_or("paper"));
 
         let topics = store.list_topics(true).unwrap_or_default();
         let onboarding_done = store
@@ -759,13 +756,18 @@ impl JiDesktopApp {
     }
 
     pub fn set_theme_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
-        self.theme = if dark {
-            JiTheme::dark()
-        } else {
-            JiTheme::light()
-        };
+        self.theme = JiTheme::new(dark, self.theme.style_id);
+        self.save_appearance("theme_mode", if dark { "dark" } else { "light" }, cx);
+    }
+
+    pub fn set_interface_style(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.theme = JiTheme::new(self.theme.is_dark, id);
+        self.save_appearance("interface_style", self.theme.style_id, cx);
+    }
+
+    fn save_appearance(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
         if let Ok(store) = SqliteStore::open(&self.db_path) {
-            let _ = store.set_meta("theme_mode", if dark { "dark" } else { "light" }, None);
+            let _ = store.set_meta(key, value, None);
         }
         let all_inputs = [
             &self.note_input,

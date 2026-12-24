@@ -8,6 +8,7 @@ private enum InsightCompareMode: String, CaseIterable {
 }
 
 struct InsightsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
 
     @State private var selectedTopicId: String? = nil
@@ -149,15 +150,15 @@ struct InsightsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("规律")
                     .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(JiTheme.textPrimary)
+                    .foregroundStyle(palette.textPrimary)
 
                 if let notice {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(JiTheme.accentSoft)
+                        .background(palette.accentSoft)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
@@ -178,10 +179,10 @@ struct InsightsView: View {
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(active ? JiTheme.accentSoft : JiTheme.bgSurface)
-                                .foregroundStyle(active ? JiTheme.accentText : JiTheme.textSecondary)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(active ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1))
+                                .background(active ? palette.accentSoft : palette.bgSurface)
+                                .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                                .clipShape(palette.controlShape)
+                                .overlay(palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1))
                             }
                         }
                     }
@@ -206,10 +207,10 @@ struct InsightsView: View {
                         .font(.caption.weight(active ? .semibold : .regular))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
-                        .background(active ? JiTheme.accentSoft : JiTheme.bgSurface)
-                        .foregroundStyle(active ? JiTheme.accentText : JiTheme.textSecondary)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(active ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1))
+                        .background(active ? palette.accentSoft : palette.bgSurface)
+                        .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                        .clipShape(palette.controlShape)
+                        .overlay(palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1))
                     }
                     Spacer()
                 }
@@ -221,44 +222,44 @@ struct InsightsView: View {
                             Spacer()
                             Text(cmp.summary.comparisonLabel)
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.accentText)
+                                .foregroundStyle(palette.accentText)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(JiTheme.accentSoft)
-                                .clipShape(Capsule())
+                                .background(palette.accentSoft)
+                                .clipShape(palette.controlShape)
                         }
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("本期次数").font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                Text("本期次数").font(.caption2).foregroundStyle(palette.textTertiary)
                                 Text("\(cmp.summary.currentCount)").font(.headline)
-                                Text(cmp.summary.currentPeriodKey).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                Text(cmp.summary.currentPeriodKey).font(.caption2).foregroundStyle(palette.textTertiary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("对比期").font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                Text("对比期").font(.caption2).foregroundStyle(palette.textTertiary)
                                 Text("\(cmp.summary.previousCount)").font(.headline)
-                                Text(cmp.summary.previousPeriodKey).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                Text(cmp.summary.previousPeriodKey).font(.caption2).foregroundStyle(palette.textTertiary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("变化").font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                Text("变化").font(.caption2).foregroundStyle(palette.textTertiary)
                                 Text(cmp.summary.entriesDiff >= 0 ? "+\(cmp.summary.entriesDiff)" : "\(cmp.summary.entriesDiff)")
                                     .font(.headline)
                                 Text(cmp.summary.entriesPct.map { $0 >= 0 ? "+\($0)%" : "\($0)%" } ?? "上期无记录")
                                     .font(.caption2)
-                                    .foregroundStyle(JiTheme.accentText)
+                                    .foregroundStyle(palette.accentText)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         if let curAvg = cmp.summary.currentAvgSeverity,
@@ -266,15 +267,15 @@ struct InsightsView: View {
                            let diff = cmp.summary.avgSeverityDiff {
                             Text("平均程度：\(String(format: "%.1f", curAvg)) 级 vs \(String(format: "%.1f", prevAvg)) 级（\(diff >= 0 ? "+" : "")\(String(format: "%.1f", diff))）")
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textSecondary)
+                                .foregroundStyle(palette.textSecondary)
                         }
                         ForEach(Array(cmp.summary.factorChanges.prefix(3).enumerated()), id: \.offset) { _, fc in
                             HStack {
-                                Text(fc.label).font(.caption).foregroundStyle(JiTheme.textSecondary)
+                                Text(fc.label).font(.caption).foregroundStyle(palette.textSecondary)
                                 Spacer()
                                 Text("\(Int((fc.currentShare * 100).rounded()))% vs \(Int((fc.previousShare * 100).rounded()))%（\(fc.diffPctPoints >= 0 ? "+" : "")\(fc.diffPctPoints)%）")
                                     .font(.caption2)
-                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                         }
                     }
@@ -297,17 +298,17 @@ struct InsightsView: View {
                             }
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(JiTheme.accentSoft)
-                        .clipShape(Capsule())
+                        .background(palette.accentSoft)
+                        .clipShape(palette.controlShape)
                         .disabled(state.baselineSyncing)
                     }
 
                     Text("样本 \(corr.sampleCount) 条（含天气 \(corr.weatherCoveredCount) 条 · 基线 \(corr.baselineDaysCount) 天）")
                         .font(.caption)
-                        .foregroundStyle(JiTheme.textTertiary)
+                        .foregroundStyle(palette.textTertiary)
 
                     ForEach(corr.riskLifts) { lift in
                         HStack {
@@ -315,33 +316,33 @@ struct InsightsView: View {
                                 Text(lift.label).font(.footnote.weight(.semibold))
                                 Text("发生率 \(Int((lift.exposedRate * 100).rounded()))% vs 平时 \(Int((lift.controlRate * 100).rounded()))%")
                                     .font(.caption2)
-                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                             Spacer()
                             Text(lift.relativeRisk.map { "\(String(format: "%.2g", $0))×" } ?? "—")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(lift.highlight ? JiTheme.warmBg : JiTheme.bgSubtle)
-                                .foregroundStyle(lift.highlight ? JiTheme.warmText : JiTheme.textSecondary)
-                                .clipShape(Capsule())
+                                .background(lift.highlight ? JiTheme.warmBg : palette.bgSubtle)
+                                .foregroundStyle(lift.highlight ? JiTheme.warmText : palette.textSecondary)
+                                .clipShape(palette.controlShape)
                         }
                     }
 
                     ForEach(corr.factors) { f in
                         HStack(spacing: 8) {
-                            Text(f.label).font(.caption).foregroundStyle(JiTheme.textSecondary).frame(width: 80, alignment: .leading)
+                            Text(f.label).font(.caption).foregroundStyle(palette.textSecondary).frame(width: 80, alignment: .leading)
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
-                                    Capsule().fill(JiTheme.bgSubtle)
-                                    Capsule().fill(f.highlight ? JiTheme.severityColor(4) : JiTheme.accent)
+                                    palette.controlShape.fill(palette.bgSubtle)
+                                    palette.controlShape.fill(f.highlight ? JiTheme.severityColor(4) : palette.accent)
                                         .frame(width: geo.size.width * CGFloat(f.share))
                                 }
                             }
                             .frame(height: 8)
                             Text("\(Int((f.share * 100).rounded()))%")
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textSecondary)
+                                .foregroundStyle(palette.textSecondary)
                                 .frame(width: 40, alignment: .trailing)
                         }
                     }
@@ -354,8 +355,8 @@ struct InsightsView: View {
                                         .font(.caption2)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
-                                        .background(JiTheme.bgSubtle)
-                                        .clipShape(Capsule())
+                                        .background(palette.bgSubtle)
+                                        .clipShape(palette.controlShape)
                                 }
                             }
                         }
@@ -372,16 +373,16 @@ struct InsightsView: View {
                                     Text("\(link.sourceTopicName) → \(link.lagLabel)").font(.footnote.weight(.semibold))
                                     Text("共现 \(link.coOccurrenceDays)/\(link.exposedDays) 天（平时 \(Int((link.controlRate * 100).rounded()))%）")
                                         .font(.caption2)
-                                        .foregroundStyle(JiTheme.textTertiary)
+                                        .foregroundStyle(palette.textTertiary)
                                 }
                                 Spacer()
                                 Text(link.relativeRisk.map { "\(String(format: "%.2g", $0))×" } ?? "\(Int((link.exposedRate * 100).rounded()))%")
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
-                                    .background(link.highlight ? JiTheme.warmBg : JiTheme.bgSubtle)
-                                    .foregroundStyle(link.highlight ? JiTheme.warmText : JiTheme.textSecondary)
-                                    .clipShape(Capsule())
+                                    .background(link.highlight ? JiTheme.warmBg : palette.bgSubtle)
+                                    .foregroundStyle(link.highlight ? JiTheme.warmText : palette.textSecondary)
+                                    .clipShape(palette.controlShape)
                             }
                         }
                     }
@@ -433,11 +434,11 @@ struct InsightsView: View {
                             }
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(JiTheme.accent)
-                        .clipShape(Capsule())
+                        .background(palette.accent)
+                        .clipShape(palette.controlShape)
                         .disabled(generating || activeTopic == nil)
                     }
 
@@ -445,7 +446,7 @@ struct InsightsView: View {
                          ? "当前 \(corr.sampleCount) 条，已达建议样本量"
                          : "建议累计 \(JiAnalytics.minSampleForInsights) 条以上规律更稳健（当前 \(corr.sampleCount) 条，可先试跑）")
                         .font(.caption)
-                        .foregroundStyle(JiTheme.textSecondary)
+                        .foregroundStyle(palette.textSecondary)
 
                     Toggle("包含备注参与分析（\(notedCount) 条）", isOn: $includeNotes)
                         .font(.caption)
@@ -462,10 +463,10 @@ struct InsightsView: View {
                             quantified: topic.severityScale > 1
                         ))
                         .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(JiTheme.textSecondary)
+                        .foregroundStyle(palette.textSecondary)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(JiTheme.bgApp)
+                        .background(palette.bgApp)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
@@ -479,9 +480,9 @@ struct InsightsView: View {
                                     .font(.caption2)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
-                                    .background(activeReport?.id == rep.id ? JiTheme.accentSoft : JiTheme.bgSubtle)
-                                    .foregroundStyle(activeReport?.id == rep.id ? JiTheme.accentText : JiTheme.textSecondary)
-                                    .clipShape(Capsule())
+                                    .background(activeReport?.id == rep.id ? palette.accentSoft : palette.bgSubtle)
+                                    .foregroundStyle(activeReport?.id == rep.id ? palette.accentText : palette.textSecondary)
+                                    .clipShape(palette.controlShape)
                                 }
                             }
                         }
@@ -491,14 +492,14 @@ struct InsightsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(isThinking ? "模型正在思考…" : (state.aiConfig.streamEnabled ? "正在实时接收分析内容…" : "正在等待模型返回…"))
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                             Text(streamingText.isEmpty ? "等待模型输出…" : streamingText)
                                 .font(.footnote)
-                                .foregroundStyle(JiTheme.textPrimary)
+                                .foregroundStyle(palette.textPrimary)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(JiTheme.bgSubtle)
+                        .background(palette.bgSubtle)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else if let rep = activeReport {
                         let mdExport = "# \(activeTopic?.name ?? "事件") · \(rep.periodKey) 总结\n\n- 模型：\(rep.modelName ?? "AI")\n\n\(rep.markdownContent)\n"
@@ -506,7 +507,7 @@ struct InsightsView: View {
                             HStack {
                                 Text("\(rep.periodKey) · \(rep.modelName ?? "AI")")
                                     .font(.caption2)
-                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .foregroundStyle(palette.textTertiary)
                                 Spacer()
                                 ShareLink(item: mdExport) {
                                     Text("导出 Markdown")
@@ -515,22 +516,22 @@ struct InsightsView: View {
                             }
                             Text(rep.markdownContent)
                                 .font(.footnote)
-                                .foregroundStyle(JiTheme.textPrimary)
+                                .foregroundStyle(palette.textPrimary)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(JiTheme.bgSubtle)
+                        .background(palette.bgSubtle)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
                         Text("点击「生成总结」获取当前周期的 AI 规律解读")
                             .font(.footnote)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textTertiary)
                     }
                 }
                 .jiCard()
             }
             .padding(16)
         }
-        .background(JiTheme.bgApp.ignoresSafeArea())
+        .background(palette.pageBackground)
     }
 }

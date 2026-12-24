@@ -1,9 +1,28 @@
-use gpui::{Hsla, Rgba, rgb, rgba};
+use gpui::{Background, Hsla, Rgba, WindowBackgroundAppearance, linear_color_stop, linear_gradient, rgb, rgba};
+use serde_json::Value;
+use std::sync::LazyLock;
+
+static TOKENS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../spec/design-tokens.json"))
+        .expect("design tokens")
+});
+
+fn color(value: &Value) -> Rgba {
+    let hex = value.as_str().expect("color token").trim_start_matches('#');
+    rgb(u32::from_str_radix(hex, 16).expect("RGB color"))
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct JiTheme {
     pub is_dark: bool,
+    pub style_id: &'static str,
+    pub topic_layout: &'static str,
+    pub style_label: &'static str,
+    pub card_radius: f32,
+    pub control_radius: f32,
+    pub on_accent: Rgba,
     pub bg_app: Rgba,
+    pub page_gradient: Option<Background>,
     pub bg_surface: Rgba,
     pub bg_subtle: Rgba,
     pub border_subtle: Rgba,
@@ -23,64 +42,102 @@ pub struct JiTheme {
 }
 
 impl JiTheme {
-    /// Paper Light theme from spec/design-tokens.json
-    pub fn light() -> Self {
+    fn styles() -> &'static [Value] {
+        TOKENS["styles"].as_array().expect("interface styles")
+    }
+
+    pub fn presets(is_dark: bool) -> impl Iterator<Item = Self> {
+        Self::styles()
+            .iter()
+            .map(move |style| Self::from_style(is_dark, style))
+    }
+
+    pub fn new(is_dark: bool, id: &str) -> Self {
+        let styles = Self::styles();
+        let style = styles
+            .iter()
+            .find(|style| style["id"] == id)
+            .unwrap_or(&styles[0]);
+        Self::from_style(is_dark, style)
+    }
+
+    fn from_style(is_dark: bool, style: &'static Value) -> Self {
+        let mode = if is_dark { "dark" } else { "light" };
+        let base = &TOKENS["themes"][mode];
+        let palette = &style[mode];
+        let get = |key: &str| color(palette.get(key).unwrap_or(&base[key]));
+        let style_id = style["id"].as_str().expect("style id");
+        let mut bg_surface = get("bgSurface");
+        if style_id == "glass" {
+            bg_surface.a = 0.78;
+        }
         Self {
-            is_dark: false,
-            bg_app: rgb(0xF6F3EC),
-            bg_surface: rgb(0xFFFEFB),
-            bg_subtle: rgb(0xEFECE3),
-            border_subtle: rgb(0xE7E1D5),
-            border_strong: rgb(0xD3CBBF),
-            text_primary: rgb(0x1E1D1A),
-            text_secondary: rgb(0x68645B),
-            text_tertiary: rgb(0x9A958A),
-            accent: rgb(0x2D6A62),
-            accent_soft: rgb(0xE5F0EE),
-            accent_text: rgb(0x1F4E48),
-            warm_bg: rgb(0xFBF4E8),
-            warm_border: rgb(0xEEDBB8),
-            warm_text: rgb(0x7A5420),
-            danger: rgb(0xC4533F),
-            severity: [
-                rgb(0xECE8DF),
-                rgb(0xCFE3DC),
-                rgb(0x93C4B5),
-                rgb(0xE6B566),
-                rgb(0xDC8452),
-                rgb(0xC4533F),
-            ],
+            is_dark,
+            style_id,
+            topic_layout: style["topicLayout"].as_str().expect("topic layout"),
+            style_label: style["label"].as_str().expect("style label"),
+            card_radius: style["cardRadius"].as_f64().unwrap_or_default() as f32,
+            control_radius: style["controlRadius"].as_f64().unwrap_or_default() as f32,
+            bg_app: get("bgApp"),
+            page_gradient: (style_id == "glass").then(|| {
+                let base = get("bgApp");
+                let cool = get("sky").blend(get("lagoon").opacity(0.35));
+                linear_gradient(
+                    155.0,
+                    linear_color_stop(base.blend(cool.opacity(0.64)), 0.0),
+                    linear_color_stop(base.blend(get("twilight").opacity(0.45)), 1.0),
+                )
+            }),
+            bg_surface,
+            bg_subtle: get("bgSubtle"),
+            border_subtle: get("borderSubtle"),
+            border_strong: if style_id == "paper" {
+                get("borderStrong")
+            } else {
+                get("textSecondary")
+            },
+            text_primary: get("textPrimary"),
+            text_secondary: get("textSecondary"),
+            text_tertiary: if style_id == "paper" {
+                get("textTertiary")
+            } else {
+                get("textSecondary")
+            },
+            accent: get("accent"),
+            on_accent: get("onAccent"),
+            accent_soft: get("accentSoft"),
+            accent_text: get("accentText"),
+            warm_bg: if is_dark {
+                rgba(0xD99B4C21)
+            } else {
+                get("warmBg")
+            },
+            warm_border: if is_dark {
+                rgba(0xD99B4C4D)
+            } else {
+                get("warmBorder")
+            },
+            warm_text: get("warmText"),
+            danger: get("danger"),
+            severity: std::array::from_fn(|index| color(&base["severity"][index])),
         }
     }
 
-    /// Ink Dark theme from spec/design-tokens.json
-    pub fn dark() -> Self {
-        Self {
-            is_dark: true,
-            bg_app: rgb(0x141412),
-            bg_surface: rgb(0x1D1D1A),
-            bg_subtle: rgb(0x252420),
-            border_subtle: rgb(0x2E2D28),
-            border_strong: rgb(0x3E3C35),
-            text_primary: rgb(0xEFECE4),
-            text_secondary: rgb(0xA6A196),
-            text_tertiary: rgb(0x736F66),
-            accent: rgb(0x52A89B),
-            accent_soft: rgba(0x52A89B29),
-            accent_text: rgb(0x8AD1C6),
-            warm_bg: rgba(0xD99B4C21),
-            warm_border: rgba(0xD99B4C4D),
-            warm_text: rgb(0xE9BE82),
-            danger: rgb(0xD45844),
-            severity: [
-                rgb(0x262521),
-                rgb(0x254640),
-                rgb(0x357065),
-                rgb(0xB5863C),
-                rgb(0xC46B3E),
-                rgb(0xD45844),
-            ],
+    pub fn window_appearance(&self) -> WindowBackgroundAppearance {
+        if self.style_id == "glass" {
+            if cfg!(target_os = "macos") {
+                return WindowBackgroundAppearance::Blurred;
+            }
+            if cfg!(target_os = "windows") {
+                return WindowBackgroundAppearance::MicaBackdrop;
+            }
         }
+        WindowBackgroundAppearance::Opaque
+    }
+
+    pub fn tile_color(index: usize) -> Rgba {
+        let tiles = TOKENS["tileColors"].as_array().expect("tile colors");
+        color(&tiles[index % tiles.len()])
     }
 
     pub fn severity_color(&self, level: i32) -> Rgba {

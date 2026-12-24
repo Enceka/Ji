@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { applyAppearance, resolveStyle, styles, type InterfaceStyle } from '@/appearance';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getSharedStore } from '@/db/createStore';
 import type {
   AnalysisReport,
@@ -114,16 +115,6 @@ function toOverrideLocation(city?: PresetCity | string | null): ResolvedLocation
   };
 }
 
-function applyDocumentTheme(pref: ThemePreference) {
-  if (typeof document === 'undefined') return;
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    window.matchMedia &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const resolved = pref === 'system' ? (prefersDark ? 'dark' : 'light') : pref;
-  document.documentElement.setAttribute('data-theme', resolved);
-}
-
 interface WebAppContextValue {
   ready: boolean;
   needsOnboarding: boolean;
@@ -143,6 +134,8 @@ interface WebAppContextValue {
   geocodingConfig: GeocodingConfig;
   qweatherConfig: QWeatherConfig;
   autoWeatherEnabled: boolean;
+  interfaceStyle: InterfaceStyle;
+  setInterfaceStyle: (style: InterfaceStyle) => Promise<void>;
   themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
   aiConfig: AiClientConfig;
@@ -229,6 +222,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [geocodingConfig, setGeocodingConfigState] = useState<GeocodingConfig>(DEFAULT_GEOCODING_CONFIG);
   const [qweatherConfig, setQweatherConfigState] = useState<QWeatherConfig>(DEFAULT_QWEATHER_CONFIG);
   const [autoWeatherEnabled, setAutoWeatherEnabledState] = useState<boolean>(true);
+  const [interfaceStyle, setStyle] = useState(styles[0]);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
   const [aiConfig, setAiConfigState] = useState<AiClientConfig>(DEFAULT_AI_CONFIG);
@@ -299,6 +293,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedQweatherKey,
       savedAutoWeather,
       savedTheme,
+      savedStyle,
       savedBaseUrl,
       savedModel,
       savedTimeoutSec,
@@ -321,6 +316,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       loadSecret(QWEATHER_KEY_SECRET),
       store.getMeta('auto_weather_enabled'),
       store.getMeta('theme_preference'),
+      store.getMeta('interface_style'),
       store.getMeta('ai_base_url'),
       store.getMeta('ai_model'),
       store.getMeta('ai_timeout_sec'),
@@ -347,7 +343,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
         ? savedTheme
         : 'system';
-    applyDocumentTheme(pref);
+    setStyle(resolveStyle(savedStyle));
 
     setAllTopics(everyTopic);
     setTopics(activeTopics);
@@ -667,9 +663,28 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     setAutoWeatherEnabledState(enabled);
   }, []);
 
+  useLayoutEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const update = () => {
+      const system = media?.matches ? 'dark' : 'light';
+      applyAppearance(interfaceStyle, themePreference === 'system' ? system : themePreference);
+    };
+    update();
+    if (themePreference === 'system' && media?.addEventListener) {
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }
+  }, [interfaceStyle, themePreference]);
+
+  const setInterfaceStyle = useCallback(async (style: InterfaceStyle) => {
+    const store = storeRef.current;
+    if (!store) return;
+    await store.setMeta('interface_style', style.id);
+    setStyle(style);
+  }, []);
+
   const setThemePreference = useCallback(async (pref: ThemePreference) => {
     setThemePreferenceState(pref);
-    applyDocumentTheme(pref);
     const store = storeRef.current;
     if (store) await store.setMeta('theme_preference', pref);
   }, []);
@@ -875,6 +890,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         geocodingConfig,
         qweatherConfig,
         autoWeatherEnabled,
+        interfaceStyle,
+        setInterfaceStyle,
         themePreference,
         reminderRule,
         aiConfig,

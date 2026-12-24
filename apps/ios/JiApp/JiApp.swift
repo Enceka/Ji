@@ -15,17 +15,19 @@ struct JiApp: App {
             }
             .environmentObject(state)
             .preferredColorScheme(state.themePreference.colorScheme)
-            .tint(JiTheme.accent)
+            .environment(\.jiStyle, state.interfaceStyle)
+            .tint(state.interfaceStyle.accent)
         }
     }
 }
 
 struct RootTabView: View {
+    @Environment(\.jiStyle) private var palette
     var body: some View {
         TabView {
             RecordView()
                 .tabItem {
-                    Label("记录", systemImage: "sparkles")
+                    Label("记录", systemImage: "square.and.pencil")
                 }
             ReviewView()
                 .tabItem {
@@ -40,6 +42,6 @@ struct RootTabView: View {
                     Label("设置", systemImage: "gearshape")
                 }
         }
-        .background(JiTheme.bgApp)
+        .background(palette.bgApp)
     }
 }

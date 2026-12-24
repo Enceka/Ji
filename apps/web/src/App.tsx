@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GlassDock } from '@/components/GlassDock';
 import { OnboardingView } from '@/components/OnboardingView';
 import { InsightsPage } from '@/pages/InsightsPage';
 import { RecordPage } from '@/pages/RecordPage';
@@ -8,15 +9,15 @@ import { useWebApp, WebAppProvider } from '@/state/WebAppContext';
 
 type TabKey = 'record' | 'review' | 'insights' | 'settings';
 
-const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: string }> = [
-  { key: 'record', label: '记录', icon: '✦' },
-  { key: 'review', label: '回顾', icon: '◫' },
-  { key: 'insights', label: '规律', icon: '◈' },
-  { key: 'settings', label: '设置', icon: '⚙' },
+const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
+  { key: 'record', label: '记录' },
+  { key: 'review', label: '回顾' },
+  { key: 'insights', label: '规律' },
+  { key: 'settings', label: '设置' },
 ];
 
 function Shell() {
-  const { ready, needsOnboarding, allEntries } = useWebApp();
+  const { ready, needsOnboarding, allEntries, interfaceStyle } = useWebApp();
   const [tab, setTab] = useState<TabKey>('record');
 
   if (ready && needsOnboarding) {
@@ -29,16 +30,15 @@ function Shell() {
         <div>
           <div className="logo-row">
             <span className="brand-mark">记</span>
-            <span className="brand-name">记</span>
           </div>
           <nav className="side-nav">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.key}
+                aria-current={tab === item.key ? 'page' : undefined}
                 className={`side-btn ${tab === item.key ? 'active' : ''}`}
                 onClick={() => setTab(item.key)}
               >
-                <span>{item.icon}</span>
                 <span>{item.label}</span>
               </button>
             ))}
@@ -62,18 +62,26 @@ function Shell() {
         )}
       </main>
 
-      <nav className="bottom-nav">
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.key}
-            className={`tab-btn ${tab === item.key ? 'active' : ''}`}
-            onClick={() => setTab(item.key)}
-          >
-            <span style={{ fontSize: 16 }}>{item.icon}</span>
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
+      {interfaceStyle.id === 'glass' ? (
+        <GlassDock
+          labels={NAV_ITEMS.map((item) => item.label)}
+          current={NAV_ITEMS.findIndex((item) => item.key === tab)}
+          select={(index) => setTab(NAV_ITEMS[index].key)}
+        />
+      ) : (
+        <nav className="bottom-nav">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              aria-current={tab === item.key ? 'page' : undefined}
+              className={`tab-btn ${tab === item.key ? 'active' : ''}`}
+              onClick={() => setTab(item.key)}
+            >
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }

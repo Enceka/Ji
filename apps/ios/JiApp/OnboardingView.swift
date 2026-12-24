@@ -2,6 +2,7 @@ import JiCore
 import SwiftUI
 
 struct OnboardingView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
 
     @State private var name: String = ""
@@ -17,46 +18,35 @@ struct OnboardingView: View {
                 VStack(spacing: 8) {
                     Text("记")
                         .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                         .frame(width: 52, height: 52)
-                        .background(JiTheme.accent)
+                        .background(palette.accent)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text("欢迎使用「记」")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(JiTheme.textPrimary)
-                    Text("随手记下生活里的点滴，慢慢看见规律")
-                        .font(.footnote)
-                        .foregroundStyle(JiTheme.textTertiary)
+                    Text("想记点什么？")
+                        .font(.title.weight(.semibold))
+                        .foregroundStyle(palette.textPrimary)
+                    Text("选一件常做的事，给它起个名字。")
+                    Text("记录时可附上天气，月底再回看规律。")
                 }
+                .font(.footnote)
+                .foregroundStyle(palette.textSecondary)
                 .padding(.top, 24)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    guideRow(symbol: "✦", title: "自由定义事件", desc: "记录任何你想追踪的事")
-                    guideRow(symbol: "☁", title: "自动补充气象", desc: "记录时附带温湿度与空气质量")
-                    guideRow(symbol: "◈", title: "按期复盘规律", desc: "支持月度、季度、年度与对比")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .jiCard()
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("创建第一个事件")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(JiTheme.textPrimary)
-
+                VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("事件名称")
                             .font(.caption)
-                            .foregroundStyle(JiTheme.textSecondary)
-                        TextField("输入事件名称", text: $name)
+                            .foregroundStyle(palette.textSecondary)
+                        TextField("例如，散步", text: $name)
                             .padding(10)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("图标")
                             .font(.caption)
-                            .foregroundStyle(JiTheme.textSecondary)
+                            .foregroundStyle(palette.textSecondary)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(iconChoices, id: \.self) { em in
@@ -66,10 +56,10 @@ struct OnboardingView: View {
                                     .font(.body)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(icon == em ? JiTheme.accentSoft : JiTheme.bgSubtle)
-                                    .clipShape(Capsule())
+                                    .background(icon == em ? palette.accentSoft : palette.bgSubtle)
+                                    .clipShape(palette.controlShape)
                                     .overlay(
-                                        Capsule().stroke(icon == em ? JiTheme.accent : .clear, lineWidth: 1)
+                                        palette.controlShape.stroke(icon == em ? palette.accent : .clear, lineWidth: 1)
                                     )
                                 }
                             }
@@ -79,7 +69,7 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("记录方式")
                             .font(.caption)
-                            .foregroundStyle(JiTheme.textSecondary)
+                            .foregroundStyle(palette.textSecondary)
                         Picker("记录方式", selection: $quantified) {
                             Text("仅记次数").tag(false)
                             Text("1–5 级程度").tag(true)
@@ -88,12 +78,12 @@ struct OnboardingView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("常用标签（选填，空格或逗号分隔）")
+                        Text("常用标签（选填）")
                             .font(.caption)
-                            .foregroundStyle(JiTheme.textSecondary)
-                        TextField("输入常用标签，用空格分隔", text: $tagsText)
+                            .foregroundStyle(palette.textSecondary)
+                        TextField("用空格或逗号分隔", text: $tagsText)
                             .padding(10)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
@@ -103,10 +93,10 @@ struct OnboardingView: View {
                         } label: {
                             Text("先逛逛")
                                 .font(.subheadline)
-                                .foregroundStyle(JiTheme.textSecondary)
+                                .foregroundStyle(palette.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 11)
-                                .background(JiTheme.bgSubtle)
+                                .background(palette.bgSubtle)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
@@ -115,10 +105,10 @@ struct OnboardingView: View {
                         } label: {
                             Text("创建并开始")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(palette.onAccent)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 11)
-                                .background(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? JiTheme.textTertiary.opacity(0.4) : JiTheme.accent)
+                                .background(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? palette.textTertiary.opacity(0.4) : palette.accent)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -129,23 +119,7 @@ struct OnboardingView: View {
             }
             .padding(18)
         }
-        .background(JiTheme.bgApp.ignoresSafeArea())
-    }
-
-    private func guideRow(symbol: String, title: String, desc: String) -> some View {
-        HStack(spacing: 10) {
-            Text(symbol)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(JiTheme.accent)
-                .frame(width: 20)
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(JiTheme.textPrimary)
-            Text("· \(desc)")
-                .font(.caption)
-                .foregroundStyle(JiTheme.textSecondary)
-                .lineLimit(1)
-        }
+        .background(palette.bgApp.ignoresSafeArea())
     }
 
     private func createAndStart() {

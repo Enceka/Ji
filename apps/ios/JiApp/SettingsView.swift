@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
 
     private var reminderSummary: String {
@@ -28,6 +29,14 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    Picker("界面风格", selection: Binding(
+                        get: { state.interfaceStyle.id },
+                        set: { state.setInterfaceStyle($0) }
+                    )) {
+                        ForEach(InterfaceStyle.tokens.styles) { style in
+                            Text(style.label).tag(style.id)
+                        }
+                    }
                 }
 
                 Section {
@@ -39,7 +48,7 @@ struct SettingsView: View {
                             Spacer()
                             Text("\(state.topics.count) 项 · \(reminderSummary)")
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
 
@@ -51,7 +60,7 @@ struct SettingsView: View {
                             Spacer()
                             Text(state.autoWeatherEnabled ? state.defaultCity.label : "已关闭")
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
 
@@ -63,7 +72,7 @@ struct SettingsView: View {
                             Spacer()
                             Text(state.healthSyncEnabled ? "已开启" : "未开启")
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
 
@@ -75,7 +84,7 @@ struct SettingsView: View {
                             Spacer()
                             Text(state.aiConfig.model.isEmpty ? "未配置" : state.aiConfig.model)
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
 
@@ -87,13 +96,13 @@ struct SettingsView: View {
                             Spacer()
                             Text(syncSummary)
                                 .font(.caption)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(JiTheme.bgApp.ignoresSafeArea())
+            .background(palette.pageBackground)
             .navigationTitle("设置")
         }
     }
@@ -114,6 +123,7 @@ private enum ReminderModeOption: String, CaseIterable {
 }
 
 private struct RecordReminderSettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @State private var manageTopicsPresented = false
     @State private var mode: ReminderModeOption = .nextDayMorning
@@ -170,7 +180,7 @@ private struct RecordReminderSettingsView: View {
                 Section {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                 }
             }
 
@@ -215,6 +225,7 @@ private struct RecordReminderSettingsView: View {
 }
 
 private struct WeatherLocationSettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @State private var cityPickerPresented = false
     @State private var locating = false
@@ -231,7 +242,7 @@ private struct WeatherLocationSettingsView: View {
                 Section {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                 }
             }
 
@@ -247,7 +258,7 @@ private struct WeatherLocationSettingsView: View {
                         if let region = state.defaultCity.region {
                             Text(region)
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.textTertiary)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
                     Spacer()
@@ -288,7 +299,7 @@ private struct WeatherLocationSettingsView: View {
 
                 Text(geoProvider.desc)
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
 
                 if geoProvider == .custom {
                     TextField("自定义地址（用 {query} 代表关键词）", text: $geoCustomUrl)
@@ -305,7 +316,7 @@ private struct WeatherLocationSettingsView: View {
             Section("和风天气（选填）") {
                 Text("填个人免费 Key 后实时记录优先用国内实测并补充过敏指数，补记自动回退历史气象")
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
                 TextField("接口域名（如 https://xxxx.re.qweatherapi.com）", text: $qwHost)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -354,6 +365,7 @@ private struct WeatherLocationSettingsView: View {
 }
 
 private struct HealthSettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @State private var busy = false
     @State private var importingJson = false
@@ -367,7 +379,7 @@ private struct HealthSettingsView: View {
                 Section {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                 }
             }
 
@@ -399,7 +411,7 @@ private struct HealthSettingsView: View {
 
                 Text("仅在您主动授权后读取当日睡眠时长、步数与静息心率，用于关联分析。")
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
 
                 if !state.isHealthDataAvailable {
                     Text("当前设备不支持系统健康数据")
@@ -428,12 +440,12 @@ private struct HealthSettingsView: View {
                 if let latestPreview {
                     Text(latestPreview)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.textSecondary)
+                        .foregroundStyle(palette.textSecondary)
                 }
 
                 Text("如需撤销权限，可在系统「健康 → 共享 → App → 记」中随时关闭。")
                     .font(.caption2)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
             }
         }
         .navigationTitle("健康数据")
@@ -442,6 +454,7 @@ private struct HealthSettingsView: View {
 }
 
 private struct AiSettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @State private var baseUrl = ""
     @State private var model = ""
@@ -461,7 +474,7 @@ private struct AiSettingsView: View {
                 Section {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                 }
             }
 
@@ -476,9 +489,9 @@ private struct AiSettingsView: View {
                             .font(.caption)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(baseUrl == p.baseUrl ? JiTheme.accentSoft : JiTheme.bgSubtle)
-                            .foregroundStyle(baseUrl == p.baseUrl ? JiTheme.accentText : JiTheme.textSecondary)
-                            .clipShape(Capsule())
+                            .background(baseUrl == p.baseUrl ? palette.accentSoft : palette.bgSubtle)
+                            .foregroundStyle(baseUrl == p.baseUrl ? palette.accentText : palette.textSecondary)
+                            .clipShape(palette.controlShape)
                         }
                     }
                 }
@@ -506,7 +519,7 @@ private struct AiSettingsView: View {
                         Text("流式输出")
                         Text("开启后实时显示生成内容，关闭则等待完整返回")
                             .font(.caption2)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textTertiary)
                     }
                 }
 
@@ -546,7 +559,7 @@ private struct AiSettingsView: View {
                 if let fb = testFeedback {
                     Text((fb.ok ? "✓ " : "✕ ") + fb.text)
                         .font(.caption)
-                        .foregroundStyle(fb.ok ? JiTheme.accentText : JiTheme.danger)
+                        .foregroundStyle(fb.ok ? palette.accentText : JiTheme.danger)
                 }
             }
 
@@ -565,7 +578,7 @@ private struct AiSettingsView: View {
                         notice = "已恢复默认提示词，点击保存生效"
                     }
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textSecondary)
+                    .foregroundStyle(palette.textSecondary)
                 }
 
                 if promptExpanded {
@@ -611,6 +624,7 @@ private struct AiSettingsView: View {
 }
 
 private struct SyncSettingsView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @State private var davUrl = ""
     @State private var davUser = ""
@@ -630,7 +644,7 @@ private struct SyncSettingsView: View {
                 Section {
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(JiTheme.accentText)
+                        .foregroundStyle(palette.accentText)
                 }
             }
 
@@ -646,19 +660,19 @@ private struct SyncSettingsView: View {
                 }
                 Text("导入会与本地记录合并，不会覆盖未改动的记录。")
                     .font(.caption2)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
             }
 
             Section("局域网点对点同步") {
                 Text("同一局域网内两台设备直接互传，任意端均可作为服务端或客户端。")
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
 
                 if let url = state.peerServerUrl, let code = state.peerServerCode {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("本机服务运行中（另一台设备扫码或手填即可同步）")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(JiTheme.accentText)
+                            .foregroundStyle(palette.accentText)
                         if let qrUri = state.peerServerQrUri, let qrImg = QrCodeGenerator.generate(from: qrUri) {
                             HStack {
                                 Spacer()
@@ -718,7 +732,7 @@ private struct SyncSettingsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("局域网发现的附近设备（点击填入地址）")
                             .font(.caption2)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textTertiary)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(state.discoveredPeers) { peer in
@@ -729,9 +743,9 @@ private struct SyncSettingsView: View {
                                     .font(.caption)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(JiTheme.accentSoft)
-                                    .foregroundStyle(JiTheme.accentText)
-                                    .clipShape(Capsule())
+                                    .background(palette.accentSoft)
+                                    .foregroundStyle(palette.accentText)
+                                    .clipShape(palette.controlShape)
                                 }
                             }
                         }
@@ -871,6 +885,7 @@ private struct SyncSettingsView: View {
 }
 
 struct CityPickerSheet: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -933,14 +948,14 @@ struct CityPickerSheet: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(city.label).foregroundStyle(JiTheme.textPrimary)
+                                    Text(city.label).foregroundStyle(palette.textPrimary)
                                     if let region = city.region {
-                                        Text(region).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                                        Text(region).font(.caption2).foregroundStyle(palette.textTertiary)
                                     }
                                 }
                                 Spacer()
                                 if state.defaultCity.key == city.key {
-                                    Image(systemName: "checkmark").foregroundStyle(JiTheme.accent)
+                                    Image(systemName: "checkmark").foregroundStyle(palette.accent)
                                 }
                             }
                         }
@@ -954,10 +969,10 @@ struct CityPickerSheet: View {
                             dismiss()
                         } label: {
                             HStack {
-                                Text(city.label).foregroundStyle(JiTheme.textPrimary)
+                                Text(city.label).foregroundStyle(palette.textPrimary)
                                 Spacer()
                                 if state.defaultCity.key == city.key {
-                                    Image(systemName: "checkmark").foregroundStyle(JiTheme.accent)
+                                    Image(systemName: "checkmark").foregroundStyle(palette.accent)
                                 }
                             }
                         }

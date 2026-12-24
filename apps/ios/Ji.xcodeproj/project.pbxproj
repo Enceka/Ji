@@ -18,6 +18,7 @@
 		110000120000000000000001 /* QrScannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000120000000000000001 /* QrScannerSheet.swift */; };
 		110000130000000000000001 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120000130000000000000001 /* OnboardingView.swift */; };
 		110000080000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 120000080000000000000001 /* Assets.xcassets */; };
+		110000140000000000000001 /* design-tokens.json in Resources */ = {isa = PBXBuildFile; fileRef = 120000140000000000000001 /* design-tokens.json */; };
 		110000090000000000000001 /* JiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 180000010000000000000001 /* JiCore */; };
 /* End PBXBuildFile section */
 
@@ -31,6 +32,7 @@
 		120000060000000000000001 /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsView.swift; sourceTree = "<group>"; };
 		120000070000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		120000080000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		120000140000000000000001 /* design-tokens.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../spec/design-tokens.json"; sourceTree = SOURCE_ROOT; };
 		120000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		120000100000000000000001 /* HealthKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitService.swift; sourceTree = "<group>"; };
 		120000110000000000000001 /* Ji.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Ji.entitlements; sourceTree = "<group>"; };
@@ -72,6 +74,7 @@
 				120000120000000000000001 /* QrScannerSheet.swift */,
 				120000130000000000000001 /* OnboardingView.swift */,
 				120000080000000000000001 /* Assets.xcassets */,
+				120000140000000000000001 /* design-tokens.json */,
 				120000090000000000000001 /* Info.plist */,
 				120000110000000000000001 /* Ji.entitlements */,
 			);
@@ -146,6 +149,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				110000080000000000000001 /* Assets.xcassets in Resources */,
+				110000140000000000000001 /* design-tokens.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

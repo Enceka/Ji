@@ -24,8 +24,43 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import org.json.JSONObject
+
+data class InterfaceStyle(
+    val id: String,
+    val label: String,
+    val topicLayout: String,
+    val cardRadius: Dp,
+    val controlRadius: Dp,
+    val elevation: Dp,
+    val tileColors: List<Color>,
+    val themes: JSONObject,
+    val light: JSONObject,
+    val dark: JSONObject,
+) {
+    companion object {
+        fun load(context: Context): List<InterfaceStyle> {
+            val tokens = context.assets.open("design-tokens.json").bufferedReader().use { JSONObject(it.readText()) }
+            val styles = tokens.getJSONArray("styles")
+            val tiles = tokens.getJSONArray("tileColors")
+            val colors = List(tiles.length()) { Color(android.graphics.Color.parseColor(tiles.getString(it))) }
+            return List(styles.length()) { index ->
+                val item = styles.getJSONObject(index)
+                InterfaceStyle(
+                    item.getString("id"), item.getString("label"), item.getString("topicLayout"),
+                    item.getInt("cardRadius").dp, item.getInt("controlRadius").dp,
+                    item.getInt("elevation").dp, colors,
+                    tokens.getJSONObject("themes"), item.getJSONObject("light"), item.getJSONObject("dark"),
+                )
+            }
+        }
+    }
+}
 
 data class JiPalette(
+    val style: InterfaceStyle,
+    val isDark: Boolean,
+    val onAccent: Color,
     val bgApp: Color,
     val bgSurface: Color,
     val bgSubtle: Color,
@@ -43,55 +78,35 @@ data class JiPalette(
     val sev: List<Color>,
 )
 
-val LightJiPalette = JiPalette(
-    bgApp = Color(0xFFF6F3EC),
-    bgSurface = Color(0xFFFFFEFB),
-    bgSubtle = Color(0xFFEFECE3),
-    borderSubtle = Color(0xFFE7E1D5),
-    textPrimary = Color(0xFF1E1D1A),
-    textSecondary = Color(0xFF68645B),
-    textTertiary = Color(0xFF9A958A),
-    accent = Color(0xFF2D6A62),
-    accentSoft = Color(0xFFE5F0EE),
-    accentText = Color(0xFF1F4E48),
-    warmBg = Color(0xFFFBF4E8),
-    warmBorder = Color(0xFFEEDBB8),
-    warmText = Color(0xFF7A5420),
-    danger = Color(0xFFC4533F),
-    sev = listOf(
-        Color(0xFFECE8DF),
-        Color(0xFFCFE3DC),
-        Color(0xFF93C4B5),
-        Color(0xFFE6B566),
-        Color(0xFFDC8452),
-        Color(0xFFC4533F),
-    ),
-)
-
-val DarkJiPalette = JiPalette(
-    bgApp = Color(0xFF141412),
-    bgSurface = Color(0xFF1D1D1A),
-    bgSubtle = Color(0xFF252420),
-    borderSubtle = Color(0xFF2E2D28),
-    textPrimary = Color(0xFFEFECE4),
-    textSecondary = Color(0xFFA6A196),
-    textTertiary = Color(0xFF736F66),
-    accent = Color(0xFF52A89B),
-    accentSoft = Color(0xFF203532),
-    accentText = Color(0xFF8AD1C6),
-    warmBg = Color(0xFF2C2418),
-    warmBorder = Color(0xFF5A4524),
-    warmText = Color(0xFFE9BE82),
-    danger = Color(0xFFD45844),
-    sev = listOf(
-        Color(0xFF262521),
-        Color(0xFF254640),
-        Color(0xFF357065),
-        Color(0xFFB5863C),
-        Color(0xFFC46B3E),
-        Color(0xFFD45844),
-    ),
-)
+private fun InterfaceStyle.palette(isDark: Boolean): JiPalette {
+    val overrides = if (isDark) dark else light
+    val base = themes.getJSONObject(if (isDark) "dark" else "light")
+    fun color(key: String): Color {
+        val value = overrides.optString(key, base.getString(key))
+        return Color(android.graphics.Color.parseColor(value))
+    }
+    val severity = base.getJSONArray("severity")
+    return JiPalette(
+        style = this,
+        isDark = isDark,
+        onAccent = color("onAccent"),
+        bgApp = color("bgApp"),
+        bgSurface = color("bgSurface"),
+        bgSubtle = color("bgSubtle"),
+        borderSubtle = color("borderSubtle"),
+        textPrimary = color("textPrimary"),
+        textSecondary = color("textSecondary"),
+        textTertiary = color(if (id == "paper") "textTertiary" else "textSecondary"),
+        accent = color("accent"),
+        accentSoft = color("accentSoft"),
+        accentText = color("accentText"),
+        warmBg = if (isDark) Color(0xFF2C2418) else color("warmBg"),
+        warmBorder = if (isDark) Color(0xFF5A4524) else color("warmBorder"),
+        warmText = color("warmText"),
+        danger = color("danger"),
+        sev = List(severity.length()) { Color(android.graphics.Color.parseColor(severity.getString(it))) },
+    )
+}
 
 fun defaultSeverityLabels(scale: Int): List<String> = when {
     scale <= 1 -> emptyList()
@@ -150,6 +165,7 @@ fun compressImageUriToDataUri(context: Context, uri: Uri, maxDim: Int = 96): Str
 @Composable
 fun JiTheme(
     themePref: String,
+    style: InterfaceStyle,
     content: @Composable (JiPalette) -> Unit,
 ) {
     val isDark = when (themePref) {
@@ -157,26 +173,19 @@ fun JiTheme(
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val palette = if (isDark) DarkJiPalette else LightJiPalette
-    val colorScheme = if (isDark) {
-        darkColorScheme(
-            primary = palette.accent,
-            background = palette.bgApp,
-            surface = palette.bgSurface,
-            onPrimary = Color.White,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary,
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.accent,
-            background = palette.bgApp,
-            surface = palette.bgSurface,
-            onPrimary = Color.White,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary,
-        )
-    }
+    val palette = remember(style, isDark) { style.palette(isDark) }
+    val base = if (isDark) darkColorScheme() else lightColorScheme()
+    val colorScheme = base.copy(
+        primary = palette.accent,
+        background = palette.bgApp,
+        surface = palette.bgSurface,
+        onPrimary = palette.onAccent,
+        onBackground = palette.textPrimary,
+        onSurface = palette.textPrimary,
+        onSurfaceVariant = palette.textSecondary,
+        secondaryContainer = palette.accentSoft,
+        onSecondaryContainer = palette.accentText,
+    )
     MaterialTheme(colorScheme = colorScheme) {
         content(palette)
     }

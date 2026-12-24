@@ -34,78 +34,37 @@ export function OnboardingView() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100dvh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px 16px',
-        background: 'var(--bg-app)',
-      }}
-    >
-      <div style={{ width: '100%', maxWidth: 440 }}>
-        <div style={{ textAlign: 'center', marginBottom: 20 }}>
-          <div
-            className="brand-mark"
-            style={{ width: 48, height: 48, fontSize: 22, margin: '0 auto 10px' }}
-          >
-            记
-          </div>
-          <h1 style={{ fontSize: 24, margin: '0 0 6px' }}>欢迎使用「记」</h1>
-          <p style={{ fontSize: 13, color: 'var(--text-tertiary)', margin: 0 }}>
-            随手记下生活里的点滴，慢慢看见规律
-          </p>
+    <main className="welcome">
+      <div className="welcome-inner">
+        <div className="logo-row">
+          <span className="brand-mark">记</span>
+          <h1 className="page-title">想记点什么？</h1>
         </div>
-
-        <div className="card" style={{ marginBottom: 14 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>✦</span>
-              <span>
-                <strong>自由定义事件</strong> · 记录任何你想追踪的事
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>☁</span>
-              <span>
-                <strong>自动补充气象</strong> · 记录时附带温湿度与空气质量
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>◈</span>
-              <span>
-                <strong>按期复盘规律</strong> · 支持月度、季度、年度与对比
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>
-            创建第一个事件
-          </div>
-
+        <p>选一件常做的事，给它起个名字。</p>
+        <p>记录时可附上天气，月底再回看规律。</p>
+        <div className="welcome-form">
           <div className="field">
-            <label>事件名称</label>
+            <label htmlFor="first-name">事件名称</label>
             <input
               className="input"
+              id="first-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void handleCreate();
               }}
-              placeholder="输入事件名称"
+              placeholder="例如，散步"
               autoFocus
             />
           </div>
 
           <div className="field">
             <label>图标</label>
-            <div className="chip-row">
+            <div className="icon-choices">
               {ICON_CHOICES.map((em) => (
                 <button
                   key={em}
+                  aria-pressed={icon === em}
                   type="button"
                   className={`chip ${icon === em ? 'active' : ''}`}
                   onClick={() => setIcon(em)}
@@ -137,12 +96,13 @@ export function OnboardingView() {
           </div>
 
           <div className="field">
-            <label>常用标签（选填，空格或逗号分隔）</label>
+            <label htmlFor="first-tags">常用标签（选填）</label>
             <input
               className="input"
+              id="first-tags"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              placeholder="输入常用标签，用空格分隔"
+              placeholder="用空格或逗号分隔"
             />
           </div>
 
@@ -168,6 +128,6 @@ export function OnboardingView() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

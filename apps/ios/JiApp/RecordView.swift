@@ -3,6 +3,7 @@ import PhotosUI
 import SwiftUI
 
 struct RecordView: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
 
     @State private var quickTopic: EventTopic? = nil
@@ -20,56 +21,89 @@ struct RecordView: View {
         return "\(m)月\(d)日 · \(names[max(0, min(7, wd))])"
     }
 
+    private var glassHeader: some View {
+        let now = Date()
+        return HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(now, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN"))).font(.system(size: 34, weight: .light))
+                Text(now, format: .dateTime.weekday(.wide).locale(Locale(identifier: "zh_CN"))).font(.subheadline).foregroundStyle(palette.textSecondary)
+            }
+            Spacer()
+            Menu {
+                ForEach(state.topics) { topic in
+                    Button(topic.name) {
+                        quickPreset = .now
+                        quickTopic = topic
+                    }
+                }
+                Button("管理事件") { manageTopicsPresented = true }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.title2)
+                    .modifier(GlassCircle())
+            }
+            .accessibilityLabel("记一笔")
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(headerDate)
-                            .font(.caption)
-                            .foregroundStyle(JiTheme.textTertiary)
-                        Text("记录")
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(JiTheme.textPrimary)
-                    }
-                    Spacer()
-                    if let first = state.topics.first {
-                        Button {
-                            quickPreset = .now
-                            quickTopic = first
-                        } label: {
-                            Text("＋ 记一笔")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .background(JiTheme.accent)
-                                .clipShape(Capsule())
+                let raisedBar = palette.id == "material1"
+                let tiles = palette.id == "metro"
+                if palette.id == "glass" {
+                    glassHeader
+                } else {
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(headerDate)
+                                .font(.caption)
+                                .foregroundStyle(raisedBar ? palette.onAccent : palette.textTertiary)
+                            Text("记录")
+                                .font(.system(
+                                    size: tiles ? 36 : 28,
+                                    weight: tiles ? .light : .bold,
+                                    design: palette.id == "paper" ? .serif : .default
+                                ))
+                                .foregroundStyle(raisedBar ? palette.onAccent : palette.textPrimary)
+                        }
+                        Spacer()
+                        if let first = state.topics.first {
+                            Button {
+                                quickPreset = .now
+                                quickTopic = first
+                            } label: {
+                                Text("＋ 记一笔")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(raisedBar ? palette.accentText : palette.onAccent)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(raisedBar ? palette.bgSurface : palette.accent)
+                                    .clipShape(palette.controlShape)
+                            }
                         }
                     }
+                    .padding(raisedBar ? 14 : 0)
+                    .background(raisedBar ? palette.accent : Color.clear)
                 }
 
                 if let prompt = state.yesterdayPrompt {
                     HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("昨天没有记录「\(prompt.topic.name)」")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(JiTheme.warmText)
-                            Text("有发生可顺手补记，没有直接点无事")
-                                .font(.caption2)
-                                .foregroundStyle(JiTheme.warmText.opacity(0.85))
-                        }
+                        Text("昨天未记「\(prompt.topic.name)」")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JiTheme.warmText)
+                            .lineLimit(2)
                         Spacer()
                         Button("补记昨天") {
                             quickPreset = .yesterday
                             quickTopic = prompt.topic
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(JiTheme.warmText)
-                        .clipShape(Capsule())
+                        .clipShape(palette.controlShape)
 
                         Button("无事") {
                             state.dismissYesterdayPrompt()
@@ -79,43 +113,38 @@ struct RecordView: View {
                     }
                     .padding(13)
                     .background(JiTheme.warmBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous)
                             .stroke(JiTheme.warmBorder, lineWidth: 1)
                     )
                 }
 
                 HStack {
-                    Text("常用事件")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(JiTheme.textTertiary)
+                    Text("常用事件").font(.subheadline.weight(.semibold))
                     Spacer()
                     Button("管理") {
                         manageTopicsPresented = true
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(JiTheme.accentText)
+                    .foregroundStyle(palette.accentText)
                 }
 
                 if state.topics.isEmpty {
                     VStack(spacing: 10) {
                         Text("还没有常用事件")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(JiTheme.textPrimary)
-                        Text("创建你关心的事件，即可一键记录并追踪规律")
-                            .font(.caption)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textPrimary)
                         Button {
                             manageTopicsPresented = true
                         } label: {
                             Text("＋ 新建第一个事件")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(palette.onAccent)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 9)
-                                .background(JiTheme.accent)
-                                .clipShape(Capsule())
+                                .background(palette.accent)
+                                .clipShape(palette.controlShape)
                         }
                         .padding(.top, 2)
                     }
@@ -123,69 +152,21 @@ struct RecordView: View {
                     .padding(.vertical, 12)
                     .jiCard()
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(Array(state.topics.enumerated()), id: \.element.id) { idx, topic in
-                            Button {
-                                quickPreset = .now
-                                quickTopic = topic
-                            } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack {
-                                        TopicIconView(icon: topic.icon, size: 19)
-                                            .frame(width: 30, height: 30)
-                                            .background(JiTheme.bgSubtle)
-                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                        Spacer()
-                                        Text("＋")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(JiTheme.accentText)
-                                            .frame(width: 24, height: 24)
-                                            .background(JiTheme.accentSoft)
-                                            .clipShape(Circle())
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(topic.name)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(JiTheme.textPrimary)
-                                        Text("本月 \(state.monthCounts[topic.id] ?? 0) 次")
-                                            .font(.caption2)
-                                            .monospacedDigit()
-                                            .foregroundStyle(JiTheme.textTertiary)
-                                    }
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(JiTheme.bgSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(idx == 0 ? JiTheme.accent.opacity(0.45) : JiTheme.borderSubtle, lineWidth: idx == 0 ? 1 : 0.75)
-                                )
-                                .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 2)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    TopicActions(topics: state.topics, counts: state.monthCounts) { topic in
+                        quickPreset = .now
+                        quickTopic = topic
                     }
                 }
 
-                HStack {
-                    Text("最近记录")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(JiTheme.textTertiary)
-                    Spacer()
-                    Text("\(min(state.allEntries.count, 80)) 条")
-                        .font(.caption)
-                        .foregroundStyle(JiTheme.textTertiary)
-                }
-
-                if state.allEntries.isEmpty {
-                    Text("还没有记录，点上方常用事件记一笔")
-                        .font(.subheadline)
-                        .foregroundStyle(JiTheme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                        .jiCard()
-                } else {
+                if !state.allEntries.isEmpty {
+                    HStack {
+                        Text("最近记录").font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("\(min(state.allEntries.count, 80)) 条")
+                            .font(.caption)
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                    .padding(.top, 8)
                     ForEach(state.allEntries.prefix(80)) { item in
                         EntryCardRow(
                             item: item,
@@ -199,7 +180,7 @@ struct RecordView: View {
             }
             .padding(16)
         }
-        .background(JiTheme.bgApp.ignoresSafeArea())
+        .background(palette.pageBackground)
         .sheet(item: $quickTopic) { topic in
             QuickRecordSheet(topic: topic, initialPreset: quickPreset)
                 .environmentObject(state)
@@ -215,7 +196,176 @@ struct RecordView: View {
     }
 }
 
+private struct TopicActions: View {
+    @Environment(\.jiStyle) private var palette
+    let topics: [EventTopic]
+    let counts: [String: Int]
+    let open: (EventTopic) -> Void
+
+    var body: some View {
+        switch palette.topicLayout {
+        case "list":
+            VStack(spacing: 0) {
+                ForEach(topics.indices, id: \.self) { index in
+                    if index > 0 { Divider().padding(.leading, 66) }
+                    action(index)
+                }
+            }
+            .background(palette.bgSurface)
+            .shadow(color: .black.opacity(0.14), radius: palette.elevation, y: palette.elevation)
+        case "carousel":
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(topics.indices, id: \.self) { index in
+                        action(index).frame(width: 154)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(2)
+            }
+            .scrollTargetBehavior(.viewAligned)
+        case "wrap":
+            TopicFlow {
+                ForEach(topics.indices, id: \.self) { action($0) }
+            }
+        case "deck":
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: min(3, topics.count)), spacing: 18) {
+                ForEach(topics.indices, id: \.self) { action($0) }
+            }
+            .padding(.vertical, 8)
+        case "mosaic":
+            VStack(spacing: 5) {
+                ForEach(Array(stride(from: 0, to: topics.count, by: 3)), id: \.self) { start in
+                    action(start)
+                    if start + 1 < topics.count {
+                        HStack(spacing: 5) {
+                            action(start + 1)
+                            if start + 2 < topics.count { action(start + 2) }
+                        }
+                    }
+                }
+            }
+        default:
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+                ForEach(topics.indices, id: \.self) { action($0) }
+            }
+        }
+    }
+
+    private func action(_ index: Int) -> some View {
+        let topic = topics[index]
+        let name = Text(topic.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+        let count = Text("本月 \(counts[topic.id] ?? 0) 次").font(.caption).monospacedDigit().lineLimit(1)
+        let plus = Image(systemName: "plus").foregroundStyle(palette.accent)
+        let icon = TopicIconView(icon: topic.icon, size: 24)
+        return Button { open(topic) } label: {
+            switch palette.topicLayout {
+            case "list":
+                HStack(spacing: 12) {
+                    icon.frame(width: 40, height: 40).background(palette.accentSoft, in: Circle())
+                    name
+                    Spacer(minLength: 0)
+                    count.foregroundStyle(palette.textSecondary)
+                    plus
+                }
+                .padding(12)
+                .contentShape(Rectangle())
+            case "carousel":
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        icon
+                        Spacer()
+                        plus
+                    }
+                    .padding(.bottom, 20)
+                    name
+                    count.foregroundStyle(palette.textSecondary)
+                }
+                .jiCard(topicIndex: index)
+            case "wrap":
+                HStack(spacing: 7) {
+                    icon
+                    name
+                    count.layoutPriority(1)
+                }
+                .foregroundStyle(palette.accentText)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(palette.accentSoft, in: Capsule())
+            case "deck":
+                VStack(spacing: 5) {
+                    TopicIconView(icon: topic.icon, size: 30)
+                        .modifier(GlassCircle())
+                    name
+                    count.foregroundStyle(palette.textSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            case "mosaic":
+                let wide = index % 3 == 0 || index == topics.count - 1 && index % 3 == 1
+                VStack(alignment: .leading, spacing: wide ? 14 : 32) {
+                    HStack {
+                        TopicIconView(icon: topic.icon, size: wide ? 38 : 28)
+                        Spacer()
+                        count
+                    }
+                    Text(topic.name).font(.system(size: wide ? 26 : 18, weight: .light)).lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .jiCard(topicIndex: index)
+            default:
+                HStack(spacing: 7) {
+                    icon
+                    VStack(alignment: .leading, spacing: 3) {
+                        name
+                        count.foregroundStyle(palette.textTertiary)
+                    }
+                    Spacer(minLength: 0)
+                    plus.font(.caption)
+                }
+                .jiCard(topicIndex: index)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.textPrimary)
+    }
+}
+
+private struct TopicFlow: Layout {
+    private func arrange(_ subviews: Subviews, width: CGFloat, origin: CGPoint? = nil) -> CGSize {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let itemWidth = min(width, view.sizeThatFits(.unspecified).width)
+            let size = view.sizeThatFits(ProposedViewSize(width: itemWidth, height: nil))
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + 8
+                rowHeight = 0
+            }
+            if let origin {
+                view.place(at: CGPoint(x: origin.x + x, y: origin.y + y), proposal: ProposedViewSize(size))
+            }
+            x += size.width + 8
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let idealWidth = subviews.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width + 8 }
+        return arrange(subviews, width: min(idealWidth, proposal.width ?? idealWidth))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        _ = arrange(subviews, width: bounds.width, origin: bounds.origin)
+    }
+}
+
 private struct EntryCardRow: View {
+    @Environment(\.jiStyle) private var palette
     let item: EntryWithContext
     let severityLabels: [String]?
     let isEnriching: Bool
@@ -241,36 +391,30 @@ private struct EntryCardRow: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Circle()
-                    .fill(JiTheme.severityColor(sev))
-                    .frame(width: 8, height: 8)
+                if (item.topic?.severityScale ?? 5) > 1 {
+                    Circle()
+                        .fill(JiTheme.severityColor(sev))
+                        .frame(width: 8, height: 8)
+                }
                 TopicIconView(icon: item.topic?.icon ?? "✦", size: 16)
                 Text(item.topic?.name ?? "事件")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(JiTheme.textPrimary)
+                    .foregroundStyle(palette.textPrimary)
                 if (item.topic?.severityScale ?? 5) > 1 {
                     let scale = item.topic?.severityScale ?? 5
                     Text("\(sev)级·\(JiTheme.severityLabel(sev, scale: scale, customLabels: severityLabels))")
                         .font(.caption2)
-                        .foregroundStyle(JiTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(JiTheme.bgSubtle)
-                        .clipShape(Capsule())
+                        .foregroundStyle(palette.textSecondary)
                 }
                 if item.entry.isBackfill {
                     Text("补记")
                         .font(.caption2)
                         .foregroundStyle(JiTheme.warmText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(JiTheme.warmBg)
-                        .clipShape(Capsule())
                 }
                 Spacer()
                 Text(timeText)
                     .font(.caption)
-                    .foregroundStyle(JiTheme.textTertiary)
+                    .foregroundStyle(palette.textTertiary)
             }
 
             if !item.entry.tags.isEmpty {
@@ -279,11 +423,7 @@ private struct EntryCardRow: View {
                         ForEach(item.entry.tags, id: \.self) { tag in
                             Text(tag)
                                 .font(.caption2)
-                                .foregroundStyle(JiTheme.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(JiTheme.bgSubtle)
-                                .clipShape(Capsule())
+                                .foregroundStyle(palette.textSecondary)
                         }
                     }
                 }
@@ -292,65 +432,54 @@ private struct EntryCardRow: View {
             if !item.entry.note.isEmpty {
                 Text(item.entry.note)
                     .font(.footnote)
-                    .foregroundStyle(JiTheme.textSecondary)
+                    .foregroundStyle(palette.textSecondary)
             }
-
-            Divider().overlay(JiTheme.borderSubtle)
 
             HStack {
                 if let w = weather {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            if let loc = w.locationLabel { ctxPill(loc) }
-                            if let wt = w.weatherText { ctxPill(wt) }
-                            if let t = w.temperatureC { ctxPill("\(String(format: "%.1f", t))°C") }
-                            if let h = w.humidityPct { ctxPill("湿度 \(Int(h.rounded()))%") }
-                            if let d = w.tempDelta24hC { ctxPill("温差 \(String(format: "%.1f", d))°C") }
-                            if let p = w.pm25 { ctxPill("PM2.5 \(Int(p.rounded()))") }
+                            if let loc = w.locationLabel { contextText(loc) }
+                            if let wt = w.weatherText { contextText(wt) }
+                            if let t = w.temperatureC { contextText("\(String(format: "%.1f", t))°C") }
+                            if let h = w.humidityPct { contextText("湿度 \(Int(h.rounded()))%") }
+                            if let d = w.tempDelta24hC { contextText("温差 \(String(format: "%.1f", d))°C") }
+                            if let p = w.pm25 { contextText("PM2.5 \(Int(p.rounded()))") }
                             if let pd = w.pressureDelta24hHpa, abs(pd) >= 4 {
-                                ctxPill("气压 \(pd > 0 ? "+" : "")\(String(format: "%.1f", pd))hPa")
+                                contextText("气压 \(pd > 0 ? "+" : "")\(String(format: "%.1f", pd))hPa")
                             }
-                            if let ac = w.allergyCategory { ctxPill("过敏 \(ac)") }
-                            if let p10 = w.pm10, p10 > 80 { ctxPill("PM10 \(Int(p10.rounded()))") }
-                            if let dust = w.dust, dust >= 50 { ctxPill("扬沙 \(Int(dust.rounded()))") }
-                            if let uv = w.uvIndex, uv >= 5 { ctxPill("紫外线 \(String(format: "%.1f", uv))") }
-                            if let sl = w.sleepHours { ctxPill(String(format: "睡眠 %.1fh", sl)) }
-                            if let st = w.steps { ctxPill("步数 \(st)") }
-                            if let hr = w.restingHr { ctxPill("心率 \(hr)") }
+                            if let ac = w.allergyCategory { contextText("过敏 \(ac)") }
+                            if let p10 = w.pm10, p10 > 80 { contextText("PM10 \(Int(p10.rounded()))") }
+                            if let dust = w.dust, dust >= 50 { contextText("扬沙 \(Int(dust.rounded()))") }
+                            if let uv = w.uvIndex, uv >= 5 { contextText("紫外线 \(String(format: "%.1f", uv))") }
+                            if let sl = w.sleepHours { contextText(String(format: "睡眠 %.1fh", sl)) }
+                            if let st = w.steps { contextText("步数 \(st)") }
+                            if let hr = w.restingHr { contextText("心率 \(hr)") }
                         }
                     }
                 } else {
-                    Text(isEnriching ? "正在获取天气…" : "暂未获取天气")
-                        .font(.caption2)
-                        .foregroundStyle(JiTheme.textTertiary)
-                    Spacer()
-                    if !isEnriching {
+                    if isEnriching {
+                        Text("正在获取天气…").font(.caption).foregroundStyle(palette.textSecondary)
+                    } else {
                         Button("补充天气") {
                             onRetryWeather()
                         }
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(JiTheme.accentText)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(JiTheme.accentSoft)
-                        .clipShape(Capsule())
+                        .foregroundStyle(palette.accentText)
                     }
                 }
             }
         }
-        .jiCard()
+        .padding(.top, 14)
+        .overlay(alignment: .top) { Divider().overlay(palette.borderSubtle) }
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
     }
 
-    private func ctxPill(_ text: String) -> some View {
+    private func contextText(_ text: String) -> some View {
         Text(text)
             .font(.caption2)
-            .foregroundStyle(JiTheme.textSecondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(JiTheme.bgSubtle)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .foregroundStyle(palette.textSecondary)
     }
 }
 
@@ -362,6 +491,7 @@ enum QuickTimePreset: String, CaseIterable {
 }
 
 struct QuickRecordSheet: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -419,9 +549,9 @@ struct QuickRecordSheet: View {
                                     .font(.caption)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(active ? JiTheme.accentSoft : JiTheme.bgSubtle)
-                                    .foregroundStyle(active ? JiTheme.accentText : JiTheme.textSecondary)
-                                    .clipShape(Capsule())
+                                    .background(active ? palette.accentSoft : palette.bgSubtle)
+                                    .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                                    .clipShape(palette.controlShape)
                                 }
                             }
                         }
@@ -445,10 +575,10 @@ struct QuickRecordSheet: View {
                         cityPickerPresented = true
                     } label: {
                         HStack {
-                            Text("记录城市").foregroundStyle(JiTheme.textPrimary)
+                            Text("记录城市").foregroundStyle(palette.textPrimary)
                             Spacer()
                             Text("\((overrideCity ?? state.defaultCity).label) ▾")
-                                .foregroundStyle(JiTheme.accentText)
+                                .foregroundStyle(palette.accentText)
                         }
                     }
                 }
@@ -505,6 +635,7 @@ struct QuickRecordSheet: View {
 }
 
 struct EntryDetailSheet: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -545,9 +676,9 @@ struct EntryDetailSheet: View {
                                     .font(.caption)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(active ? JiTheme.accentSoft : JiTheme.bgSubtle)
-                                    .foregroundStyle(active ? JiTheme.accentText : JiTheme.textSecondary)
-                                    .clipShape(Capsule())
+                                    .background(active ? palette.accentSoft : palette.bgSubtle)
+                                    .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                                    .clipShape(palette.controlShape)
                                 }
                             }
                         }
@@ -601,6 +732,7 @@ struct EntryDetailSheet: View {
 }
 
 struct TopicManageSheet: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -619,7 +751,7 @@ struct TopicManageSheet: View {
                                 Text(t.name).font(.subheadline.weight(.medium))
                                 Text("\(t.severityScale <= 1 ? "不量化" : "\(t.severityScale) 级") · \(t.quickTags.count) 个标签")
                                     .font(.caption2)
-                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                             Spacer()
                             Button("编辑") { editingTopic = t }
@@ -628,7 +760,7 @@ struct TopicManageSheet: View {
                             if state.topics.count > 1 {
                                 Button("归档") { state.updateTopic(t, isArchived: true) }
                                     .font(.caption)
-                                    .foregroundStyle(JiTheme.textSecondary)
+                                    .foregroundStyle(palette.textSecondary)
                                     .buttonStyle(.borderless)
                                 Button(confirmDeleteId == t.id ? "确认删" : "删除") {
                                     if confirmDeleteId != t.id {
@@ -652,7 +784,7 @@ struct TopicManageSheet: View {
                         ForEach(archived) { t in
                             HStack(spacing: 10) {
                                 TopicIconView(icon: t.icon, size: 20)
-                                Text(t.name).foregroundStyle(JiTheme.textTertiary)
+                                Text(t.name).foregroundStyle(palette.textTertiary)
                                 Spacer()
                                 Button("恢复") { state.updateTopic(t, isArchived: false) }
                                     .font(.caption)
@@ -702,6 +834,7 @@ struct TopicManageSheet: View {
 }
 
 private struct TopicEditorSheet: View {
+    @Environment(\.jiStyle) private var palette
     @EnvironmentObject private var state: JiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -730,7 +863,7 @@ private struct TopicEditorSheet: View {
                     HStack(spacing: 12) {
                         TopicIconView(icon: icon, size: 32)
                             .frame(width: 40, height: 40)
-                            .background(JiTheme.bgSubtle)
+                            .background(palette.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         TextField("输入任意 Emoji 或 1 个字", text: $customIconText)
                             .onChange(of: customIconText) { _, val in
@@ -744,9 +877,9 @@ private struct TopicEditorSheet: View {
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(JiTheme.accentSoft)
-                                .foregroundStyle(JiTheme.accentText)
-                                .clipShape(Capsule())
+                                .background(palette.accentSoft)
+                                .foregroundStyle(palette.accentText)
+                                .clipShape(palette.controlShape)
                         }
                         .onChange(of: pickedPhoto) { _, item in
                             guard let item else { return }
@@ -768,7 +901,7 @@ private struct TopicEditorSheet: View {
                                     customIconText = ch
                                 }
                                 .padding(6)
-                                .background(icon == ch ? JiTheme.accentSoft : JiTheme.bgSubtle)
+                                .background(icon == ch ? palette.accentSoft : palette.bgSubtle)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
@@ -793,7 +926,7 @@ private struct TopicEditorSheet: View {
                             HStack {
                                 Text("\(idx + 1) 级")
                                     .font(.caption)
-                                    .foregroundStyle(JiTheme.textTertiary)
+                                    .foregroundStyle(palette.textTertiary)
                                     .frame(width: 36, alignment: .leading)
                                 TextField("\(idx + 1) 级名称", text: Binding(
                                     get: { idx < levelLabels.count ? levelLabels[idx] : "\(idx + 1)级" },
@@ -807,7 +940,7 @@ private struct TopicEditorSheet: View {
                     } else {
                         Text("仅记录发生时间、标签与备注，不打分")
                             .font(.caption)
-                            .foregroundStyle(JiTheme.textTertiary)
+                            .foregroundStyle(palette.textTertiary)
                     }
                 }
 
@@ -822,9 +955,9 @@ private struct TopicEditorSheet: View {
                                     .font(.caption)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(JiTheme.accentSoft)
-                                    .foregroundStyle(JiTheme.accentText)
-                                    .clipShape(Capsule())
+                                    .background(palette.accentSoft)
+                                    .foregroundStyle(palette.accentText)
+                                    .clipShape(palette.controlShape)
                                 }
                             }
                         }

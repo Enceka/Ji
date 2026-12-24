@@ -18,6 +18,7 @@ enum QrCodeGenerator {
 }
 
 struct QrScannerSheet: View {
+    @Environment(\.jiStyle) private var palette
     @Environment(\.dismiss) private var dismiss
     let onScanned: (String, String) -> Void
 
@@ -30,12 +31,12 @@ struct QrScannerSheet: View {
                     VStack(spacing: 12) {
                         Text(errorMsg)
                             .font(.subheadline)
-                            .foregroundStyle(JiTheme.textSecondary)
+                            .foregroundStyle(palette.textSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(JiTheme.bgApp)
+                    .background(palette.bgApp)
                 } else {
                     QrCameraRepresentable(
                         onCodeFound: { raw in
@@ -60,7 +61,7 @@ struct QrScannerSheet: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(Color.black.opacity(0.6))
-                            .clipShape(Capsule())
+                            .clipShape(palette.controlShape)
                             .padding(.bottom, 32)
                     }
                 }

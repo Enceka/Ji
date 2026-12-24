@@ -3,7 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val designAssets = layout.buildDirectory.dir("generated/jiDesign")
+val copyDesignTokens by tasks.registering(Sync::class) {
+    from(rootProject.file("../../spec/design-tokens.json"))
+    into(designAssets)
+}
+
 android {
+    sourceSets["main"].assets.directories.add(designAssets.get().asFile.path)
     namespace = "app.ji"
     compileSdk = 36
 
@@ -51,6 +58,10 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+}
+
+tasks.named("preBuild") {
+    dependsOn(copyDesignTokens)
 }
 
 dependencies {

@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,12 +45,20 @@ import kotlin.math.roundToInt
 
 @Composable
 private fun JiCard(palette: JiPalette, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    if (palette.style.id == "glass") {
+        Column(
+            modifier.fillMaxWidth().background(palette.bgSurface.copy(alpha = 0.64f),
+                RoundedCornerShape(palette.style.cardRadius)).padding(16.dp),
+            content = content,
+        )
+        return
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(palette.style.cardRadius),
         color = palette.bgSurface,
-        shadowElevation = 1.dp,
-        border = BorderStroke(0.8.dp, palette.borderSubtle),
+        shadowElevation = palette.style.elevation,
+        border = if (palette.style.id == "material3") null else BorderStroke(0.8.dp, palette.borderSubtle),
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
     }
@@ -62,7 +72,7 @@ private fun PillChip(
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(palette.style.controlRadius),
         color = if (active) palette.accentSoft else palette.bgSurface,
         border = BorderStroke(if (active) 1.dp else 0.8.dp, if (active) palette.accent else palette.borderSubtle),
         modifier = Modifier.clickable(onClick = onClick),
@@ -87,235 +97,198 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
     var editingEntry by remember { mutableStateOf<EntryWithContext?>(null) }
     var showManage by remember { mutableStateOf(false) }
 
-    val today = remember { LocalDate.now() }
-    val weekdayNames = listOf("", "周一", "周二", "周三", "周四", "周五", "周六", "周日")
-    val headerDate = "${today.monthValue}月${today.dayOfMonth}日 · ${weekdayNames[today.dayOfWeek.value]}"
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(palette.bgApp),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column {
-                    Text(headerDate, fontSize = 12.sp, color = palette.textTertiary)
-                    Text("记录", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                }
-                controller.topics.firstOrNull()?.let { first ->
-                    Button(
-                        onClick = { quickBackfill = false; quickTopic = first },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text("＋ 记一笔", fontSize = 13.sp, maxLines = 1)
-                    }
-                }
-            }
-        }
-
-        controller.yesterdayPrompt?.let { prompt ->
+    val layout = palette.style.topicLayout
+    val first = controller.topics.firstOrNull()
+    val open: (EventTopic) -> Unit = { quickBackfill = false; quickTopic = it }
+    val today = LocalDate.now()
+    val date = today.format(DateTimeFormatter.ofPattern("M月d日 · E", java.util.Locale.CHINA))
+    val floating = layout == "list" && first != null
+    val glass = layout == "deck"
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = pagePadding(palette, floating),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = palette.warmBg,
-                    border = BorderStroke(1.dp, palette.warmBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                if (glass) {
+                    GlassHeader(today, palette, controller.topics, open) { showManage = true }
+                } else {
+                    RecordHeader(date, palette, if (first == null || floating) null else ({ open(first) }))
+                }
+            }
+
+            controller.yesterdayPrompt?.let { prompt ->
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(palette.style.cardRadius),
+                        color = palette.warmBg,
+                        border = BorderStroke(1.dp, palette.warmBorder),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("昨天没有记录「${prompt.topic.name}」", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.warmText)
-                            Text("有发生可顺手补记，没有直接点无事", fontSize = 11.sp, color = palette.warmText.copy(alpha = 0.85f))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.warmText,
-                            modifier = Modifier.clickable { quickBackfill = true; quickTopic = prompt.topic },
+                        Row(
+                            modifier = Modifier.padding(13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("补记昨天", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("昨天未记「${prompt.topic.name}」", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.warmText)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(palette.style.controlRadius),
+                                color = palette.warmText,
+                                modifier = Modifier.clickable { quickBackfill = true; quickTopic = prompt.topic },
+                            ) {
+                                Text("补记昨天", color = palette.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("无事", fontSize = 12.sp, color = palette.warmText, modifier = Modifier.clickable { controller.dismissYesterday() }.padding(4.dp))
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("无事", fontSize = 12.sp, color = palette.warmText, modifier = Modifier.clickable { controller.dismissYesterday() }.padding(4.dp))
                     }
                 }
             }
-        }
 
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("常用事件", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textTertiary)
-                Text("管理", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accentText, modifier = Modifier.clickable { showManage = true })
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("常用事件", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Text("管理", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accentText, modifier = Modifier.clickable { showManage = true })
+                }
             }
-        }
 
-        item {
-            if (controller.topics.isEmpty()) {
-                JiCard(palette) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("还没有常用事件", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                        Text("创建你关心的事件，即可一键记录并追踪规律", fontSize = 12.sp, color = palette.textTertiary)
-                        Button(
-                            onClick = { showManage = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+            item {
+                if (controller.topics.isEmpty()) {
+                    JiCard(palette) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("＋ 新建第一个事件", fontSize = 13.sp)
+                            Text("还没有常用事件", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Button(
+                                onClick = { showManage = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            ) {
+                                Text("＋ 新建第一个事件", fontSize = 13.sp)
+                            }
                         }
                     }
+                } else {
+                    TopicActions(controller.topics, controller.monthCounts, palette, open)
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    controller.topics.chunked(2).forEachIndexed { rowIdx, row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            row.forEachIndexed { colIdx, topic ->
-                                val isPrimary = rowIdx == 0 && colIdx == 0
-                                Surface(
-                                    modifier = Modifier.weight(1f).clickable { quickBackfill = false; quickTopic = topic },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = palette.bgSurface,
-                                    shadowElevation = 1.dp,
-                                    border = BorderStroke(if (isPrimary) 1.dp else 0.8.dp, if (isPrimary) palette.accent.copy(alpha = 0.48f) else palette.borderSubtle),
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Box(
-                                                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(palette.bgSubtle),
-                                                contentAlignment = Alignment.Center,
-                                            ) { TopicIconView(topic.icon, 19.dp) }
-                                            Box(
-                                                modifier = Modifier.size(24.dp).clip(CircleShape).background(palette.accentSoft),
-                                                contentAlignment = Alignment.Center,
-                                            ) { Text("＋", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.accentText) }
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        Text(topic.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                                        Text("本月 ${controller.monthCounts[topic.id] ?: 0} 次", fontSize = 11.sp, color = palette.textTertiary)
+            }
+
+            if (controller.allEntries.isNotEmpty()) {
+                item {
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("最近记录", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        Text("${minOf(80, controller.allEntries.size)} 条", fontSize = 12.sp, color = palette.textSecondary)
+                    }
+                }
+                items(controller.allEntries.take(80), key = { it.entry.id }) { item ->
+                    val weather = MergedWeatherView.merge(item.contexts)
+                    val sev = item.entry.severity.coerceIn(1, 5)
+                    val isEnriching = controller.enrichingIds.contains(item.entry.id)
+                    val timeText = remember(item.entry.occurredAt) {
+                        val zdt = Instant.ofEpochMilli(item.entry.occurredAt).atZone(ZoneId.systemDefault())
+                        val hm = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
+                        val d = zdt.toLocalDate()
+                        val nowD = LocalDate.now()
+                        when (d) {
+                            nowD -> "今天 $hm"
+                            nowD.minusDays(1) -> "昨天 $hm"
+                            else -> "${d.monthValue}月${d.dayOfMonth}日 $hm"
+                        }
+                    }
+
+                    Column(Modifier.fillMaxWidth().clickable { editingEntry = item }) {
+                        HorizontalDivider(modifier = Modifier.padding(bottom = 12.dp),
+                            color = if (glass) palette.textPrimary.copy(alpha = 0.1f) else palette.borderSubtle)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                if ((item.topic?.severityScale ?: 5) > 1) {
+                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(palette.sev[sev]))
+                                }
+                                TopicIconView(item.topic?.icon, 16.dp)
+                                Text(item.topic?.name ?: "事件", Modifier.weight(1f, fill = false),
+                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if ((item.topic?.severityScale ?: 5) > 1) {
+                                    val scale = item.topic?.severityScale ?: 5
+                                    val customLbls = controller.topicSeverityLabels[item.entry.topicId]
+                                    Text("${sev}级·${severityLabel(sev, scale, customLbls)}", fontSize = 11.sp, color = palette.textSecondary)
+                                }
+                                if (item.entry.isBackfill) {
+                                    Text("补记", fontSize = 11.sp, color = palette.warmText)
+                                }
+                            }
+                            Text(timeText, fontSize = 11.sp, color = palette.textTertiary)
+                        }
+                        if (item.entry.tags.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                item.entry.tags.forEach { tag ->
+                                    Text(tag, fontSize = 11.sp, color = palette.textSecondary)
+                                }
+                            }
+                        }
+                        if (item.entry.note.isNotEmpty()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(item.entry.note, fontSize = 13.sp, color = palette.textSecondary)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            if (weather != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    listOfNotNull(
+                                        weather.locationLabel,
+                                        weather.weatherText,
+                                        weather.temperatureC?.let { "${it}°C" },
+                                        weather.humidityPct?.let { "湿度 ${it.roundToInt()}%" },
+                                        weather.tempDelta24hC?.let { "温差 ${it}°C" },
+                                        weather.pm25?.let { "PM2.5 ${it.roundToInt()}" },
+                                        weather.pressureDelta24hHpa?.takeIf { kotlin.math.abs(it) >= 4.0 }?.let {
+                                            "气压 ${if (it > 0) "+" else ""}${it}hPa"
+                                        },
+                                        weather.allergyCategory?.let { "过敏 $it" },
+                                        weather.pm10?.takeIf { it > 80.0 }?.let { "PM10 ${it.roundToInt()}" },
+                                        weather.dust?.takeIf { it >= 50.0 }?.let { "扬沙 ${it.roundToInt()}" },
+                                        weather.uvIndex?.takeIf { it >= 5.0 }?.let { "紫外线 ${String.format(java.util.Locale.US, "%.1f", it)}" },
+                                        weather.sleepHours?.let { "睡眠 ${String.format(java.util.Locale.US, "%.1f", it)}h" },
+                                        weather.steps?.let { "步数 $it" },
+                                        weather.restingHr?.let { "心率 $it" },
+                                    ).forEach { chip ->
+                                        Text(chip, fontSize = 11.sp, color = palette.textSecondary)
                                     }
                                 }
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("最近记录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textTertiary)
-                Text("${controller.allEntries.size} 条", fontSize = 12.sp, color = palette.textTertiary)
-            }
-        }
-
-        if (controller.allEntries.isEmpty()) {
-            item {
-                JiCard(palette) {
-                    Text(
-                        "还没有记录，点上方常用事件记一笔",
-                        fontSize = 13.sp,
-                        color = palette.textTertiary,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                    )
-                }
-            }
-        } else {
-            items(controller.allEntries.take(80), key = { it.entry.id }) { item ->
-                val weather = MergedWeatherView.merge(item.contexts)
-                val sev = item.entry.severity.coerceIn(1, 5)
-                val isEnriching = controller.enrichingIds.contains(item.entry.id)
-                val timeText = remember(item.entry.occurredAt) {
-                    val zdt = Instant.ofEpochMilli(item.entry.occurredAt).atZone(ZoneId.systemDefault())
-                    val hm = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
-                    val d = zdt.toLocalDate()
-                    val nowD = LocalDate.now()
-                    when (d) {
-                        nowD -> "今天 $hm"
-                        nowD.minusDays(1) -> "昨天 $hm"
-                        else -> "${d.monthValue}月${d.dayOfMonth}日 $hm"
-                    }
-                }
-
-                JiCard(palette, modifier = Modifier.clickable { editingEntry = item }) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(palette.sev[sev]))
-                            TopicIconView(item.topic?.icon, 16.dp)
-                            Text(item.topic?.name ?: "事件", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary)
-                            if ((item.topic?.severityScale ?: 5) > 1) {
-                                val scale = item.topic?.severityScale ?: 5
-                                val customLbls = controller.topicSeverityLabels[item.entry.topicId]
-                                Text("${sev}级·${severityLabel(sev, scale, customLbls)}", fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
-                            }
-                            if (item.entry.isBackfill) {
-                                Text("补记", fontSize = 11.sp, color = palette.warmText, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.warmBg).padding(horizontal = 7.dp, vertical = 2.dp))
-                            }
-                        }
-                        Text(timeText, fontSize = 11.sp, color = palette.textTertiary)
-                    }
-                    if (item.entry.tags.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            item.entry.tags.forEach { tag ->
-                                Text(tag, fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.bgSubtle).padding(horizontal = 8.dp, vertical = 2.dp))
-                            }
-                        }
-                    }
-                    if (item.entry.note.isNotEmpty()) {
-                        Spacer(Modifier.height(5.dp))
-                        Text(item.entry.note, fontSize = 13.sp, color = palette.textSecondary)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = palette.borderSubtle)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        if (weather != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                listOfNotNull(
-                                    weather.locationLabel,
-                                    weather.weatherText,
-                                    weather.temperatureC?.let { "${it}°C" },
-                                    weather.humidityPct?.let { "湿度 ${it.roundToInt()}%" },
-                                    weather.tempDelta24hC?.let { "温差 ${it}°C" },
-                                    weather.pm25?.let { "PM2.5 ${it.roundToInt()}" },
-                                    weather.pressureDelta24hHpa?.takeIf { kotlin.math.abs(it) >= 4.0 }?.let {
-                                        "气压 ${if (it > 0) "+" else ""}${it}hPa"
-                                    },
-                                    weather.allergyCategory?.let { "过敏 $it" },
-                                    weather.pm10?.takeIf { it > 80.0 }?.let { "PM10 ${it.roundToInt()}" },
-                                    weather.dust?.takeIf { it >= 50.0 }?.let { "扬沙 ${it.roundToInt()}" },
-                                    weather.uvIndex?.takeIf { it >= 5.0 }?.let { "紫外线 ${String.format(java.util.Locale.US, "%.1f", it)}" },
-                                    weather.sleepHours?.let { "睡眠 ${String.format(java.util.Locale.US, "%.1f", it)}h" },
-                                    weather.steps?.let { "步数 $it" },
-                                    weather.restingHr?.let { "心率 $it" },
-                                ).forEach { chip ->
-                                    Text(chip, fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
+                            } else {
+                                if (isEnriching) {
+                                    Text("正在获取天气…", fontSize = 12.sp, color = palette.textSecondary)
+                                } else {
+                                    Text(
+                                        "补充天气",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.accentText,
+                                        modifier = Modifier.clickable { controller.triggerEnrichment(item.entry.id) }.padding(vertical = 4.dp),
+                                    )
                                 }
                             }
-                        } else {
-                            Text(if (isEnriching) "正在获取天气…" else "暂未获取天气", fontSize = 11.sp, color = palette.textTertiary)
-                            if (!isEnriching) {
-                                Text(
-                                    "补充天气",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.accentText,
-                                    modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(palette.accentSoft).clickable { controller.triggerEnrichment(item.entry.id) }.padding(horizontal = 9.dp, vertical = 4.dp),
-                                )
-                            }
                         }
                     }
                 }
+            }
+        }
+
+        if (floating) {
+            FloatingActionButton(
+                onClick = { open(first) },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                shape = CircleShape,
+                containerColor = palette.accent,
+                contentColor = palette.onAccent,
+            ) {
+                Text("＋", fontSize = 26.sp, modifier = Modifier.semantics { contentDescription = "记一笔" })
             }
         }
     }
@@ -341,6 +314,90 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
     if (showManage) {
         TopicManageDialog(controller, palette, onDismiss = { showManage = false })
     }
+}
+
+@Composable
+private fun GlassHeader(
+    date: LocalDate,
+    palette: JiPalette,
+    topics: List<EventTopic>,
+    open: (EventTopic) -> Unit,
+    manage: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("${date.monthValue}月${date.dayOfMonth}日", color = palette.textPrimary,
+                fontSize = 34.sp, fontWeight = FontWeight.Light)
+            Text(date.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA)),
+                fontSize = 14.sp, color = palette.textSecondary)
+        }
+        Box {
+            GlassButton(palette, onClick = { if (topics.isEmpty()) manage() else expanded = true }) {
+                Text("＋", color = palette.accentText, fontSize = 28.sp,
+                    modifier = Modifier.semantics { contentDescription = "记一笔" })
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = palette.bgSurface.copy(alpha = 0.97f),
+                modifier = Modifier.width(198.dp).heightIn(max = 340.dp),
+            ) {
+                topics.forEach { topic ->
+                    DropdownMenuItem(
+                        leadingIcon = { TopicIconView(topic.icon, 22.dp) },
+                        text = { Text(topic.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = { expanded = false; open(topic) },
+                    )
+                }
+                HorizontalDivider(color = palette.borderSubtle)
+                DropdownMenuItem(text = { Text("管理事件", color = palette.accentText) },
+                    onClick = { expanded = false; manage() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordHeader(date: String, palette: JiPalette, quick: (() -> Unit)?) {
+    val layout = palette.style.topicLayout
+    val tonal = layout == "wrap"
+    val header = if (tonal) {
+        Modifier.background(palette.bgSurface, RoundedCornerShape(28.dp)).padding(20.dp)
+    } else Modifier
+    Row(
+        modifier = Modifier.fillMaxWidth().then(header),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            when (layout) {
+                "list" -> Text(date, fontSize = 20.sp, color = palette.textPrimary)
+                "mosaic" -> Text(date, fontSize = 26.sp, color = palette.textPrimary, fontWeight = FontWeight.Light)
+                else -> {
+                    Text(date, fontSize = 12.sp, color = palette.textSecondary)
+                    Text("记录", fontSize = if (tonal) 36.sp else 28.sp, fontWeight = if (tonal) FontWeight.Normal else FontWeight.Bold,
+                        color = palette.textPrimary)
+                }
+            }
+        }
+        if (quick != null) {
+            Button(
+                onClick = quick,
+                shape = RoundedCornerShape(palette.style.controlRadius),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text("＋ 记一笔", fontSize = 13.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+private fun pagePadding(palette: JiPalette, floating: Boolean = false): PaddingValues {
+    val extra = floating || palette.style.id == "glass"
+    return PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (extra) 104.dp else 16.dp)
 }
 
 @Composable
@@ -770,18 +827,14 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(palette.bgApp),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = pagePadding(palette),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Text("回顾", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary) }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                controller.topics.forEach { t ->
-                    PillChip("${t.icon} ${t.name}", activeTopic?.id == t.id, palette) { selectedTopicId = t.id }
-                }
-            }
+            TopicFilters(controller.topics, activeTopic?.id, palette) { selectedTopicId = it }
         }
 
         item {
@@ -1026,9 +1079,9 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
 private fun KpiMini(palette: JiPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(palette.style.cardRadius),
         color = palette.bgSurface,
-        shadowElevation = 1.dp,
+        shadowElevation = palette.style.elevation,
         border = BorderStroke(0.8.dp, palette.borderSubtle),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1161,8 +1214,8 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
     val activeReport = topicReports.firstOrNull { it.id == selectedReportId } ?: topicReports.firstOrNull()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(palette.bgApp),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = pagePadding(palette),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Text("规律", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary) }
@@ -1174,9 +1227,7 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                controller.topics.forEach { t -> PillChip("${t.icon} ${t.name}", activeTopic?.id == t.id, palette) { selectedTopicId = t.id } }
-            }
+            TopicFilters(controller.topics, activeTopic?.id, palette) { selectedTopicId = it }
         }
 
         item {
@@ -1321,7 +1372,7 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(palette.style.controlRadius),
                         ) {
                             Text(
                                 if (generating) (if (isThinking) "思考中…" else "生成中…") else if (comparison != null) "生成对比总结" else "生成总结",
@@ -1566,8 +1617,8 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     )
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(palette.bgApp),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = pagePadding(palette),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (subPage == "root") {
@@ -1580,6 +1631,26 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("system" to "跟随", "light" to "浅色", "dark" to "深色").forEach { (k, l) ->
                             PillChip(l, controller.themePref == k, palette) { controller.setTheme(k) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("界面风格", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                    controller.styles.chunked(2).forEach { row ->
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { style ->
+                                val selected = palette.style.id == style.id
+                                Surface(
+                                    selected = selected,
+                                    onClick = { controller.selectInterfaceStyle(style) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(style.cardRadius),
+                                    color = if (selected) palette.accentSoft else palette.bgSurface,
+                                    border = BorderStroke(1.dp, if (selected) palette.accent else palette.borderSubtle),
+                                ) {
+                                    Text(style.label, fontSize = 13.sp, color = if (selected) palette.accentText else palette.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -1628,7 +1699,7 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = { notice = null; subPage = "root" },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(palette.style.controlRadius),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     ) { Text("‹ 设置", fontSize = 13.sp) }
                     Text(subTitles[subPage] ?: "设置", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)

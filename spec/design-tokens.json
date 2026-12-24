@@ -1,6 +1,6 @@
 {
   "name": "记 (Ji) Design Tokens",
-  "version": 1,
+  "version": 2,
   "themes": {
     "light": {
       "bgApp": "#F6F3EC",
@@ -11,8 +11,9 @@
       "borderStrong": "#D3CBBF",
       "textPrimary": "#1E1D1A",
       "textSecondary": "#68645B",
-      "textTertiary": "#9A958A",
+      "textTertiary": "#736E63",
       "accent": "#2D6A62",
+      "onAccent": "#FFFFFF",
       "accentSoft": "#E5F0EE",
       "accentText": "#1F4E48",
       "warmBg": "#FBF4E8",
@@ -30,9 +31,10 @@
       "borderStrong": "#3E3C35",
       "textPrimary": "#EFECE4",
       "textSecondary": "#A6A196",
-      "textTertiary": "#736F66",
-      "accent": "#52A89B",
-      "accentSoft": "rgba(82, 168, 155, 0.16)",
+      "textTertiary": "#A49F94",
+      "accent": "#79C2B7",
+      "onAccent": "#10151A",
+      "accentSoft": "#203532",
       "accentText": "#8AD1C6",
       "warmBg": "rgba(217, 155, 76, 0.13)",
       "warmBorder": "rgba(217, 155, 76, 0.3)",
@@ -41,6 +43,182 @@
       "severity": ["#262521", "#254640", "#357065", "#B5863C", "#C46B3E", "#D45844"]
     }
   },
+  "styles": [
+    {
+      "id": "paper",
+      "topicLayout": "compact",
+      "label": "纸墨",
+      "cardRadius": 12,
+      "controlRadius": 9,
+      "elevation": 0,
+      "light": {},
+      "dark": {}
+    },
+    {
+      "id": "material1",
+      "topicLayout": "list",
+      "label": "质感一代",
+      "cardRadius": 2,
+      "controlRadius": 2,
+      "elevation": 2,
+      "light": {
+        "bgApp": "#F1F2F6",
+        "bgSurface": "#FFFFFF",
+        "bgSubtle": "#E8EAF6",
+        "borderSubtle": "#DADCE5",
+        "textPrimary": "#202130",
+        "textSecondary": "#575C71",
+        "accent": "#3949AB",
+        "accentSoft": "#E8EAF6",
+        "accentText": "#303F9F"
+      },
+      "dark": {
+        "bgApp": "#161821",
+        "bgSurface": "#242735",
+        "bgSubtle": "#2F3447",
+        "borderSubtle": "#42465C",
+        "textPrimary": "#F1F2FF",
+        "textSecondary": "#BDC1D6",
+        "accent": "#ACB8FF",
+        "accentSoft": "#303B70",
+        "accentText": "#D4DBFF"
+      }
+    },
+    {
+      "id": "material2",
+      "topicLayout": "carousel",
+      "label": "质感二代",
+      "cardRadius": 5,
+      "controlRadius": 4,
+      "elevation": 0,
+      "light": {
+        "bgApp": "#FFFFFF",
+        "bgSurface": "#FFFFFF",
+        "bgSubtle": "#F1F5F7",
+        "borderSubtle": "#D4DCE3",
+        "textPrimary": "#202833",
+        "textSecondary": "#566472",
+        "accent": "#006D77",
+        "accentSoft": "#E0F2F3",
+        "accentText": "#00575E"
+      },
+      "dark": {
+        "bgApp": "#101517",
+        "bgSurface": "#1C2226",
+        "bgSubtle": "#283035",
+        "borderSubtle": "#3E494E",
+        "textPrimary": "#E6F1F4",
+        "textSecondary": "#B6C7CD",
+        "accent": "#64DADA",
+        "accentSoft": "#123E44",
+        "accentText": "#ABF4F4"
+      }
+    },
+    {
+      "id": "material3",
+      "topicLayout": "wrap",
+      "label": "质感三代",
+      "cardRadius": 20,
+      "controlRadius": 999,
+      "elevation": 0,
+      "light": {
+        "bgApp": "#FFFBFF",
+        "bgSurface": "#F3EDF7",
+        "bgSubtle": "#ECE6F0",
+        "borderSubtle": "#DED8E1",
+        "textPrimary": "#1D1B20",
+        "textSecondary": "#615A69",
+        "accent": "#6750A4",
+        "accentSoft": "#E8DEF8",
+        "accentText": "#4F378B"
+      },
+      "dark": {
+        "bgApp": "#141218",
+        "bgSurface": "#211F26",
+        "bgSubtle": "#2B2930",
+        "borderSubtle": "#48434F",
+        "textPrimary": "#E6E0E9",
+        "textSecondary": "#CAC4D0",
+        "accent": "#D0BCFF",
+        "accentSoft": "#4F378B",
+        "accentText": "#EADDFF"
+      }
+    },
+    {
+      "id": "glass",
+      "topicLayout": "deck",
+      "label": "液态玻璃",
+      "cardRadius": 24,
+      "controlRadius": 999,
+      "elevation": 1,
+      "light": {
+        "bgApp": "#F8F8F5",
+        "sky": "#B9D8F5",
+        "lagoon": "#B9E6D8",
+        "twilight": "#FFE0C3",
+        "bgSurface": "#FBFDFF",
+        "bgSubtle": "#EBF1F4",
+        "borderSubtle": "#D5DFE5",
+        "textPrimary": "#182935",
+        "textSecondary": "#435869",
+        "accent": "#0064C6",
+        "accentSoft": "#D9EAFF",
+        "accentText": "#004EAA"
+      },
+      "dark": {
+        "bgApp": "#101318",
+        "sky": "#233956",
+        "lagoon": "#12433F",
+        "twilight": "#362946",
+        "bgSurface": "#1C222B",
+        "bgSubtle": "#242D39",
+        "borderSubtle": "#34404B",
+        "textPrimary": "#F1F5FA",
+        "textSecondary": "#BCCCDC",
+        "accent": "#85C3FF",
+        "accentSoft": "#203E5B",
+        "accentText": "#A3D5FF"
+      }
+    },
+    {
+      "id": "metro",
+      "topicLayout": "mosaic",
+      "label": "磁贴",
+      "cardRadius": 0,
+      "controlRadius": 0,
+      "elevation": 0,
+      "light": {
+        "bgApp": "#FFFFFF",
+        "bgSurface": "#FFFFFF",
+        "bgSubtle": "#EEF2F5",
+        "borderSubtle": "#D5DDE3",
+        "textPrimary": "#16191B",
+        "textSecondary": "#505A61",
+        "accent": "#0069A8",
+        "accentSoft": "#D9F0FF",
+        "accentText": "#005487"
+      },
+      "dark": {
+        "bgApp": "#101010",
+        "bgSurface": "#1C1C1C",
+        "bgSubtle": "#2B2B2B",
+        "borderSubtle": "#434343",
+        "textPrimary": "#FFFFFF",
+        "textSecondary": "#C5C5C5",
+        "accent": "#5DC6FF",
+        "accentSoft": "#003F62",
+        "accentText": "#B0E6FF"
+      }
+    }
+  ],
+  "tileColors": [
+    "#0073B7",
+    "#007C71",
+    "#95458F",
+    "#B74422",
+    "#5446A3",
+    "#26722F"
+  ],
   "radii": {
     "sm": 10,
     "md": 18,

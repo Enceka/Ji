@@ -15,7 +15,7 @@ Status: implemented
 1. **跨端单一真相源（`spec/`）**：
    - `spec/schema.sql`：统一 SQLite v2 表结构（Sync-Ready UUIDv7、软删除墓碑、`daily_weather_baseline`）；
    - `spec/sync-envelope.schema.json`：统一 `SyncEnvelope v1` 与 `ji-e2ee-v1`（PBKDF2-SHA256 120,000 次 + AES-256-GCM）线上格式；
-   - `spec/design-tokens.json`：统一纸白 / 墨灰色板、圆角、1–5 级严重度色阶与极简中文标签；
+   - `spec/design-tokens.json`：统一纸墨明暗色板、六种界面风格、圆角、1–5 级严重度色阶与极简中文标签；
    - `spec/conformance-vectors/*.json`：跨语言黄金一致性测试向量（加解密密文、LWW 冲突合并、对照组 Lift 计算），各端单元测试共同校验，确保四端算法与加密字节级互通。
 2. **四端各采用最地道轻量的原生技术栈**：
    - `apps/web/`：极简 Vite + React + 纯 CSS，直接复用原有纯 TypeScript 领域层（`src/db/`、`src/domain/`）与 `IndexedDB`，构建时通过零依赖插件自动生成内容哈希版本化的离线 Service Worker（`dist/sw.js`，预缓存 App Shell 与全部 JS/CSS 资源、离线导航回退、断网恢复自动补拉待 enrich 天气队列，绝不劫持跨域天气/AI/WebDAV 请求）；

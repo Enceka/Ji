@@ -44,38 +44,25 @@ fun OnboardingScreen(controller: JiAppController, palette: JiPalette) {
                 .background(palette.accent),
             contentAlignment = Alignment.Center,
         ) {
-            Text("记", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("记", color = palette.onAccent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
-        Text("欢迎使用「记」", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-        Text("随手记下生活里的点滴，慢慢看见规律", fontSize = 13.sp, color = palette.textTertiary)
+        Text("想记点什么？", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+        Text("选一件常做的事，给它起个名字。", fontSize = 14.sp, color = palette.textSecondary)
+        Text("记录时可附上天气，月底再回看规律。", fontSize = 14.sp, color = palette.textSecondary)
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = palette.bgSurface,
-            border = BorderStroke(1.dp, palette.borderSubtle),
-        ) {
-            Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OnboardingHighlight("✦", "自由定义事件", "记录任何你想追踪的事", palette)
-                OnboardingHighlight("☁", "自动补充气象", "记录时附带温湿度与空气质量", palette)
-                OnboardingHighlight("◈", "按期复盘规律", "支持月度、季度、年度与对比", palette)
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(palette.style.cardRadius),
             color = palette.bgSurface,
             border = BorderStroke(1.dp, palette.borderSubtle),
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("创建第一个事件", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
 
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("事件名称") },
-                    placeholder = { Text("输入事件名称", fontSize = 13.sp) },
+                    placeholder = { Text("例如，散步", fontSize = 13.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -88,7 +75,7 @@ fun OnboardingScreen(controller: JiAppController, palette: JiPalette) {
                     ONBOARDING_ICONS.forEach { em ->
                         val active = icon == em
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(palette.style.controlRadius),
                             color = if (active) palette.accentSoft else palette.bgSubtle,
                             border = BorderStroke(1.dp, if (active) palette.accent else Color.Transparent),
                             modifier = Modifier.clickable { icon = em },
@@ -103,7 +90,7 @@ fun OnboardingScreen(controller: JiAppController, palette: JiPalette) {
                     listOf(false to "仅记次数", true to "1–5 级程度").forEach { (isQ, label) ->
                         val active = quantified == isQ
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(palette.style.controlRadius),
                             color = if (active) palette.accentSoft else palette.bgSubtle,
                             border = BorderStroke(1.dp, if (active) palette.accent else palette.borderSubtle),
                             modifier = Modifier.clickable { quantified = isQ },
@@ -122,8 +109,8 @@ fun OnboardingScreen(controller: JiAppController, palette: JiPalette) {
                 OutlinedTextField(
                     value = tagsText,
                     onValueChange = { tagsText = it },
-                    label = { Text("常用标签（选填，空格或逗号分隔）") },
-                    placeholder = { Text("输入常用标签，用空格分隔", fontSize = 12.sp) },
+                    label = { Text("常用标签（选填）") },
+                    placeholder = { Text("用空格或逗号分隔", fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -161,14 +148,5 @@ fun OnboardingScreen(controller: JiAppController, palette: JiPalette) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun OnboardingHighlight(symbol: String, title: String, desc: String, palette: JiPalette) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(symbol, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.accent)
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-        Text("· $desc", fontSize = 12.sp, color = palette.textSecondary, maxLines = 1)
     }
 }

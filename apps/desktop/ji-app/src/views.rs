@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Context, Div, ElementId, Focusable, FontWeight, SharedString, Window, div, img,
-    prelude::*, px, rgb,
+    WindowBackgroundAppearance, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
 };
 use ji_core::{
     AiProviderPreset, ComparisonMode, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS,
@@ -39,7 +39,7 @@ impl Render for JiDesktopApp {
                 .mb(px(16.0))
                 .px(px(14.0))
                 .py(px(10.0))
-                .rounded(px(12.0))
+                .rounded(px(t.control_radius.min(12.0)))
                 .bg(bg)
                 .border_1()
                 .border_color(border)
@@ -65,7 +65,9 @@ impl Render for JiDesktopApp {
             .size_full()
             .flex()
             .flex_row()
-            .bg(t.bg_app)
+            .when(t.window_appearance() == WindowBackgroundAppearance::Opaque, |root| {
+                root.bg(t.bg_app)
+            })
             .text_color(t.text_primary)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_tab_record))
@@ -79,6 +81,7 @@ impl Render for JiDesktopApp {
             .child(
                 div()
                     .id("main-scroll")
+                    .when_some(t.page_gradient, |page, gradient| page.bg(gradient))
                     .flex_1()
                     .h_full()
                     .overflow_y_scroll()
@@ -142,34 +145,6 @@ impl JiDesktopApp {
                 }),
             ));
 
-        let highlight = |sym: &'static str, title: &'static str, desc: &'static str| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.accent)
-                        .child(sym),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text_primary)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.text_secondary)
-                        .child(format!("· {desc}")),
-                )
-        };
-
         div()
             .size_full()
             .bg(t.bg_app)
@@ -199,7 +174,7 @@ impl JiDesktopApp {
                                     .h(px(48.0))
                                     .rounded(px(14.0))
                                     .bg(t.accent)
-                                    .text_color(rgb(0xFFFFFF))
+                                    .text_color(t.on_accent)
                                     .text_xl()
                                     .font_weight(FontWeight::BOLD)
                                     .flex()
@@ -212,33 +187,32 @@ impl JiDesktopApp {
                                     .text_xl()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(t.text_primary)
-                                    .child("欢迎使用「记」"),
+                                    .child("想记点什么？"),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(t.text_tertiary)
-                                    .child("随手记下生活里的点滴，慢慢看见规律"),
+                                    .child("选一件常做的事，给它起个名字。"),
                             ),
                     )
                     .child(
-                        self.card(t)
-                            .gap(px(8.0))
-                            .child(highlight("✦", "自由定义事件", "记录任何你想追踪的事"))
-                            .child(highlight("☁", "自动补充气象", "记录时附带温湿度与空气质量"))
-                            .child(highlight("◈", "按期复盘规律", "支持月度、季度、年度与对比")),
+                        div()
+                            .text_sm()
+                            .text_color(t.text_secondary)
+                            .text_center()
+                            .child("记录时可附上天气，月底再回看规律。"),
                     )
                     .child(
                         self.card(t)
                             .gap(px(10.0))
-                            .child(self.section_heading(t, "创建第一个事件"))
                             .child(self.field_label(t, "事件名称"))
                             .child(self.onboarding_name_input.clone())
                             .child(self.field_label(t, "图标"))
                             .child(icon_row)
                             .child(self.field_label(t, "记录方式"))
                             .child(mode_row)
-                            .child(self.field_label(t, "常用标签（选填，空格或逗号分隔）"))
+                            .child(self.field_label(t, "常用标签（选填）"))
                             .child(self.onboarding_tags_input.clone())
                             .child(
                                 div()
@@ -289,9 +263,13 @@ impl JiDesktopApp {
                     .id(SharedString::from(format!("nav-{label}")))
                     .px(px(14.0))
                     .py(px(10.0))
-                    .rounded(px(12.0))
+                    .rounded(px(t.control_radius.min(12.0)))
                     .cursor_pointer()
                     .bg(if active { t.accent_soft } else { t.bg_surface })
+                    .when(t.style_id == "glass", |item| {
+                        item.rounded_full()
+                            .bg(if active { t.accent_soft.opacity(0.86) } else { rgba(0) })
+                    })
                     .hover(move |s| {
                         if active {
                             s.bg(t.accent_soft)
@@ -328,6 +306,7 @@ impl JiDesktopApp {
             .w(px(206.0))
             .h_full()
             .bg(t.bg_surface)
+            .when(t.style_id == "glass", |bar| bar.bg(t.bg_surface.opacity(0.84)))
             .border_r_1()
             .border_color(t.border_subtle)
             .px(px(16.0))
@@ -412,9 +391,9 @@ impl JiDesktopApp {
                             .text_color(t.text_secondary)
                             .cursor_pointer()
                             .child(if t.is_dark {
-                                "切换纸白浅色"
+                                "切换浅色"
                             } else {
-                                "切换墨灰深色"
+                                "切换深色"
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let next = !this.theme.is_dark;
@@ -433,7 +412,7 @@ impl JiDesktopApp {
                 .into_any_element()
         } else {
             div()
-                .text_sm()
+                .text_size(px(size_px * 0.85))
                 .child(if icon.starts_with("data:image/") {
                     "🖼️".to_string()
                 } else {
@@ -443,35 +422,105 @@ impl JiDesktopApp {
         }
     }
 
-    fn render_topic_bar(&self, t: JiTheme, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().flex_row().flex_wrap().gap(px(8.0));
-        for topic in self.active_topics() {
+    fn render_topic_bar(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let topics = self.active_topics();
+        let layout = t.topic_layout;
+        let tiles = layout == "mosaic";
+        let row = div().w_full().gap(px(8.0));
+        let mut row = match layout {
+            "list" => row.flex().flex_col().gap(px(1.0)).bg(t.border_subtle),
+            "carousel" => row.flex().flex_row(),
+            "wrap" => row.flex().flex_wrap(),
+            "deck" => row.grid().grid_cols(topics.len().clamp(1, 3) as u16),
+            "mosaic" => row.grid().grid_cols(2).gap(px(5.0)),
+            _ => row.grid().grid_cols(2),
+        }
+        .id("topic-choices");
+        if layout == "carousel" {
+            row = row.overflow_x_scroll();
+        }
+
+        for (index, topic) in topics.iter().enumerate() {
             let selected = topic.id == self.active_topic_id;
             let tid = topic.id.clone();
-            row = row.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("topic-{}", topic.id))))
-                    .px(px(14.0))
-                    .py(px(7.0))
-                    .rounded(px(999.0))
-                    .cursor_pointer()
-                    .bg(if selected { t.accent } else { t.bg_surface })
-                    .border_1()
-                    .border_color(if selected { t.accent } else { t.border_subtle })
-                    .text_sm()
-                    .text_color(if selected { rgb(0xFFFFFF) } else { t.text_primary })
+            let wide = tiles && (index % 3 == 0 || index + 1 == topics.len() && index % 3 == 1);
+            let button = div()
+                .id(ElementId::Name(SharedString::from(format!("topic-{tid}"))))
+                .min_w(px(0.0))
+                .px(px(14.0))
+                .py(px(9.0))
+                .rounded(px(t.card_radius))
+                .cursor_pointer()
+                .bg(match (layout, selected) {
+                    ("mosaic", _) => JiTheme::tile_color(index),
+                    (_, true) => t.accent,
+                    ("wrap", false) => t.accent_soft,
+                    _ => t.bg_surface,
+                })
+                .border_2()
+                .border_color(match (tiles, selected) {
+                    (true, true) => t.text_primary,
+                    (false, true) => t.accent,
+                    _ => t.border_subtle,
+                })
+                .text_sm()
+                .text_color(match (tiles, selected) {
+                    (true, _) => rgb(0xFFFFFF),
+                    (_, true) => t.on_accent,
+                    _ => t.text_primary,
+                })
+                .flex()
+                .items_center()
+                .gap(px(8.0));
+            let button = match layout {
+                "list" => button.rounded(px(0.0)).border_0(),
+                "carousel" => button.flex_none().w(px(154.0)).h(px(100.0))
+                    .flex_col().items_start().justify_between(),
+                "wrap" => button.rounded(px(t.control_radius)).max_w_full(),
+                "deck" => button
+                    .flex_col()
+                    .border_0()
+                    .bg(rgba(0))
+                    .text_color(if selected { t.accent_text } else { t.text_primary })
+                    .hover(move |el| el.bg(t.bg_surface.opacity(0.38))),
+                "mosaic" => button.flex_col().items_start().p(px(16.0))
+                    .when(wide, |tile| tile.col_span_full().text_xl()),
+                _ => button,
+            };
+            let size = match layout {
+                "deck" | "carousel" | "mosaic" => 28.0,
+                _ => 18.0,
+            };
+            let mut icon = self.render_topic_icon(&topic.icon, size);
+            if layout == "deck" {
+                let shine = if t.is_dark { rgba(0xffffff52) } else { rgba(0xffffffed) };
+                icon = div()
+                    .size(px(56.0))
                     .flex()
-                    .flex_row()
                     .items_center()
-                    .gap(px(6.0))
-                    .child(self.render_topic_icon(&topic.icon, 18.0))
-                    .child(topic.name.clone())
+                    .justify_center()
+                    .rounded_full()
+                    .bg(linear_gradient(
+                        150.0,
+                        linear_color_stop(shine, 0.0),
+                        linear_color_stop(t.bg_surface.opacity(0.25), 1.0),
+                    ))
+                    .border_2()
+                    .border_color(if selected { t.accent } else { shine })
+                    .shadow_sm()
+                    .child(icon)
+                    .into_any_element();
+            }
+            row = row.child(
+                button
+                    .child(icon)
+                    .child(div().min_w(px(0.0)).max_w_full().truncate().child(topic.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_topic(tid.clone(), cx);
                     })),
             );
         }
-        row
+        row.into_any_element()
     }
 
     // ==================== TAB 1: RECORD ====================
@@ -480,11 +529,26 @@ impl JiDesktopApp {
         let topic = self.current_topic().cloned();
         let entries = self.entries_for_current_topic();
 
+        let title = if t.style_id == "glass" {
+            use chrono::{Datelike, Local};
+            let today = Local::now();
+            let day = today.weekday().num_days_from_monday() as usize;
+            let weekday = ["一", "二", "三", "四", "五", "六", "日"][day];
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().text_3xl().font_weight(FontWeight::LIGHT)
+                    .child(format!("{}月{}日", today.month(), today.day())))
+                .child(div().text_sm().text_color(t.text_secondary).child(format!("星期{weekday}")))
+        } else {
+            self.page_title(t, "记录")
+        };
         let mut page = div()
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child(self.page_title(t, "记录", "随手记一笔，自动补充天气"));
+            .child(title);
 
         // Yesterday gentle backfill reminder banner
         if let Some((ref y_topic, ref y_key)) = self.yesterday_prompt {
@@ -494,7 +558,7 @@ impl JiDesktopApp {
                 div()
                     .px(px(16.0))
                     .py(px(12.0))
-                    .rounded(px(12.0))
+                    .rounded(px(t.control_radius.min(12.0)))
                     .bg(t.warm_bg)
                     .border_1()
                     .border_color(t.warm_border)
@@ -629,7 +693,7 @@ impl JiDesktopApp {
                             .id(SharedString::from(format!("sev-{level}")))
                             .px(px(12.0))
                             .py(px(6.0))
-                            .rounded(px(999.0))
+                            .rounded(px(t.control_radius))
                             .cursor_pointer()
                             .bg(bg)
                             .border_1()
@@ -710,12 +774,6 @@ impl JiDesktopApp {
                             .text_color(t.text_primary)
                             .child("还没有常用事件"),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.text_tertiary)
-                            .child("创建你关心的事件，即可一键记录并追踪规律"),
-                    )
                     .child(self.primary_btn(
                         "empty-create-first-topic",
                         "＋ 新建第一个事件",
@@ -731,22 +789,12 @@ impl JiDesktopApp {
         }
 
         // Recent entries timeline
-        let mut list_section = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(self.section_heading(t, format!("最近记录（{}）", entries.len())));
-
-        if entries.is_empty() {
-            list_section = list_section.child(
-                self.card(t).child(
-                    div()
-                        .text_sm()
-                        .text_color(t.text_tertiary)
-                        .child("暂无记录，在上方点「记一笔」即可开始。"),
-                ),
-            );
-        } else {
+        if !entries.is_empty() {
+            let mut list_section = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(self.section_heading(t, format!("最近记录（{}）", entries.len())));
             let sev_labels = topic
                 .as_ref()
                 .map(|tp| self.severity_labels_for(tp))
@@ -807,7 +855,7 @@ impl JiDesktopApp {
                     }
                     None => match item.entry.enrichment_status {
                         ji_core::EnrichmentStatus::Pending => "正在获取天气…".to_string(),
-                        _ => "无天气快照".to_string(),
+                        _ => "暂无天气".to_string(),
                     },
                 };
 
@@ -909,7 +957,7 @@ impl JiDesktopApp {
                             ))
                             .child(self.secondary_btn(
                                 format!("save-refetch-{}", item.entry.id),
-                                "保存并重采天气",
+                                "保存并更新天气",
                                 t,
                                 cx.listener(|this, _, _, cx| {
                                     this.save_edit_entry(true, cx);
@@ -982,7 +1030,7 @@ impl JiDesktopApp {
                                     .text_xs()
                                     .text_color(t.accent_text)
                                     .cursor_pointer()
-                                    .child(if is_enriching { "采集中…" } else { "重采天气" })
+                                    .child(if is_enriching { "采集中…" } else { "更新天气" })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.refetch_entry_weather(entry_id_weather.clone(), cx);
                                     })),
@@ -1011,16 +1059,19 @@ impl JiDesktopApp {
                             ),
                     );
 
-                let mut entry_card = self.card(t).py(px(14.0)).gap(px(6.0)).child(header);
+                let mut entry_card = div()
+                    .flex()
+                    .flex_col()
+                    .border_t_1()
+                    .border_color(t.border_subtle)
+                    .py(px(12.0))
+                    .gap(px(6.0))
+                    .child(header);
                 if !item.entry.tags.is_empty() {
                     let mut trow = div().flex().flex_row().flex_wrap().gap(px(6.0));
                     for tg in &item.entry.tags {
                         trow = trow.child(
                             div()
-                                .px(px(8.0))
-                                .py(px(2.0))
-                                .rounded(px(999.0))
-                                .bg(t.bg_subtle)
                                 .text_xs()
                                 .text_color(t.text_secondary)
                                 .child(tg.clone()),
@@ -1044,9 +1095,10 @@ impl JiDesktopApp {
                 );
                 list_section = list_section.child(entry_card);
             }
+            page = page.child(list_section);
         }
 
-        page.child(list_section).into_any_element()
+        page.into_any_element()
     }
 
     // ==================== TAB 2: REVIEW ====================
@@ -1533,7 +1585,7 @@ impl JiDesktopApp {
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child(self.page_title(t, "回顾", "按月、季度与年度查看节律"))
+            .child(self.page_title(t, "回顾"))
             .child(self.render_topic_bar(t, cx))
             .child(period_bar)
             .child(body)
@@ -1590,7 +1642,7 @@ impl JiDesktopApp {
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child(self.page_title(t, "洞察", "环境关联统计与 AI 规律总结"))
+            .child(self.page_title(t, "洞察"))
             .child(self.render_topic_bar(t, cx));
 
         // Sample size notice
@@ -1599,7 +1651,7 @@ impl JiDesktopApp {
                 div()
                     .px(px(16.0))
                     .py(px(12.0))
-                    .rounded(px(12.0))
+                    .rounded(px(t.control_radius.min(12.0)))
                     .bg(t.warm_bg)
                     .border_1()
                     .border_color(t.warm_border)
@@ -1696,7 +1748,7 @@ impl JiDesktopApp {
                 .unwrap_or_else(|| "上期无记录".into());
             let mut cmp_box = div()
                 .p(px(12.0))
-                .rounded(px(12.0))
+                .rounded(px(t.control_radius.min(12.0)))
                 .bg(t.bg_subtle)
                 .flex()
                 .flex_col()
@@ -1835,7 +1887,7 @@ impl JiDesktopApp {
         if self.is_ai_loading {
             let mut stream_box = div()
                 .p(px(14.0))
-                .rounded(px(12.0))
+                .rounded(px(t.control_radius.min(12.0)))
                 .bg(t.bg_subtle)
                 .flex()
                 .flex_col()
@@ -1878,7 +1930,7 @@ impl JiDesktopApp {
             let latest_clone = latest.clone();
             let mut report_box = div()
                 .p(px(14.0))
-                .rounded(px(12.0))
+                .rounded(px(t.control_radius.min(12.0)))
                 .bg(t.bg_subtle)
                 .flex()
                 .flex_col()
@@ -2001,7 +2053,7 @@ impl JiDesktopApp {
                             div()
                                 .px(px(10.0))
                                 .py(px(4.0))
-                                .rounded(px(999.0))
+                                .rounded(px(t.control_radius))
                                 .bg(if r.highlight { t.warm_bg } else { t.bg_subtle })
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -2053,7 +2105,7 @@ impl JiDesktopApp {
                     div()
                         .px(px(10.0))
                         .py(px(4.0))
-                        .rounded(px(999.0))
+                        .rounded(px(t.control_radius))
                         .bg(t.accent_soft)
                         .text_xs()
                         .text_color(t.accent_text)
@@ -2195,11 +2247,7 @@ impl JiDesktopApp {
             (
                 SettingsSubPage::Appearance,
                 "外观",
-                if t.is_dark {
-                    "墨灰深色".into()
-                } else {
-                    "纸白浅色".into()
-                },
+                format!("{} · {}", t.style_label, if t.is_dark { "深色" } else { "浅色" }),
             ),
         ];
 
@@ -2245,7 +2293,7 @@ impl JiDesktopApp {
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child(self.page_title(t, "设置", "按需进入子项调整"))
+            .child(self.page_title(t, "设置"))
             .child(list)
             .into_any_element()
     }
@@ -3258,6 +3306,29 @@ impl JiDesktopApp {
     }
 
     fn render_settings_appearance(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut choices = div().flex().flex_wrap().gap(px(10.0));
+        for preview in JiTheme::presets(t.is_dark) {
+            let id = preview.style_id;
+            let selected = t.style_id == id;
+            choices = choices.child(
+                div()
+                    .id(SharedString::from(format!("style-{id}")))
+                    .w(px(152.0))
+                    .p(px(16.0))
+                    .rounded(px(preview.card_radius))
+                    .cursor_pointer()
+                    .bg(preview.bg_surface)
+                    .border_2()
+                    .border_color(if selected { t.accent } else { preview.border_subtle })
+                    .text_color(preview.accent_text)
+                    .child(format!("{}{}", preview.style_label, if selected { " ✓" } else { "" }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_interface_style(id, cx);
+                        window.set_background_appearance(this.theme.window_appearance());
+                    })),
+            );
+        }
+
         div()
             .flex()
             .flex_col()
@@ -3266,85 +3337,36 @@ impl JiDesktopApp {
             .child(
                 div()
                     .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .id("theme-light-card")
-                            .flex_1()
-                            .p(px(18.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .bg(rgb(0xF7F5F0))
-                            .border_2()
-                            .border_color(if !t.is_dark {
-                                t.accent
-                            } else {
-                                t.border_subtle
-                            })
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0x1E1D1A))
-                                    .child("纸白浅色"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0x68645B))
-                                    .mt(px(4.0))
-                                    .child("温暖素净，适合日间阅读"),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_theme_dark(false, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("theme-dark-card")
-                            .flex_1()
-                            .p(px(18.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .bg(rgb(0x141412))
-                            .border_2()
-                            .border_color(if t.is_dark {
-                                t.accent
-                            } else {
-                                t.border_subtle
-                            })
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xEFECE4))
-                                    .child("墨灰深色"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xA6A196))
-                                    .mt(px(4.0))
-                                    .child("低眩光，适合夜间记录"),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_theme_dark(true, cx);
-                            })),
-                    ),
+                    .gap(px(8.0))
+                    .child(self.pill_btn(
+                        "theme-light-card",
+                        "浅色",
+                        !t.is_dark,
+                        t,
+                        cx.listener(|this, _, _, cx| this.set_theme_dark(false, cx)),
+                    ))
+                    .child(self.pill_btn(
+                        "theme-dark-card",
+                        "深色",
+                        t.is_dark,
+                        t,
+                        cx.listener(|this, _, _, cx| this.set_theme_dark(true, cx)),
+                    )),
             )
+            .child(self.section_heading(t, "界面风格"))
+            .child(choices)
             .into_any_element()
     }
 
     // ==================== SMALL UI HELPERS ====================
 
-    fn page_title(&self, t: JiTheme, title: &'static str, subtitle: &'static str) -> Div {
+    fn page_title(&self, t: JiTheme, title: &'static str) -> Div {
         div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(div().text_2xl().font_weight(FontWeight::BOLD).child(title))
-            .child(div().text_xs().text_color(t.text_tertiary).child(subtitle))
+            .text_2xl()
+            .font_weight(FontWeight::BOLD)
+            .when(t.style_id == "metro", |el| el.text_3xl().font_weight(FontWeight::LIGHT))
+            .when(t.style_id == "material1", |el| el.p(px(14.0)).bg(t.accent).text_color(t.on_accent))
+            .child(title)
     }
 
     fn section_heading(&self, t: JiTheme, text: impl Into<SharedString>) -> Div {
@@ -3367,11 +3389,12 @@ impl JiDesktopApp {
             .w_full()
             .px(px(20.0))
             .py(px(18.0))
-            .rounded(px(18.0))
+            .rounded(px(t.card_radius))
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
-            .shadow_xs()
+            .when(t.style_id == "material1", |el| el.shadow_md())
+            .when(t.style_id == "glass", |el| el.shadow_sm())
             .flex()
             .flex_col()
     }
@@ -3386,11 +3409,12 @@ impl JiDesktopApp {
         div()
             .flex_1()
             .p(px(16.0))
-            .rounded(px(16.0))
+            .rounded(px(t.card_radius))
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
-            .shadow_xs()
+            .when(t.style_id == "material1", |el| el.shadow_md())
+            .when(t.style_id == "glass", |el| el.shadow_sm())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -3422,7 +3446,7 @@ impl JiDesktopApp {
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
             .py(px(6.0))
-            .rounded(px(999.0))
+            .rounded(px(t.control_radius))
             .cursor_pointer()
             .bg(if active { t.accent_soft } else { t.bg_surface })
             .border_1()
@@ -3451,13 +3475,13 @@ impl JiDesktopApp {
             .id(ElementId::Name(id.into()))
             .px(px(18.0))
             .py(px(9.0))
-            .rounded(px(999.0))
+            .rounded(px(t.control_radius))
             .cursor_pointer()
             .bg(t.accent)
             .hover(|s| s.opacity(0.92))
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(0xFFFFFF))
+            .text_color(t.on_accent)
             .child(label.into())
             .on_click(on_click)
     }
@@ -3473,7 +3497,7 @@ impl JiDesktopApp {
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
             .py(px(7.0))
-            .rounded(px(999.0))
+            .rounded(px(t.control_radius))
             .cursor_pointer()
             .bg(t.bg_surface)
             .border_1()
@@ -3496,7 +3520,7 @@ impl JiDesktopApp {
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
             .py(px(7.0))
-            .rounded(px(999.0))
+            .rounded(px(t.control_radius))
             .cursor_pointer()
             .bg(t.warm_bg)
             .border_1()
