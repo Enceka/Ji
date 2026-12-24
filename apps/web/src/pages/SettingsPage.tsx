@@ -48,6 +48,8 @@ export function SettingsPage() {
     webdavConfig,
     lastSyncAt,
     syncing,
+    savedPeerUrl,
+    peerSyncing,
     createTopic,
     updateTopic,
     deleteTopic,
@@ -65,6 +67,8 @@ export function SettingsPage() {
     saveWebDavConfig,
     testWebDavConnection,
     syncNow,
+    testPeerConnection,
+    syncWithPeer,
     exportBackupEnvelope,
     importBackupJson,
     exportCsvText,
@@ -96,6 +100,9 @@ export function SettingsPage() {
   const [davUser, setDavUser] = useState(webdavConfig.username);
   const [davPass, setDavPass] = useState(webdavConfig.password);
   const [davPhrase, setDavPhrase] = useState(webdavConfig.passphrase ?? '');
+  const [peerUrl, setPeerUrl] = useState(savedPeerUrl);
+  const [peerCode, setPeerCode] = useState('');
+  const [peerPhrase, setPeerPhrase] = useState('');
 
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -125,6 +132,10 @@ export function SettingsPage() {
     setDavPass(webdavConfig.password);
     setDavPhrase(webdavConfig.passphrase ?? '');
   }, [webdavConfig]);
+
+  useEffect(() => {
+    if (savedPeerUrl) setPeerUrl(savedPeerUrl);
+  }, [savedPeerUrl]);
 
   const reminderIndex = !reminderRule?.enabled
     ? 2
@@ -724,6 +735,78 @@ export function SettingsPage() {
                   </div>
                   <button className="btn-ghost" onClick={handleExportCsv}>
                     导出 CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <strong style={{ display: 'block', marginBottom: 4, fontSize: 14 }}>局域网点对点同步</strong>
+                <div className="setting-desc" style={{ marginBottom: 10 }}>
+                  连接同一局域网内已开启服务的电脑或手机端，一次请求完成双向合并（浏览器仅支持作为客户端连接）。
+                </div>
+                <div className="field">
+                  <label>对方设备地址</label>
+                  <input
+                    className="input"
+                    value={peerUrl}
+                    onChange={(e) => setPeerUrl(e.target.value)}
+                    placeholder="http://192.168.1.8:17820"
+                  />
+                </div>
+                <div className="two-col">
+                  <div className="field">
+                    <label>对方 6 位配对码</label>
+                    <input
+                      className="input"
+                      value={peerCode}
+                      onChange={(e) => setPeerCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="6 位数字"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>加密口令（选填）</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={peerPhrase}
+                      onChange={(e) => setPeerPhrase(e.target.value)}
+                      placeholder="与对方保持一致"
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-ghost"
+                    disabled={busy || peerSyncing}
+                    onClick={async () => {
+                      setBusy(true);
+                      setNotice(null);
+                      try {
+                        await testPeerConnection(peerUrl, peerCode);
+                        setNotice('局域网设备连接正常，配对码有效');
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '连接失败');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    测试连接
+                  </button>
+                  <button
+                    className="btn-primary"
+                    disabled={busy || peerSyncing}
+                    onClick={async () => {
+                      setNotice(null);
+                      try {
+                        const res = await syncWithPeer(peerUrl, peerCode, peerPhrase);
+                        setNotice(`双向同步完成：合入 ${res.entriesMerged} 条记录、${res.topicsMerged} 个事件`);
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '同步失败');
+                      }
+                    }}
+                  >
+                    {peerSyncing ? '同步中…' : '立即双向同步'}
                   </button>
                 </div>
               </div>

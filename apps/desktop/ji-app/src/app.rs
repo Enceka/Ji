@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,14 +13,15 @@ use gpui::{
     PathPromptOptions, Window, actions,
 };
 use ji_core::{
-    AiAnalysisClient, AiClientConfig, AnalysisReport, ComparisonMode, DEFAULT_SYSTEM_PROMPT,
-    DailyWeatherBaseline, EnrichmentStatus, EntryWithContext, EventEntry, EventTopic,
-    GeocodingConfig, GeocodingProvider, PresetCity, QWeatherConfig, ReminderRule,
-    ReminderStrategy, ReportPeriodType, SqliteStore, SyncEnvelope, WeatherService, WebDavConfig,
-    WebDavSyncClient, analyze_cross_topic_links, build_analysis_digest_json,
-    build_comparison_digest, decrypt_envelope, default_severity_labels, export_entries_to_csv,
-    format_local_date_key, generate_uuidv7, is_encrypted_payload, now_ms, parse_local_date_key,
-    resolve_severity_labels, slice_entries_for_period,
+    AiAnalysisClient, AiClientConfig, AnalysisReport, ComparisonMode, DEFAULT_PEER_SYNC_PORT,
+    DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline, EnrichmentStatus, EntryWithContext, EventEntry,
+    EventTopic, GeocodingConfig, GeocodingProvider, PeerSyncClient, PeerSyncServerHandle,
+    PresetCity, QWeatherConfig, ReminderRule, ReminderStrategy, ReportPeriodType, SqliteStore,
+    SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient, analyze_cross_topic_links,
+    build_analysis_digest_json, build_comparison_digest, decrypt_envelope, default_severity_labels,
+    export_entries_to_csv, format_local_date_key, generate_pair_code, generate_uuidv7,
+    is_encrypted_payload, now_ms, parse_local_date_key, resolve_severity_labels,
+    slice_entries_for_period,
 };
 
 use crate::text_input::TextInput;
@@ -237,6 +239,12 @@ pub struct JiDesktopApp {
     pub webdav_pass_input: Entity<TextInput>,
     pub webdav_e2ee_input: Entity<TextInput>,
     pub is_syncing: bool,
+    pub peer_url_input: Entity<TextInput>,
+    pub peer_code_input: Entity<TextInput>,
+    pub peer_passphrase_input: Entity<TextInput>,
+    pub peer_server: Option<PeerSyncServerHandle>,
+    pub peer_merge_counter: Arc<AtomicUsize>,
+    pub is_peer_syncing: bool,
 
     // Settings: Data import
     pub import_path_input: Entity<TextInput>,
@@ -422,6 +430,25 @@ impl JiDesktopApp {
             true,
             false,
         );
+        let saved_peer_url = SqliteStore::open(&db_path)
+            .ok()
+            .and_then(|s| s.get_meta("peer_sync_url").ok().flatten())
+            .unwrap_or_default();
+        let peer_url_input = make_input(
+            cx,
+            "例如 http://192.168.1.8:17820",
+            &saved_peer_url,
+            false,
+            false,
+        );
+        let peer_code_input = make_input(cx, "对方屏幕上的 6 位配对码", "", false, false);
+        let peer_passphrase_input = make_input(
+            cx,
+            "加密口令（选填，两端保持一致）",
+            "",
+            true,
+            false,
+        );
         let import_path_input = make_input(
             cx,
             "输入备份 JSON 文件的完整路径",
@@ -506,6 +533,12 @@ impl JiDesktopApp {
             webdav_pass_input,
             webdav_e2ee_input,
             is_syncing: false,
+            peer_url_input,
+            peer_code_input,
+            peer_passphrase_input,
+            peer_server: None,
+            peer_merge_counter: Arc::new(AtomicUsize::new(0)),
+            is_peer_syncing: false,
             import_path_input,
             status_message: None,
         };
@@ -730,6 +763,9 @@ impl JiDesktopApp {
             &self.webdav_user_input,
             &self.webdav_pass_input,
             &self.webdav_e2ee_input,
+            &self.peer_url_input,
+            &self.peer_code_input,
+            &self.peer_passphrase_input,
             &self.import_path_input,
         ];
         for input in all_inputs {
@@ -1884,6 +1920,136 @@ impl JiDesktopApp {
         }
     }
     pub fn on_quit(&mut self, _: &QuitApp, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(srv) = self.peer_server.take() {
+            srv.stop();
+        }
         cx.quit();
+    }
+
+    // --- Settings: LAN Peer-to-Peer Sync ---
+
+    pub fn toggle_peer_server(&mut self, cx: &mut Context<Self>) {
+        if let Some(srv) = self.peer_server.take() {
+            srv.stop();
+            self.set_status("已停止本机局域网同步服务", false, cx);
+            return;
+        }
+        let code = generate_pair_code();
+        let passphrase = self.peer_passphrase_input.read(cx).value().trim().to_string();
+        let counter = self.peer_merge_counter.clone();
+        let prev_count = counter.load(Ordering::Relaxed);
+        let cb: Arc<dyn Fn(ji_core::MergeResult) + Send + Sync> = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        match PeerSyncServerHandle::start(
+            self.db_path.clone(),
+            DEFAULT_PEER_SYNC_PORT,
+            code,
+            passphrase,
+            Some(cb),
+        ) {
+            Ok(handle) => {
+                let msg = format!("本机服务已开启：{}（配对码 {}）", handle.lan_url, handle.pair_code);
+                self.peer_server = Some(handle);
+                self.set_status(msg, false, cx);
+
+                let watch_counter = self.peer_merge_counter.clone();
+                cx.spawn(async move |this, cx| {
+                    let mut last_seen = prev_count;
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(400)).await;
+                        let cur = watch_counter.load(Ordering::Relaxed);
+                        let keep_going = this
+                            .update(cx, |view, cx| {
+                                if view.peer_server.is_none() {
+                                    return false;
+                                }
+                                if cur != last_seen {
+                                    last_seen = cur;
+                                    view.reload_from_db();
+                                    view.set_status("已接收并合并来自局域网设备的同步数据", false, cx);
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(e) => self.set_status(e.to_string(), true, cx),
+        }
+    }
+
+    pub fn refresh_peer_server_code(&mut self, cx: &mut Context<Self>) {
+        if self.peer_server.is_some() {
+            if let Some(srv) = self.peer_server.take() {
+                srv.stop();
+            }
+            self.toggle_peer_server(cx);
+        }
+    }
+
+    pub fn test_peer_connection(&mut self, cx: &mut Context<Self>) {
+        let url = self.peer_url_input.read(cx).value().trim().to_string();
+        let code = self.peer_code_input.read(cx).value().trim().to_string();
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let _ = store.set_meta("peer_sync_url", &url, None);
+        }
+        self.set_status("正在检测对方设备连接…", false, cx);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { PeerSyncClient::ping(&url, &code).map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(()) => view.set_status("局域网设备连接正常，配对码有效", false, cx),
+                Err(e) => view.set_status(e, true, cx),
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_peer_sync(&mut self, cx: &mut Context<Self>) {
+        if self.is_peer_syncing {
+            return;
+        }
+        let url = self.peer_url_input.read(cx).value().trim().to_string();
+        let code = self.peer_code_input.read(cx).value().trim().to_string();
+        let pass = self.peer_passphrase_input.read(cx).value().trim().to_string();
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let _ = store.set_meta("peer_sync_url", &url, None);
+        }
+        let db_path = self.db_path.clone();
+        self.is_peer_syncing = true;
+        self.set_status("正在与局域网设备双向同步…", false, cx);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let store = SqliteStore::open(&db_path).map_err(|e| e.to_string())?;
+                    PeerSyncClient::sync_with_peer(&store, &url, &code, &pass)
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.is_peer_syncing = false;
+                view.reload_from_db();
+                match res {
+                    Ok(m) => view.set_status(
+                        format!(
+                            "双向同步完成：合入 {} 条记录、{} 个事件",
+                            m.entries_merged, m.topics_merged
+                        ),
+                        false,
+                        cx,
+                    ),
+                    Err(e) => view.set_status(e, true, cx),
+                }
+            });
+        })
+        .detach();
     }
 }

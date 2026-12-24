@@ -52,6 +52,11 @@ class JiAppController(context: Context) {
     var enrichingIds by mutableStateOf<Set<String>>(emptySet())
     var baselineSyncing by mutableStateOf(false)
     var syncing by mutableStateOf(false)
+    var peerServerUrl by mutableStateOf<String?>(null)
+    var peerServerCode by mutableStateOf<String?>(null)
+    var peerSyncing by mutableStateOf(false)
+    var savedPeerUrl by mutableStateOf("")
+    private var peerServer: PeerSyncServer? = null
 
     init {
         store.ensureDefaultTopics()
@@ -142,6 +147,7 @@ class JiAppController(context: Context) {
             password = prefs.getString("webdav_password", "") ?: "",
             passphrase = prefs.getString("webdav_passphrase", "") ?: "",
         )
+        savedPeerUrl = store.getMeta("peer_sync_url") ?: ""
     }
 
     fun recordEvent(
@@ -485,6 +491,78 @@ class JiAppController(context: Context) {
                 }.getOrElse { it.message ?: "同步失败" }
             }
             syncing = false
+            reload()
+            onDone(msg)
+        }
+    }
+
+    fun startPeerServer(passphrase: String = "", onDone: (String) -> Unit) {
+        stopPeerServer()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    PeerSyncServer(
+                        preferredPort = PeerSyncDefaults.DEFAULT_PORT,
+                        pairCode = PeerSyncDefaults.generatePairCode(),
+                        passphrase = passphrase,
+                        exportEnvelope = { store.exportSyncEnvelope() },
+                        mergeEnvelope = { store.mergeSyncEnvelope(it) },
+                        onMerged = { scope.launch { reload() } },
+                    )
+                }
+            }
+            result.onSuccess { srv ->
+                peerServer = srv
+                peerServerUrl = srv.lanUrl
+                peerServerCode = srv.pairCode
+                onDone("已开启本机局域网同步服务")
+            }.onFailure { err ->
+                onDone(err.message ?: "启动局域网服务失败")
+            }
+        }
+    }
+
+    fun stopPeerServer() {
+        peerServer?.stop()
+        peerServer = null
+        peerServerUrl = null
+        peerServerCode = null
+    }
+
+    fun testPeerConnection(url: String, pairCode: String, onDone: (String) -> Unit) {
+        val cleaned = url.trim()
+        store.setMeta("peer_sync_url", cleaned)
+        savedPeerUrl = cleaned
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    PeerSyncClient.ping(cleaned, pairCode)
+                    "局域网设备连接正常，配对码有效"
+                }.getOrElse { it.message ?: "连接失败" }
+            }
+            onDone(msg)
+        }
+    }
+
+    fun syncWithPeer(url: String, pairCode: String, passphrase: String, onDone: (String) -> Unit) {
+        val cleaned = url.trim()
+        store.setMeta("peer_sync_url", cleaned)
+        savedPeerUrl = cleaned
+        peerSyncing = true
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val res = PeerSyncClient.syncWithPeer(
+                        baseUrl = cleaned,
+                        pairCode = pairCode,
+                        passphrase = passphrase,
+                        exportEnvelope = { store.exportSyncEnvelope() },
+                        mergeEnvelope = { store.mergeSyncEnvelope(it) },
+                    )
+                    "双向同步完成：合入 ${res.entriesMerged} 条记录、${res.topicsMerged} 个事件"
+                }.getOrElse { it.message ?: "同步失败" }
+            }
+            peerSyncing = false
             reload()
             onDone(msg)
         }

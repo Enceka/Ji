@@ -2706,14 +2706,128 @@ impl JiDesktopApp {
     }
 
     fn render_settings_sync(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mut peer_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "局域网点对点同步（互为服务端与客户端）"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("同一局域网（或内网）下任意两台设备直连，一次请求双向无损合并。"),
+            );
+
+        if let Some(ref srv) = self.peer_server {
+            peer_card = peer_card.child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(10.0))
+                    .bg(t.accent_soft)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.accent_text)
+                            .child("本机服务运行中（另一台设备填入以下信息即可同步）"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(t.text_primary)
+                            .child(format!("连接地址：{}", srv.lan_url)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_primary)
+                            .child(format!("配对码：{}", srv.pair_code)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .pt(px(4.0))
+                            .child(self.secondary_btn(
+                                "peer-refresh-code",
+                                "刷新配对码",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh_peer_server_code(cx);
+                                }),
+                            ))
+                            .child(self.secondary_btn(
+                                "peer-stop-server",
+                                "停止服务",
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.toggle_peer_server(cx);
+                                }),
+                            )),
+                    ),
+            );
+        } else {
+            peer_card = peer_card.child(
+                div().child(self.secondary_btn(
+                    "peer-start-server",
+                    "开启本机服务（等待其他设备连接）",
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_peer_server(cx);
+                    }),
+                )),
+            );
+        }
+
+        peer_card = peer_card
+            .child(self.field_label(t, "连接对方设备地址"))
+            .child(self.peer_url_input.clone())
+            .child(self.field_label(t, "对方 6 位配对码"))
+            .child(self.peer_code_input.clone())
+            .child(self.field_label(t, "加密口令（选填，两端开启服务与连接时保持一致）"))
+            .child(self.peer_passphrase_input.clone())
+            .child(
+                div()
+                    .pt(px(4.0))
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(self.primary_btn(
+                        "peer-sync-now",
+                        if self.is_peer_syncing {
+                            "同步中…"
+                        } else {
+                            "立即双向同步"
+                        },
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.run_peer_sync(cx);
+                        }),
+                    ))
+                    .child(self.secondary_btn(
+                        "peer-test-conn",
+                        "测试连接",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.test_peer_connection(cx);
+                        }),
+                    )),
+            );
+
         div()
             .flex()
             .flex_col()
             .gap(px(16.0))
             .child(self.settings_sub_header(t, "多端同步", cx))
+            .child(peer_card)
             .child(
                 self.card(t)
                     .gap(px(10.0))
+                    .child(self.section_heading(t, "WebDAV 云同步"))
                     .child(self.field_label(t, "同步文件地址"))
                     .child(self.webdav_url_input.clone())
                     .child(self.field_label(t, "账号"))

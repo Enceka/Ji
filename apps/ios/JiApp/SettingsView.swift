@@ -506,6 +506,9 @@ private struct SyncSettingsView: View {
     @State private var davUser = ""
     @State private var davPass = ""
     @State private var davPhrase = ""
+    @State private var peerUrl = ""
+    @State private var peerCode = ""
+    @State private var peerPhrase = ""
     @State private var busy = false
     @State private var importingJson = false
     @State private var notice: String? = nil
@@ -533,6 +536,86 @@ private struct SyncSettingsView: View {
                 Text("导入会与本地记录合并，不会覆盖未改动的记录。")
                     .font(.caption2)
                     .foregroundStyle(JiTheme.textTertiary)
+            }
+
+            Section("局域网点对点同步") {
+                Text("同一局域网内两台设备直接互传，任意端均可作为服务端或客户端。")
+                    .font(.caption)
+                    .foregroundStyle(JiTheme.textTertiary)
+
+                if let url = state.peerServerUrl, let code = state.peerServerCode {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("本机服务运行中（请保持此页打开）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(JiTheme.accentText)
+                        Text("连接地址：\(url)")
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                        Text("6 位配对码：\(code)")
+                            .font(.subheadline.weight(.bold))
+                            .textSelection(.enabled)
+                    }
+                    HStack {
+                        Button("刷新配对码") {
+                            do {
+                                try state.startPeerServer(passphrase: peerPhrase)
+                                notice = "已刷新配对码"
+                            } catch {
+                                notice = error.localizedDescription
+                            }
+                        }
+                        Spacer()
+                        Button("停止服务", role: .destructive) {
+                            state.stopPeerServer()
+                            notice = "已停止本机局域网服务"
+                        }
+                    }
+                } else {
+                    Button("开启本机服务（等待其他设备连接）") {
+                        do {
+                            try state.startPeerServer(passphrase: peerPhrase)
+                            notice = "已开启本机局域网同步服务"
+                        } catch {
+                            notice = error.localizedDescription
+                        }
+                    }
+                }
+
+                TextField("对方设备地址（如 http://192.168.1.8:17820）", text: $peerUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("对方 6 位配对码", text: $peerCode)
+                    .keyboardType(.numberPad)
+                SecureField("加密口令（选填，两端保持一致）", text: $peerPhrase)
+
+                HStack {
+                    Button("测试连接") {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do {
+                                try await state.testPeerConnection(url: peerUrl, pairCode: peerCode)
+                                notice = "局域网设备连接正常，配对码有效"
+                            } catch {
+                                notice = error.localizedDescription
+                            }
+                        }
+                    }
+                    .disabled(busy || state.peerSyncing)
+                    Spacer()
+                    Button(state.peerSyncing ? "同步中…" : "立即双向同步") {
+                        Task {
+                            do {
+                                let merged = try await state.syncWithPeer(url: peerUrl, pairCode: peerCode, passphrase: peerPhrase)
+                                notice = "双向同步完成：合入 \(merged.entriesMerged) 条记录、\(merged.topicsMerged) 个事件"
+                            } catch {
+                                notice = error.localizedDescription
+                            }
+                        }
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(busy || state.peerSyncing)
+                }
             }
 
             Section("WebDAV 云同步") {
@@ -585,6 +668,10 @@ private struct SyncSettingsView: View {
             davUser = state.webdavConfig.username
             davPass = state.webdavConfig.password
             davPhrase = state.webdavConfig.passphrase
+            peerUrl = state.savedPeerUrl
+        }
+        .onDisappear {
+            state.stopPeerServer()
         }
         .fileImporter(
             isPresented: $importingJson,

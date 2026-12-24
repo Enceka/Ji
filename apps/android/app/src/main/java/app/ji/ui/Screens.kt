@@ -1293,6 +1293,15 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var davUser by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.username) }
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
     var davPhrase by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.passphrase) }
+    var peerUrl by remember(controller.savedPeerUrl) { mutableStateOf(controller.savedPeerUrl) }
+    var peerCode by remember { mutableStateOf("") }
+    var peerPhrase by remember { mutableStateOf("") }
+
+    DisposableEffect(subPage) {
+        onDispose {
+            if (subPage == "sync") controller.stopPeerServer()
+        }
+    }
 
     var geoProvider by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.provider) }
     var geoCustomUrl by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.customUrl) }
@@ -1802,6 +1811,77 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                             }) { Text("导入 JSON 备份") }
                             Spacer(Modifier.height(6.dp))
                             Text("导入会与本地记录合并，不会覆盖未改动的记录。", fontSize = 11.sp, color = palette.textTertiary)
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("局域网点对点同步", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text("同一局域网内两台设备直连，任意端均可作为服务端或客户端。", fontSize = 11.sp, color = palette.textTertiary)
+                            Spacer(Modifier.height(8.dp))
+                            val srvUrl = controller.peerServerUrl
+                            val srvCode = controller.peerServerCode
+                            if (srvUrl != null && srvCode != null) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.accentSoft).padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("本机服务运行中（请保持此页打开）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accentText)
+                                    Text("连接地址：$srvUrl", fontSize = 13.sp, color = palette.textPrimary)
+                                    Text("6 位配对码：$srvCode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { controller.startPeerServer(peerPhrase) { notice = it } }) { Text("刷新配对码", fontSize = 12.sp) }
+                                        OutlinedButton(
+                                            onClick = { controller.stopPeerServer(); notice = "已停止本机局域网服务" },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger),
+                                        ) { Text("停止服务", fontSize = 12.sp) }
+                                    }
+                                }
+                            } else {
+                                OutlinedButton(onClick = { controller.startPeerServer(peerPhrase) { notice = it } }) {
+                                    Text("开启本机服务（等待其他设备连接）", fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = peerUrl,
+                                onValueChange = { peerUrl = it },
+                                label = { Text("对方设备地址") },
+                                placeholder = { Text("http://192.168.1.8:17820", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = peerCode,
+                                onValueChange = { peerCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("对方 6 位配对码") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = peerPhrase,
+                                onValueChange = { peerPhrase = it },
+                                label = { Text("加密口令（选填，两端保持一致）") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    enabled = !controller.peerSyncing,
+                                    onClick = { controller.testPeerConnection(peerUrl, peerCode) { notice = it } },
+                                ) { Text("测试连接") }
+                                Button(
+                                    enabled = !controller.peerSyncing,
+                                    onClick = { controller.syncWithPeer(peerUrl, peerCode, peerPhrase) { notice = it } },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                ) { Text(if (controller.peerSyncing) "同步中…" else "立即双向同步") }
+                            }
                         }
                     }
 

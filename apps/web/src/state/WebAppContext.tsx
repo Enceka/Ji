@@ -58,6 +58,7 @@ import {
   type UpdateTopicInput,
 } from '@/domain/recording/recordingService';
 import { ReminderService } from '@/domain/reminders/reminderService';
+import { PeerSyncClient } from '@/domain/sync/peerSyncClient';
 import { SyncEngine, type SyncRunSummary } from '@/domain/sync/syncEngine';
 import { WebDavSyncAdapter, type WebDavConfig } from '@/domain/sync/webdavAdapter';
 import {
@@ -145,6 +146,8 @@ interface WebAppContextValue {
   webdavConfig: WebDavConfig;
   lastSyncAt: number | null;
   syncing: boolean;
+  savedPeerUrl: string;
+  peerSyncing: boolean;
   enrichingEntryIds: Record<string, boolean>;
   recordEvent: (input: RecordEventInput & { overrideCityKey?: string | null; overrideCity?: PresetCity | null }) => Promise<void>;
   updateEntry: (
@@ -176,6 +179,8 @@ interface WebAppContextValue {
   saveWebDavConfig: (next: WebDavConfig) => Promise<void>;
   testWebDavConnection: (override?: WebDavConfig) => Promise<void>;
   syncNow: (override?: WebDavConfig) => Promise<SyncRunSummary>;
+  testPeerConnection: (url: string, pairCode: string) => Promise<void>;
+  syncWithPeer: (url: string, pairCode: string, passphrase?: string) => Promise<MergeResult>;
   syncWeatherBaseline: (daysBack?: number) => Promise<{ fetchedDays: number; totalCachedDays: number }>;
   generateAiReport: (params: {
     topicId: string;
@@ -226,6 +231,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [webdavConfig, setWebdavConfigState] = useState<WebDavConfig>(DEFAULT_WEBDAV_CONFIG);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [savedPeerUrl, setSavedPeerUrl] = useState('');
+  const [peerSyncing, setPeerSyncing] = useState(false);
   const [enrichingEntryIds, setEnrichingEntryIds] = useState<Record<string, boolean>>({});
 
   const loadSnapshot = useCallback(async () => {
@@ -373,6 +380,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     });
     const parsedSyncAt = savedLastSyncAt ? Number(savedLastSyncAt) : null;
     setLastSyncAt(parsedSyncAt && Number.isFinite(parsedSyncAt) ? parsedSyncAt : null);
+    setSavedPeerUrl((await store.getMeta('peer_sync_url')) ?? '');
   }, []);
 
   const triggerEnrichmentAsync = useCallback(
@@ -729,6 +737,37 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     [webdavConfig, loadSnapshot]
   );
 
+  const testPeerConnection = useCallback(async (url: string, pairCode: string) => {
+    const store = storeRef.current;
+    const cleaned = url.trim();
+    if (store) await store.setMeta('peer_sync_url', cleaned);
+    setSavedPeerUrl(cleaned);
+    await new PeerSyncClient().ping(cleaned, pairCode);
+  }, []);
+
+  const syncWithPeer = useCallback(
+    async (url: string, pairCode: string, passphrase?: string) => {
+      const store = storeRef.current;
+      if (!store) throw new Error('存储尚未就绪');
+      const cleaned = url.trim();
+      await store.setMeta('peer_sync_url', cleaned);
+      setSavedPeerUrl(cleaned);
+      setPeerSyncing(true);
+      try {
+        const res = await new PeerSyncClient().syncWithPeer(store, {
+          baseUrl: cleaned,
+          pairCode,
+          passphrase,
+        });
+        await loadSnapshot();
+        return res;
+      } finally {
+        setPeerSyncing(false);
+      }
+    },
+    [loadSnapshot]
+  );
+
   const syncWeatherBaseline = useCallback(
     async (daysBack = 180) => {
       const store = storeRef.current;
@@ -821,6 +860,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         webdavConfig,
         lastSyncAt,
         syncing,
+        savedPeerUrl,
+        peerSyncing,
         enrichingEntryIds,
         recordEvent,
         updateEntry,
@@ -845,6 +886,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         saveWebDavConfig,
         testWebDavConnection,
         syncNow,
+        testPeerConnection,
+        syncWithPeer,
         syncWeatherBaseline,
         generateAiReport,
         exportBackupEnvelope,

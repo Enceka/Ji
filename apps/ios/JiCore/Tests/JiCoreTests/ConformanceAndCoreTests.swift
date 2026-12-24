@@ -242,4 +242,59 @@ final class ConformanceAndCoreTests: XCTestCase {
         XCTAssertTrue(csv.contains("午后咖啡"))
         XCTAssertTrue(csv.contains("偏头痛"))
     }
+
+    func testPeerSyncBidirectionalE2EEAndAuth() async throws {
+        let storeA = try SQLiteStore(path: ":memory:")
+        let storeB = try SQLiteStore(path: ":memory:")
+        try storeA.ensureDefaultTopics()
+        try storeB.ensureDefaultTopics()
+
+        let topicA = try XCTUnwrap(try storeA.listTopics().first)
+        try storeA.upsertEntry(EventEntry(
+            id: UUIDv7.generate(nowMs: 1_760_000_000_000),
+            topicId: topicA.id,
+            occurredAt: 1_760_000_000_000,
+            recordedAt: 1_760_000_000_000,
+            isBackfill: false,
+            severity: 3,
+            tags: ["A标签"],
+            note: "来自iOS-A",
+            updatedAt: 1_760_000_000_000,
+            deviceId: "ios-a"
+        ))
+
+        let topicB = try XCTUnwrap(try storeB.listTopics().first)
+        try storeB.upsertEntry(EventEntry(
+            id: UUIDv7.generate(nowMs: 1_760_000_060_000),
+            topicId: topicB.id,
+            occurredAt: 1_760_000_060_000,
+            recordedAt: 1_760_000_060_000,
+            isBackfill: false,
+            severity: 4,
+            tags: ["B标签"],
+            note: "来自iOS-B",
+            updatedAt: 1_760_000_060_000,
+            deviceId: "ios-b"
+        ))
+
+        let server = try PeerSyncServer(store: storeA, preferredPort: 0, pairCode: "482910", passphrase: "peer-secret")
+        defer { server.stop() }
+        let url = "http://127.0.0.1:\(server.port)"
+        let client = PeerSyncClient()
+
+        // Wrong code rejected
+        do {
+            try await client.ping(baseUrl: url, pairCode: "000000")
+            XCTFail("Expected wrong pair code error")
+        } catch {}
+
+        // Right code succeeds
+        try await client.ping(baseUrl: url, pairCode: "482910")
+
+        // Bidirectional E2EE sync converges both stores in one round-trip
+        let merged = try await client.syncWithPeer(store: storeB, baseUrl: url, pairCode: "482910", passphrase: "peer-secret")
+        XCTAssertEqual(merged.entriesMerged, 1)
+        XCTAssertEqual(try storeA.listEntriesWithContext().count, 2)
+        XCTAssertEqual(try storeB.listEntriesWithContext().count, 2)
+    }
 }

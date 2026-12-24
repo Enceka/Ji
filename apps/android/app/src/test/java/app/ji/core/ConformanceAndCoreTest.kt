@@ -145,4 +145,66 @@ class ConformanceAndCoreTest {
         assertTrue(csv.contains("午后咖啡"))
         assertTrue(csv.contains("偏头痛"))
     }
+
+    @Test
+    fun peerSyncBidirectionalE2EEAndAuth() {
+        val topicA = EventTopic("t-a", "鼻炎鼻塞", "🌬️", createdAt = 1L, updatedAt = 1L, deviceId = "dev-a")
+        val entryA = EventEntry("e-a", topicA.id, 1_760_000_000_000L, 1_760_000_000_000L, false, 3, listOf("A"), "来自A", "done", 1_760_000_000_000L, null, "dev-a", 1)
+        val entryB = EventEntry("e-b", topicA.id, 1_760_000_060_000L, 1_760_000_060_000L, false, 4, listOf("B"), "来自B", "done", 1_760_000_060_000L, null, "dev-b", 1)
+
+        val entriesA = mutableMapOf(entryA.id to entryA)
+        val entriesB = mutableMapOf(entryB.id to entryB)
+
+        fun envOf(dev: String, map: Map<String, EventEntry>) = SyncEnvelope(
+            schemaVersion = 1,
+            exportedAt = System.currentTimeMillis(),
+            deviceId = dev,
+            records = SyncEnvelopeRecords(topics = listOf(topicA), entries = map.values.toList()),
+        )
+
+        fun mergeInto(target: MutableMap<String, EventEntry>, incoming: SyncEnvelope): MergeResult {
+            var count = 0
+            for (e in incoming.records.entries) {
+                val cur = target[e.id]
+                if (cur == null || e.updatedAt > cur.updatedAt) {
+                    target[e.id] = e
+                    count += 1
+                }
+            }
+            return MergeResult(entriesMerged = count)
+        }
+
+        val server = PeerSyncServer(
+            preferredPort = 0,
+            pairCode = "482910",
+            passphrase = "android-peer-pass",
+            exportEnvelope = { envOf("dev-a", entriesA) },
+            mergeEnvelope = { mergeInto(entriesA, it) },
+        )
+        try {
+            val url = "http://127.0.0.1:${server.port}"
+            var wrongCodeFailed = false
+            try {
+                PeerSyncClient.ping(url, "000000")
+            } catch (_: Exception) {
+                wrongCodeFailed = true
+            }
+            assertTrue(wrongCodeFailed)
+
+            PeerSyncClient.ping(url, "482910")
+
+            val merged = PeerSyncClient.syncWithPeer(
+                baseUrl = url,
+                pairCode = "482910",
+                passphrase = "android-peer-pass",
+                exportEnvelope = { envOf("dev-b", entriesB) },
+                mergeEnvelope = { mergeInto(entriesB, it) },
+            )
+            assertEquals(1, merged.entriesMerged)
+            assertEquals(2, entriesA.size)
+            assertEquals(2, entriesB.size)
+        } finally {
+            server.stop()
+        }
+    }
 }

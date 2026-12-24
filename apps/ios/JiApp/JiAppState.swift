@@ -144,12 +144,18 @@ public final class JiAppState: ObservableObject {
     @Published public var enrichingEntryIds: Set<String> = []
     @Published public var baselineSyncing: Bool = false
     @Published public var syncing: Bool = false
+    @Published public var peerServerUrl: String? = nil
+    @Published public var peerServerCode: String? = nil
+    @Published public var peerSyncing: Bool = false
+    @Published public var savedPeerUrl: String = ""
 
     private let store: SQLiteStore
     private let weatherService = WeatherService()
     private let healthService = HealthKitService()
     private let aiClient = AiAnalysisClient()
     private let webdavClient = WebDavSyncClient()
+    private let peerClient = PeerSyncClient()
+    private var peerServer: PeerSyncServer? = nil
 
     public var isHealthDataAvailable: Bool {
         healthService.isAvailable
@@ -205,6 +211,7 @@ public final class JiAppState: ObservableObject {
         let savedDavUrl = (try? store.getMeta("webdav_endpoint_url")) ?? ""
         let savedDavUser = (try? store.getMeta("webdav_username")) ?? ""
         let savedLastSync = (try? store.getMeta("last_sync_at")).flatMap { Int64($0) }
+        let savedPeer = (try? store.getMeta("peer_sync_url")) ?? ""
 
         var prompt: YesterdayPromptState? = nil
         var primaryRule: ReminderRule? = nil
@@ -277,6 +284,7 @@ public final class JiAppState: ObservableObject {
             passphrase: KeychainHelper.load(account: "webdav_passphrase")
         )
         self.lastSyncAt = savedLastSync
+        self.savedPeerUrl = savedPeer
     }
 
     public func recordEvent(
@@ -577,6 +585,53 @@ public final class JiAppState: ObservableObject {
         syncing = true
         defer { syncing = false }
         let res = try await webdavClient.sync(store: store, config: config)
+        reload()
+        return res
+    }
+
+    public func startPeerServer(passphrase: String = "") throws {
+        stopPeerServer()
+        let code = PeerSyncDefaults.generatePairCode()
+        let server = try PeerSyncServer(
+            store: store,
+            preferredPort: PeerSyncDefaults.defaultPort,
+            pairCode: code,
+            passphrase: passphrase
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reload()
+            }
+        }
+        self.peerServer = server
+        self.peerServerUrl = server.lanUrl
+        self.peerServerCode = server.pairCode
+    }
+
+    public func stopPeerServer() {
+        peerServer?.stop()
+        peerServer = nil
+        peerServerUrl = nil
+        peerServerCode = nil
+    }
+
+    public func testPeerConnection(url: String, pairCode: String) async throws {
+        try? store.setMeta("peer_sync_url", value: url.trimmingCharacters(in: .whitespacesAndNewlines))
+        savedPeerUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await peerClient.ping(baseUrl: url, pairCode: pairCode)
+    }
+
+    public func syncWithPeer(url: String, pairCode: String, passphrase: String) async throws -> MergeResult {
+        peerSyncing = true
+        defer { peerSyncing = false }
+        let cleaned = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        try? store.setMeta("peer_sync_url", value: cleaned)
+        savedPeerUrl = cleaned
+        let res = try await peerClient.syncWithPeer(
+            store: store,
+            baseUrl: cleaned,
+            pairCode: pairCode,
+            passphrase: passphrase
+        )
         reload()
         return res
     }

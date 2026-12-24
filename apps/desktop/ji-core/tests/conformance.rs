@@ -251,3 +251,86 @@ fn test_cross_device_lww_merge_roundtrip() {
     assert_eq!(list_b[0].name, "噩梦");
     assert_eq!(list_b[0].severity_scale, 1);
 }
+
+#[test]
+fn test_peer_sync_bidirectional_and_e2ee_and_auth() {
+    use ji_core::{EnrichmentStatus, EventEntry, PeerSyncClient, PeerSyncServerHandle, generate_uuidv7};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp_dir = std::env::temp_dir().join(format!("ji-peer-test-{nonce}"));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let db_a = tmp_dir.join("a.sqlite3");
+    let db_b = tmp_dir.join("b.sqlite3");
+
+    let store_a = SqliteStore::open(&db_a).unwrap();
+    let store_b = SqliteStore::open(&db_b).unwrap();
+    store_a.ensure_default_topic().unwrap();
+    store_b.ensure_default_topic().unwrap();
+
+    let topic_a = store_a.list_topics(false).unwrap()[0].clone();
+    store_a
+        .upsert_entry(&EventEntry {
+            id: generate_uuidv7(Some(1_760_000_000_000)),
+            topic_id: topic_a.id.clone(),
+            occurred_at: 1_760_000_000_000,
+            recorded_at: 1_760_000_000_000,
+            is_backfill: false,
+            severity: 3,
+            tags: vec!["来自A".into()],
+            note: "A端记录".into(),
+            enrichment_status: EnrichmentStatus::Done,
+            updated_at: 1_760_000_000_000,
+            deleted_at: None,
+            device_id: "dev-a".into(),
+            sync_version: 1,
+        })
+        .unwrap();
+
+    let topic_b = store_b.list_topics(false).unwrap()[0].clone();
+    store_b
+        .upsert_entry(&EventEntry {
+            id: generate_uuidv7(Some(1_760_000_060_000)),
+            topic_id: topic_b.id.clone(),
+            occurred_at: 1_760_000_060_000,
+            recorded_at: 1_760_000_060_000,
+            is_backfill: false,
+            severity: 4,
+            tags: vec!["来自B".into()],
+            note: "B端记录".into(),
+            enrichment_status: EnrichmentStatus::Done,
+            updated_at: 1_760_000_060_000,
+            deleted_at: None,
+            device_id: "dev-b".into(),
+            sync_version: 1,
+        })
+        .unwrap();
+
+    let server = PeerSyncServerHandle::start(
+        db_a.clone(),
+        0,
+        "482910".into(),
+        "secret-pass".into(),
+        None,
+    )
+    .unwrap();
+    let url = format!("http://127.0.0.1:{}", server.port);
+
+    assert!(PeerSyncClient::ping(&url, "000000").is_err());
+    assert!(PeerSyncClient::ping(&url, "482910").is_ok());
+    assert!(PeerSyncClient::sync_with_peer(&store_b, &url, "482910", "wrong-pass").is_err());
+
+    let merged_on_b = PeerSyncClient::sync_with_peer(&store_b, &url, "482910", "secret-pass").unwrap();
+    assert_eq!(merged_on_b.entries_merged, 1);
+
+    let a_entries = store_a.list_entries_with_context(None).unwrap();
+    let b_entries = store_b.list_entries_with_context(None).unwrap();
+    assert_eq!(a_entries.len(), 2);
+    assert_eq!(b_entries.len(), 2);
+
+    server.stop();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
