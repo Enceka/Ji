@@ -1052,6 +1052,17 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
         }
     }
 
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        notice = runCatching {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: return@runCatching "导入失败：无法读取所选文件"
+            controller.importJsonBackup(text)
+        }.getOrElse { "导入失败：无法读取所选文件" }
+    }
+
     val reminderSummary = controller.reminderRule?.let { r ->
         if (!r.enabled) "已关闭"
         else if (r.strategy == "same_day_evening") "每晚 ${r.triggerTimeHhmm}"
@@ -1491,6 +1502,12 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                 OutlinedButton(onClick = { shareText("记 · 数据备份 JSON", controller.exportJsonBackup()) }) { Text("导出 JSON") }
                                 OutlinedButton(onClick = { shareText("记 · 表格 CSV", controller.exportCsv()) }) { Text("导出 CSV") }
                             }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = {
+                                importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }) { Text("导入 JSON 备份") }
+                            Spacer(Modifier.height(6.dp))
+                            Text("导入会与本地记录合并，不会覆盖未改动的记录。", fontSize = 11.sp, color = palette.textTertiary)
                         }
                     }
 

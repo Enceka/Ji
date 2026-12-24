@@ -1,5 +1,6 @@
 import JiCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var state: JiAppState
@@ -271,6 +272,7 @@ private struct WeatherLocationSettingsView: View {
 private struct HealthSettingsView: View {
     @EnvironmentObject private var state: JiAppState
     @State private var busy = false
+    @State private var importingJson = false
     @State private var notice: String? = nil
     @State private var latestPreview: String? = nil
 
@@ -364,6 +366,7 @@ private struct AiSettingsView: View {
     @State private var systemPrompt = AiClientConfig.defaultSystemPrompt
     @State private var promptExpanded = false
     @State private var busy = false
+    @State private var importingJson = false
     @State private var notice: String? = nil
 
     var body: some View {
@@ -504,6 +507,7 @@ private struct SyncSettingsView: View {
     @State private var davPass = ""
     @State private var davPhrase = ""
     @State private var busy = false
+    @State private var importingJson = false
     @State private var notice: String? = nil
 
     var body: some View {
@@ -523,6 +527,12 @@ private struct SyncSettingsView: View {
                 ShareLink(item: state.exportCsvText()) {
                     Text("导出 CSV 表格")
                 }
+                Button("导入 JSON 备份") {
+                    importingJson = true
+                }
+                Text("导入会与本地记录合并，不会覆盖未改动的记录。")
+                    .font(.caption2)
+                    .foregroundStyle(JiTheme.textTertiary)
             }
 
             Section("WebDAV 云同步") {
@@ -575,6 +585,27 @@ private struct SyncSettingsView: View {
             davUser = state.webdavConfig.username
             davPass = state.webdavConfig.password
             davPhrase = state.webdavConfig.passphrase
+        }
+        .fileImporter(
+            isPresented: $importingJson,
+            allowedContentTypes: [.json, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let data = try Data(contentsOf: url)
+                    let merged = try state.importJsonBackup(data)
+                    notice = "导入完成：合入 \(merged.entriesMerged) 条记录、\(merged.topicsMerged) 个事件"
+                } catch {
+                    notice = "导入失败：文件格式无效或无法读取"
+                }
+            case .failure(let error):
+                notice = "无法打开文件：\(error.localizedDescription)"
+            }
         }
     }
 }

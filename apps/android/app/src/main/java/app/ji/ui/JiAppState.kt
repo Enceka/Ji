@@ -542,4 +542,16 @@ class JiAppController(context: Context) {
 
     fun exportJsonBackup(): String = JsonCodec.encodeEnvelope(store.exportSyncEnvelope())
     fun exportCsv(): String = JiAnalytics.exportEntriesToCsv(allEntries)
+
+    fun importJsonBackup(jsonText: String): String {
+        return runCatching {
+            val cleaned = jsonText.removePrefix("\uFEFF").trim()
+            val env = JsonCodec.decodeEnvelope(cleaned)
+            val merged = store.mergeSyncEnvelope(env)
+            reload()
+            "导入完成：合入 ${merged.entriesMerged} 条记录、${merged.topicsMerged} 个事件"
+        }.getOrElse {
+            "导入失败：文件格式无效或不是备份文件"
+        }
+    }
 }
