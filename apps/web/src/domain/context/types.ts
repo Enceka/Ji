@@ -17,7 +17,38 @@ export interface HttpResponseLike {
   json(): Promise<unknown>;
 }
 
-export type HttpFetcher = (url: string) => Promise<HttpResponseLike>;
+export type HttpFetcher = (
+  url: string,
+  init?: { headers?: Record<string, string> }
+) => Promise<HttpResponseLike>;
+
+export interface QWeatherConfig {
+  apiHost: string;
+  apiKey: string;
+}
+
+export const DEFAULT_QWEATHER_CONFIG: QWeatherConfig = {
+  apiHost: '',
+  apiKey: '',
+};
+
+export interface ExtendedContextMetrics {
+  apparentTempC?: number | null;
+  dewPointC?: number | null;
+  pressureDelta24hHpa?: number | null;
+  windSpeedKmh?: number | null;
+  precipitationMm?: number | null;
+  pm10?: number | null;
+  dust?: number | null;
+  ozone?: number | null;
+  no2?: number | null;
+  uvIndex?: number | null;
+  weatherText?: string | null;
+  allergyLevel?: number | null;
+  allergyCategory?: string | null;
+  fluLevel?: number | null;
+  fluCategory?: string | null;
+}
 
 export interface ContextQuery {
   entryId: string;
@@ -58,4 +89,18 @@ export interface MergedContextSummary {
   aqi: number | null;
   pm25: number | null;
   sourceMode: ContextSourceMode | null;
+  apparentTempC?: number | null;
+  dewPointC?: number | null;
+  pressureDelta24hHpa?: number | null;
+  windSpeedKmh?: number | null;
+  precipitationMm?: number | null;
+  pm10?: number | null;
+  dust?: number | null;
+  ozone?: number | null;
+  no2?: number | null;
+  uvIndex?: number | null;
+  allergyLevel?: number | null;
+  allergyCategory?: string | null;
+  fluLevel?: number | null;
+  fluCategory?: string | null;
 }

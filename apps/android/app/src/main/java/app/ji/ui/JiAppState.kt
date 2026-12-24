@@ -43,6 +43,7 @@ class JiAppController(context: Context) {
     var defaultCityKey by mutableStateOf(PresetCity.DEFAULT_KEY)
     var defaultCity by mutableStateOf(PresetCity.lookup(PresetCity.DEFAULT_KEY))
     var geocodingConfig by mutableStateOf(GeocodingConfig())
+    var qweatherConfig by mutableStateOf(QWeatherConfig())
     var autoWeatherEnabled by mutableStateOf(true)
     var themePref by mutableStateOf("system")
     var aiConfig by mutableStateOf(AiClientConfig())
@@ -114,6 +115,10 @@ class JiAppController(context: Context) {
         defaultCityKey = resolvedCity.key
         defaultCity = resolvedCity
         geocodingConfig = GeocodingConfig(geoProvider, geoCustomUrl)
+        qweatherConfig = QWeatherConfig(
+            apiHost = store.getMeta("qweather_api_host") ?: "",
+            apiKey = prefs.getString("qweather_api_key", "") ?: "",
+        )
         baselines = store.listWeatherBaselines(resolvedCity.key)
         reports = store.listReports()
         yesterdayPrompt = prompt
@@ -184,10 +189,11 @@ class JiAppController(context: Context) {
         val target = store.listEntries().firstOrNull { it.id == entryId } ?: return
         val city = if (overrideCityKey != null) PresetCity.lookup(overrideCityKey) else defaultCity
         val devId = store.getDeviceId()
+        val qw = qweatherConfig
         enrichingIds = enrichingIds + entryId
         scope.launch {
             val snaps = withContext(Dispatchers.IO) {
-                WeatherClient.fetchSnapshots(target.id, target.occurredAt, city, devId)
+                WeatherClient.fetchSnapshots(target.id, target.occurredAt, city, devId, qw)
             }
             for (s in snaps) store.upsertContext(s)
             store.upsertEntry(target.copy(
@@ -197,6 +203,22 @@ class JiAppController(context: Context) {
             ))
             enrichingIds = enrichingIds - entryId
             reload()
+        }
+    }
+
+    fun saveQWeatherConfig(cfg: QWeatherConfig) {
+        store.setMeta("qweather_api_host", cfg.apiHost.trim())
+        prefs.edit().putString("qweather_api_key", cfg.apiKey.trim()).apply()
+        reload()
+    }
+
+    fun testQWeather(cfg: QWeatherConfig, onDone: (String) -> Unit) {
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching { WeatherClient.testQWeatherConnection(cfg); "和风天气连接正常" }
+                    .getOrElse { it.message ?: "连接失败" }
+            }
+            onDone(msg)
         }
     }
 

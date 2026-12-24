@@ -19,10 +19,25 @@ data class MergedWeatherView(
     val tempDelta24hC: Double? = null,
     val aqi: Int? = null,
     val pm25: Double? = null,
+    val apparentTempC: Double? = null,
+    val dewPointC: Double? = null,
+    val pressureDelta24hHpa: Double? = null,
+    val windSpeedKmh: Double? = null,
+    val precipitationMm: Double? = null,
+    val pm10: Double? = null,
+    val dust: Double? = null,
+    val ozone: Double? = null,
+    val no2: Double? = null,
+    val uvIndex: Double? = null,
+    val allergyLevel: Int? = null,
+    val allergyCategory: String? = null,
+    val fluLevel: Int? = null,
+    val fluCategory: String? = null,
 ) {
     companion object {
         fun merge(contexts: List<ContextSnapshot>): MergedWeatherView? {
             if (contexts.isEmpty()) return null
+            val ordered = contexts.sortedBy { if (it.providerKey == "qweather_live") 0 else 1 }
             var loc: String? = null
             var code: String? = null
             var text: String? = null
@@ -32,20 +47,60 @@ data class MergedWeatherView(
             var delta: Double? = null
             var aqi: Int? = null
             var pm25: Double? = null
-            for (c in contexts) {
+            var apparent: Double? = null
+            var dew: Double? = null
+            var pressDelta: Double? = null
+            var wind: Double? = null
+            var precip: Double? = null
+            var pm10: Double? = null
+            var dust: Double? = null
+            var ozone: Double? = null
+            var no2: Double? = null
+            var uv: Double? = null
+            var allergyLevel: Int? = null
+            var allergyCategory: String? = null
+            var fluLevel: Int? = null
+            var fluCategory: String? = null
+
+            for (c in ordered) {
                 if (loc == null) loc = c.locationLabel
-                if (code == null && c.weatherCode != null) {
-                    code = c.weatherCode
-                    text = WeatherCodeMapper.describe(code)
-                }
+                if (code == null && c.weatherCode != null) code = c.weatherCode
                 if (temp == null) temp = c.temperatureC
                 if (hum == null) hum = c.humidityPct
                 if (press == null) press = c.pressureHpa
                 if (delta == null) delta = c.tempDelta24hC
                 if (aqi == null) aqi = c.aqi
                 if (pm25 == null) pm25 = c.pm25
+
+                c.rawPayloadJson?.let { raw ->
+                    runCatching {
+                        val obj = JSONObject(raw)
+                        fun num(k: String): Double? = if (obj.has(k) && !obj.isNull(k)) obj.optDouble(k).takeIf { !it.isNaN() } else null
+                        fun str(k: String): String? = obj.optString(k, "").trim().takeIf { it.isNotEmpty() }
+                        if (text == null) text = str("weatherText")
+                        if (apparent == null) apparent = num("apparentTempC")
+                        if (dew == null) dew = num("dewPointC")
+                        if (pressDelta == null) pressDelta = num("pressureDelta24hHpa")
+                        if (wind == null) wind = num("windSpeedKmh")
+                        if (precip == null) precip = num("precipitationMm")
+                        if (pm10 == null) pm10 = num("pm10")
+                        if (dust == null) dust = num("dust")
+                        if (ozone == null) ozone = num("ozone")
+                        if (no2 == null) no2 = num("no2")
+                        if (uv == null) uv = num("uvIndex")
+                        if (allergyLevel == null) allergyLevel = num("allergyLevel")?.let { round(it).toInt() }
+                        if (allergyCategory == null) allergyCategory = str("allergyCategory")
+                        if (fluLevel == null) fluLevel = num("fluLevel")?.let { round(it).toInt() }
+                        if (fluCategory == null) fluCategory = str("fluCategory")
+                    }
+                }
             }
-            return MergedWeatherView(loc, code, text, temp, hum, press, delta, aqi, pm25)
+            if (text == null && code != null) text = WeatherCodeMapper.describe(code)
+            return MergedWeatherView(
+                loc, code, text, temp, hum, press, delta, aqi, pm25,
+                apparent, dew, pressDelta, wind, precip, pm10, dust, ozone, no2, uv,
+                allergyLevel, allergyCategory, fluLevel, fluCategory,
+            )
         }
     }
 }
@@ -312,6 +367,9 @@ object JiAnalytics {
         val withDelta = enriched.filter { it.second?.tempDelta24hC != null }
         val withPm25 = enriched.filter { it.second?.pm25 != null }
         val withTemp = enriched.filter { it.second?.temperatureC != null }
+        val withPressureDelta = enriched.filter { it.second?.pressureDelta24hHpa != null }
+        val withPm10 = enriched.filter { it.second?.pm10 != null }
+        val withAllergy = enriched.filter { it.second?.allergyLevel != null }
 
         val weatherCovered = enriched.count { (_, c) ->
             c != null && (c.humidityPct != null || c.temperatureC != null || c.tempDelta24hC != null || c.pm25 != null)
@@ -328,13 +386,22 @@ object JiAnalytics {
             return EnvironmentFactorStat(key, label, matched, pool.size, share, share >= 0.45 && matched >= 3)
         }
 
-        val factors = listOf(
+        val factors = mutableListOf(
             makeFactor("humidity_lt_35", "湿度 < 35%", withHumidity) { (it.humidityPct ?: 100.0) < 35.0 },
             makeFactor("temp_delta_gt_10", "温差 > 10°C", withDelta) { (it.tempDelta24hC ?: 0.0) > 10.0 },
             makeFactor("pm25_gt_75", "PM2.5 > 75", withPm25) { (it.pm25 ?: 0.0) > 75.0 },
             makeFactor("temp_lt_5", "气温 < 5°C", withTemp) { (it.temperatureC ?: 99.0) < 5.0 },
             makeFactor("humidity_gt_60", "湿度 > 60%", withHumidity) { (it.humidityPct ?: 0.0) > 60.0 },
         )
+        if (withPressureDelta.isNotEmpty()) {
+            factors.add(makeFactor("pressure_drop_5", "气压骤降 > 5hPa", withPressureDelta) { (it.pressureDelta24hHpa ?: 0.0) <= -5.0 })
+        }
+        if (withPm10.isNotEmpty()) {
+            factors.add(makeFactor("pm10_gt_100", "PM10 > 100", withPm10) { (it.pm10 ?: 0.0) > 100.0 })
+        }
+        if (withAllergy.isNotEmpty()) {
+            factors.add(makeFactor("allergy_high", "过敏易发 ≥ 3 级", withAllergy) { (it.allergyLevel ?: 0) >= 3 })
+        }
 
         val tagCounts = mutableMapOf<String, Int>()
         for (item in entries) {
@@ -540,6 +607,11 @@ object JiAnalytics {
             w?.humidityPct?.let { wParts.add("湿${round(it).toInt()}%") }
             w?.tempDelta24hC?.let { wParts.add("差${round(it).toInt()}°C") }
             w?.pm25?.let { wParts.add("PM${round(it).toInt()}") }
+            w?.pressureDelta24hHpa?.takeIf { kotlin.math.abs(it) >= 4.0 }?.let {
+                wParts.add("压${if (it > 0) "+" else ""}${round(it).toInt()}")
+            }
+            w?.allergyCategory?.let { wParts.add("过敏:$it") }
+            w?.dust?.takeIf { it >= 50.0 }?.let { wParts.add("沙${round(it).toInt()}") }
             val rawNote = item.entry.note.trim()
             val clipped = if (rawNote.length > 48) rawNote.take(47) + "…" else rawNote
 

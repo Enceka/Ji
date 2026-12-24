@@ -168,6 +168,13 @@ export function buildAnalysisDigest(params: {
     if (ctx?.humidityPct != null) weatherParts.push(`湿${Math.round(ctx.humidityPct)}%`);
     if (ctx?.tempDelta24hC != null) weatherParts.push(`差${Math.round(ctx.tempDelta24hC)}°C`);
     if (ctx?.pm25 != null) weatherParts.push(`PM${Math.round(ctx.pm25)}`);
+    if (ctx?.pressureDelta24hHpa != null && Math.abs(ctx.pressureDelta24hHpa) >= 4) {
+      weatherParts.push(
+        `压${ctx.pressureDelta24hHpa > 0 ? '+' : ''}${Math.round(ctx.pressureDelta24hHpa)}`
+      );
+    }
+    if (ctx?.allergyCategory) weatherParts.push(`过敏:${ctx.allergyCategory}`);
+    if (ctx?.dust != null && ctx.dust >= 50) weatherParts.push(`沙${Math.round(ctx.dust)}`);
 
     return {
       date: formatLocalDateKey(item.entry.occurredAt),

@@ -36,6 +36,13 @@ export function exportEntriesToCsv(items: EntryWithContext[]): string {
     '24h温差(°C)',
     'PM2.5',
     'AQI',
+    'PM10',
+    '扬沙',
+    '臭氧',
+    '24h气压变化(hPa)',
+    '露点(°C)',
+    '紫外线',
+    '过敏指数',
   ];
 
   const rows = items.map(({ entry, topic, contexts }) => {
@@ -55,6 +62,13 @@ export function exportEntriesToCsv(items: EntryWithContext[]): string {
       ctx?.tempDelta24hC ?? '',
       ctx?.pm25 ?? '',
       ctx?.aqi ?? '',
+      ctx?.pm10 ?? '',
+      ctx?.dust ?? '',
+      ctx?.ozone ?? '',
+      ctx?.pressureDelta24hHpa ?? '',
+      ctx?.dewPointC ?? '',
+      ctx?.uvIndex ?? '',
+      ctx?.allergyCategory ?? '',
     ]
       .map(escapeCsvCell)
       .join(',');

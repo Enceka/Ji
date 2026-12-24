@@ -1,16 +1,59 @@
 import type { ContextSnapshot, JiStore } from '@/db/types';
 import { uuidv7 } from '@/db/uuidv7';
-import type { ContextProvider, LocationResolver, MergedContextSummary, ResolvedLocation } from './types';
+import type {
+  ContextProvider,
+  ExtendedContextMetrics,
+  LocationResolver,
+  MergedContextSummary,
+  ResolvedLocation,
+} from './types';
 import { wmoCodeToChinese } from './weatherCodes';
 
+function parseExtendedMetrics(raw: string | null | undefined): ExtendedContextMetrics {
+  if (!raw) return {};
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    const num = (k: string): number | null =>
+      typeof obj[k] === 'number' && Number.isFinite(obj[k]) ? (obj[k] as number) : null;
+    const str = (k: string): string | null =>
+      typeof obj[k] === 'string' && obj[k].trim().length > 0 ? (obj[k] as string).trim() : null;
+    return {
+      apparentTempC: num('apparentTempC'),
+      dewPointC: num('dewPointC'),
+      pressureDelta24hHpa: num('pressureDelta24hHpa'),
+      windSpeedKmh: num('windSpeedKmh'),
+      precipitationMm: num('precipitationMm'),
+      pm10: num('pm10'),
+      dust: num('dust'),
+      ozone: num('ozone'),
+      no2: num('no2'),
+      uvIndex: num('uvIndex'),
+      weatherText: str('weatherText'),
+      allergyLevel: num('allergyLevel'),
+      allergyCategory: str('allergyCategory'),
+      fluLevel: num('fluLevel'),
+      fluCategory: str('fluCategory'),
+    };
+  } catch {
+    return {};
+  }
+}
+
 /**
- * 合并同一记录下多个 Provider（天气 + AQI）的快照为统一展示结构
+ * 合并同一记录下多个 Provider（和风实时优先 + Open-Meteo 天气/AQI 补全）的快照为统一展示结构
  */
 export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedContextSummary | null {
   if (snapshots.length === 0) return null;
 
+  // 优先读取 qweather_live（国内精细实况与过敏指数），其余字段由 Open-Meteo 自动补齐
+  const ordered = [...snapshots].sort((a, b) => {
+    const rank = (k: string) => (k === 'qweather_live' ? 0 : 1);
+    return rank(a.providerKey) - rank(b.providerKey);
+  });
+
   let locationLabel: string | null = null;
   let weatherCode: string | null = null;
+  let weatherTextOverride: string | null = null;
   let temperatureC: number | null = null;
   let humidityPct: number | null = null;
   let pressureHpa: number | null = null;
@@ -18,8 +61,22 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
   let aqi: number | null = null;
   let pm25: number | null = null;
   let sourceMode: ContextSnapshot['sourceMode'] | null = null;
+  let apparentTempC: number | null = null;
+  let dewPointC: number | null = null;
+  let pressureDelta24hHpa: number | null = null;
+  let windSpeedKmh: number | null = null;
+  let precipitationMm: number | null = null;
+  let pm10: number | null = null;
+  let dust: number | null = null;
+  let ozone: number | null = null;
+  let no2: number | null = null;
+  let uvIndex: number | null = null;
+  let allergyLevel: number | null = null;
+  let allergyCategory: string | null = null;
+  let fluLevel: number | null = null;
+  let fluCategory: string | null = null;
 
-  for (const s of snapshots) {
+  for (const s of ordered) {
     if (locationLabel == null && s.locationLabel != null) locationLabel = s.locationLabel;
     if (weatherCode == null && s.weatherCode != null) weatherCode = s.weatherCode;
     if (temperatureC == null && s.temperatureC != null) temperatureC = s.temperatureC;
@@ -29,11 +86,30 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
     if (aqi == null && s.aqi != null) aqi = s.aqi;
     if (pm25 == null && s.pm25 != null) pm25 = s.pm25;
     if (sourceMode == null) sourceMode = s.sourceMode;
+
+    const ext = parseExtendedMetrics(s.rawPayloadJson);
+    if (weatherTextOverride == null && ext.weatherText != null) weatherTextOverride = ext.weatherText;
+    if (apparentTempC == null && ext.apparentTempC != null) apparentTempC = ext.apparentTempC;
+    if (dewPointC == null && ext.dewPointC != null) dewPointC = ext.dewPointC;
+    if (pressureDelta24hHpa == null && ext.pressureDelta24hHpa != null) {
+      pressureDelta24hHpa = ext.pressureDelta24hHpa;
+    }
+    if (windSpeedKmh == null && ext.windSpeedKmh != null) windSpeedKmh = ext.windSpeedKmh;
+    if (precipitationMm == null && ext.precipitationMm != null) precipitationMm = ext.precipitationMm;
+    if (pm10 == null && ext.pm10 != null) pm10 = ext.pm10;
+    if (dust == null && ext.dust != null) dust = ext.dust;
+    if (ozone == null && ext.ozone != null) ozone = ext.ozone;
+    if (no2 == null && ext.no2 != null) no2 = ext.no2;
+    if (uvIndex == null && ext.uvIndex != null) uvIndex = ext.uvIndex;
+    if (allergyLevel == null && ext.allergyLevel != null) allergyLevel = ext.allergyLevel;
+    if (allergyCategory == null && ext.allergyCategory != null) allergyCategory = ext.allergyCategory;
+    if (fluLevel == null && ext.fluLevel != null) fluLevel = ext.fluLevel;
+    if (fluCategory == null && ext.fluCategory != null) fluCategory = ext.fluCategory;
   }
 
   return {
     locationLabel,
-    weatherText: wmoCodeToChinese(weatherCode),
+    weatherText: weatherTextOverride ?? wmoCodeToChinese(weatherCode),
     temperatureC,
     humidityPct,
     pressureHpa,
@@ -41,6 +117,20 @@ export function mergeContextSnapshots(snapshots: ContextSnapshot[]): MergedConte
     aqi,
     pm25,
     sourceMode,
+    apparentTempC,
+    dewPointC,
+    pressureDelta24hHpa,
+    windSpeedKmh,
+    precipitationMm,
+    pm10,
+    dust,
+    ozone,
+    no2,
+    uvIndex,
+    allergyLevel,
+    allergyCategory,
+    fluLevel,
+    fluCategory,
   };
 }
 
@@ -74,7 +164,7 @@ export class ContextEnrichmentPipeline {
         : null;
 
       const activeProviders = enabledKeys
-        ? this.providers.filter((p) => enabledKeys.has(p.key))
+        ? this.providers.filter((p) => enabledKeys.has(p.key) || p.key === 'qweather_live')
         : this.providers;
 
       if (activeProviders.length === 0) return false;

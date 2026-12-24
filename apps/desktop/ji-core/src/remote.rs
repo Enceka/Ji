@@ -1,8 +1,8 @@
 use crate::crypto::{EncryptedSyncPackage, decrypt_envelope, encrypt_envelope, is_encrypted_payload};
 use crate::models::{
     AiClientConfig, ContextSnapshot, ContextSourceMode, DailyWeatherBaseline, EnrichmentStatus,
-    EpochMs, GeocodingConfig, GeocodingProvider, MergeResult, PresetCity, SyncEnvelope,
-    WebDavConfig, format_local_date_key, now_ms,
+    EpochMs, GeocodingConfig, GeocodingProvider, MergeResult, PresetCity, QWeatherConfig,
+    SyncEnvelope, WebDavConfig, format_local_date_key, now_ms,
 };
 use crate::sqlite_store::SqliteStore;
 use crate::uuidv7::generate_uuidv7;
@@ -63,7 +63,45 @@ pub fn is_local_endpoint(base_url: &str) -> bool {
 pub struct WeatherService;
 
 impl WeatherService {
-    pub fn enrich_entry(store: &SqliteStore, entry_id: &str, city: &PresetCity) -> bool {
+    pub fn test_qweather_connection(cfg: &QWeatherConfig) -> Result<(), RemoteError> {
+        let host = cfg.normalized_host();
+        let key = cfg.api_key.trim();
+        if host.is_empty() {
+            return Err(RemoteError::Message("请先填写和风天气接口域名（API Host）".into()));
+        }
+        if key.is_empty() {
+            return Err(RemoteError::Message("请先填写和风天气 API 密钥".into()));
+        }
+        let url = format!("{host}/v7/weather/now?location=116.41,39.90&lang=zh");
+        let agent = make_agent(15);
+        let mut resp = agent
+            .get(&url)
+            .header("X-QW-Api-Key", key)
+            .call()
+            .map_err(|_| RemoteError::Message("无法连接和风天气，请检查接口域名或网络".into()))?;
+        let status = resp.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(RemoteError::Message("和风天气密钥无效或无权限，请核对 API Host 与 Key".into()));
+        }
+        if !(200..300).contains(&status) {
+            return Err(RemoteError::Message(format!("和风天气连接失败（状态码 {status}）")));
+        }
+        if let Ok(json_val) = resp.body_mut().read_json::<Value>() {
+            if let Some(code) = json_val.get("code").and_then(|v| v.as_str()) {
+                if !code.is_empty() && code != "200" {
+                    return Err(RemoteError::Message(format!("和风天气返回错误码：{code}")));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn enrich_entry(
+        store: &SqliteStore,
+        entry_id: &str,
+        city: &PresetCity,
+        qweather: Option<&QWeatherConfig>,
+    ) -> bool {
         let Ok(Some(mut entry)) = store.get_entry_by_id(entry_id) else {
             return false;
         };
@@ -77,6 +115,14 @@ impl WeatherService {
         };
 
         let mut any_ok = false;
+        if !is_historical {
+            if let Some(qw) = qweather.filter(|c| c.is_configured()) {
+                if let Some(snap) = Self::fetch_qweather_live(&entry.id, city, qw, &dev_id, now) {
+                    let _ = store.upsert_context_snapshot(&snap);
+                    any_ok = true;
+                }
+            }
+        }
         if let Some(w) = Self::fetch_weather(&entry.id, entry.occurred_at, &mode, city, &dev_id, now) {
             let _ = store.upsert_context_snapshot(&w);
             any_ok = true;
@@ -97,6 +143,127 @@ impl WeatherService {
         any_ok
     }
 
+    fn fetch_qweather_live(
+        entry_id: &str,
+        city: &PresetCity,
+        cfg: &QWeatherConfig,
+        device_id: &str,
+        now: EpochMs,
+    ) -> Option<ContextSnapshot> {
+        if !cfg.is_configured() {
+            return None;
+        }
+        let host = cfg.normalized_host();
+        let key = cfg.api_key.trim();
+        let loc = format!("{:.2},{:.2}", city.longitude, city.latitude);
+        let agent = make_agent(12);
+
+        let get_json = |path: &str| -> Option<Value> {
+            let mut resp = agent
+                .get(&format!("{host}{path}"))
+                .header("X-QW-Api-Key", key)
+                .call()
+                .ok()?;
+            if resp.status() != 200 {
+                return None;
+            }
+            let val: Value = resp.body_mut().read_json().ok()?;
+            if val.get("code").and_then(|v| v.as_str()) == Some("200") {
+                Some(val)
+            } else {
+                None
+            }
+        };
+
+        let parse_f64 = |obj: &Value, k: &str| -> Option<f64> {
+            obj.get(k)
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse::<f64>().ok())
+        };
+
+        let w_json = get_json(&format!("/v7/weather/now?location={loc}&lang=zh"));
+        let a_json = get_json(&format!("/v7/air/now?location={loc}&lang=zh"));
+        let i_json = get_json(&format!("/v7/indices/1d?type=7,9&location={loc}&lang=zh"));
+
+        let mut temp_c = None;
+        let mut hum_pct = None;
+        let mut press_hpa = None;
+        let mut aqi = None;
+        let mut pm25 = None;
+        let mut ext = serde_json::Map::new();
+        ext.insert("endpoint".into(), json!("qweather"));
+
+        if let Some(n) = w_json.as_ref().and_then(|v| v.get("now")) {
+            temp_c = parse_f64(n, "temp");
+            hum_pct = parse_f64(n, "humidity");
+            press_hpa = parse_f64(n, "pressure");
+            if let Some(v) = parse_f64(n, "feelsLike") { ext.insert("apparentTempC".into(), json!(v)); }
+            if let Some(v) = parse_f64(n, "dew") { ext.insert("dewPointC".into(), json!(v)); }
+            if let Some(v) = parse_f64(n, "windSpeed") { ext.insert("windSpeedKmh".into(), json!(v)); }
+            if let Some(v) = parse_f64(n, "precip") { ext.insert("precipitationMm".into(), json!(v)); }
+            if let Some(t) = n.get("text").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                ext.insert("weatherText".into(), json!(t));
+            }
+        }
+        if let Some(n) = a_json.as_ref().and_then(|v| v.get("now")) {
+            aqi = parse_f64(n, "aqi").map(|v| v.round() as i32);
+            pm25 = parse_f64(n, "pm2p5");
+            if let Some(v) = parse_f64(n, "pm10") { ext.insert("pm10".into(), json!(v)); }
+            if let Some(v) = parse_f64(n, "o3") { ext.insert("ozone".into(), json!(v)); }
+            if let Some(v) = parse_f64(n, "no2") { ext.insert("no2".into(), json!(v)); }
+        }
+        if let Some(daily) = i_json.as_ref().and_then(|v| v.get("daily")).and_then(|v| v.as_array()) {
+            for item in daily {
+                match item.get("type").and_then(|v| v.as_str()) {
+                    Some("7") => {
+                        if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
+                            ext.insert("allergyLevel".into(), json!(v));
+                        }
+                        if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            ext.insert("allergyCategory".into(), json!(c));
+                        }
+                    }
+                    Some("9") => {
+                        if let Some(v) = item.get("level").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()) {
+                            ext.insert("fluLevel".into(), json!(v));
+                        }
+                        if let Some(c) = item.get("category").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            ext.insert("fluCategory".into(), json!(c));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if temp_c.is_none() && hum_pct.is_none() && aqi.is_none() && pm25.is_none() && !ext.contains_key("allergyLevel") {
+            return None;
+        }
+
+        Some(ContextSnapshot {
+            id: generate_uuidv7(Some(now)),
+            entry_id: entry_id.to_string(),
+            provider_key: "qweather_live".to_string(),
+            source_mode: ContextSourceMode::Live,
+            captured_at: now,
+            latitude: Some(city.latitude),
+            longitude: Some(city.longitude),
+            location_label: Some(city.label.clone()),
+            temperature_c: temp_c,
+            humidity_pct: hum_pct,
+            pressure_hpa: press_hpa,
+            temp_delta_24h_c: None,
+            aqi,
+            pm25,
+            weather_code: None,
+            raw_payload_json: Some(Value::Object(ext).to_string()),
+            updated_at: now,
+            deleted_at: None,
+            device_id: device_id.to_string(),
+            sync_version: 1,
+        })
+    }
+
     fn fetch_weather(
         entry_id: &str,
         occurred_at: EpochMs,
@@ -106,15 +273,16 @@ impl WeatherService {
         now: EpochMs,
     ) -> Option<ContextSnapshot> {
         let date_key = format_local_date_key(occurred_at);
+        let prev_date_key = format_local_date_key(occurred_at - 86_400_000);
         let url = if *mode == ContextSourceMode::Live {
             format!(
-                "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+                "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,surface_pressure,precipitation,wind_speed_10m,weather_code&hourly=surface_pressure&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&past_days=1&forecast_days=1",
                 city.latitude, city.longitude
             )
         } else {
             format!(
-                "https://archive-api.open-meteo.com/v1/archive?latitude={}&longitude={}&start_date={}&end_date={}&daily=temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,weather_code&timezone=auto",
-                city.latitude, city.longitude, date_key, date_key
+                "https://archive-api.open-meteo.com/v1/archive?latitude={}&longitude={}&start_date={}&end_date={}&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_mean,relative_humidity_2m_mean,dew_point_2m_mean,surface_pressure_mean,precipitation_sum,wind_speed_10m_max,weather_code&timezone=auto",
+                city.latitude, city.longitude, prev_date_key, date_key
             )
         };
 
@@ -130,55 +298,90 @@ impl WeatherService {
         let mut pressure = None;
         let mut temp_delta = None;
         let mut weather_code = None;
+        let mut ext = serde_json::Map::new();
+        ext.insert(
+            "endpoint".into(),
+            json!(if *mode == ContextSourceMode::Live { "forecast" } else { "archive" }),
+        );
 
         if *mode == ContextSourceMode::Live {
             if let Some(cur) = root.get("current") {
                 temp_c = cur.get("temperature_2m").and_then(|v| v.as_f64());
                 humidity = cur.get("relative_humidity_2m").and_then(|v| v.as_f64());
                 pressure = cur.get("surface_pressure").and_then(|v| v.as_f64());
+                if let Some(v) = cur.get("apparent_temperature").and_then(|v| v.as_f64()) {
+                    ext.insert("apparentTempC".into(), json!(v));
+                }
+                if let Some(v) = cur.get("dew_point_2m").and_then(|v| v.as_f64()) {
+                    ext.insert("dewPointC".into(), json!(v));
+                }
+                if let Some(v) = cur.get("precipitation").and_then(|v| v.as_f64()) {
+                    ext.insert("precipitationMm".into(), json!(v));
+                }
+                if let Some(v) = cur.get("wind_speed_10m").and_then(|v| v.as_f64()) {
+                    ext.insert("windSpeedKmh".into(), json!(v));
+                }
                 weather_code = cur
                     .get("weather_code")
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string());
+                if let (Some(p_now), Some(p_prev)) = (
+                    pressure,
+                    root.get("hourly")
+                        .and_then(|h| h.get("surface_pressure"))
+                        .and_then(|v| v.as_array())
+                        .and_then(|a| a.first())
+                        .and_then(|v| v.as_f64()),
+                ) {
+                    ext.insert("pressureDelta24hHpa".into(), json!(((p_now - p_prev) * 10.0).round() / 10.0));
+                }
             }
         }
 
         if let Some(daily) = root.get("daily") {
-            let hi = daily
-                .get("temperature_2m_max")
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first())
-                .and_then(|v| v.as_f64());
-            let lo = daily
-                .get("temperature_2m_min")
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first())
-                .and_then(|v| v.as_f64());
-            if let (Some(h), Some(l)) = (hi, lo) {
+            let last_f64 = |k: &str| -> Option<f64> {
+                daily.get(k)?.as_array()?.last()?.as_f64()
+            };
+            if let (Some(h), Some(l)) = (last_f64("temperature_2m_max"), last_f64("temperature_2m_min")) {
                 temp_delta = Some(((h - l) * 10.0).round() / 10.0);
                 if temp_c.is_none() {
                     temp_c = Some((((h + l) / 2.0) * 10.0).round() / 10.0);
                 }
             }
             if humidity.is_none() {
-                humidity = daily
-                    .get("relative_humidity_2m_mean")
-                    .and_then(|v| v.as_array())
-                    .and_then(|a| a.first())
-                    .and_then(|v| v.as_f64());
+                humidity = last_f64("relative_humidity_2m_mean");
             }
             if weather_code.is_none() {
                 weather_code = daily
                     .get("weather_code")
                     .and_then(|v| v.as_array())
-                    .and_then(|a| a.first())
+                    .and_then(|a| a.last())
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string());
+            }
+            if let Some(uv) = last_f64("uv_index_max") {
+                ext.insert("uvIndex".into(), json!(uv));
+            }
+            if *mode == ContextSourceMode::Historical {
+                if let Some(arr) = daily.get("surface_pressure_mean").and_then(|v| v.as_array()) {
+                    if let Some(p_last) = arr.last().and_then(|v| v.as_f64()) {
+                        pressure = Some(p_last);
+                        if arr.len() >= 2 {
+                            if let Some(p_prev) = arr[arr.len() - 2].as_f64() {
+                                ext.insert("pressureDelta24hHpa".into(), json!(((p_last - p_prev) * 10.0).round() / 10.0));
+                            }
+                        }
+                    }
+                }
+                if let Some(v) = last_f64("apparent_temperature_mean") { ext.insert("apparentTempC".into(), json!(v)); }
+                if let Some(v) = last_f64("dew_point_2m_mean") { ext.insert("dewPointC".into(), json!(v)); }
+                if let Some(v) = last_f64("precipitation_sum") { ext.insert("precipitationMm".into(), json!(v)); }
+                if let Some(v) = last_f64("wind_speed_10m_max") { ext.insert("windSpeedKmh".into(), json!(v)); }
             }
         }
 
         Some(ContextSnapshot {
-            id: generate_uuidv7(Some(now)),
+            id: generate_uuidv7(Some(now + 1)),
             entry_id: entry_id.to_string(),
             provider_key: "open_meteo_weather".to_string(),
             source_mode: mode.clone(),
@@ -193,7 +396,7 @@ impl WeatherService {
             aqi: None,
             pm25: None,
             weather_code,
-            raw_payload_json: None,
+            raw_payload_json: Some(Value::Object(ext).to_string()),
             updated_at: now,
             deleted_at: None,
             device_id: device_id.to_string(),
@@ -210,14 +413,15 @@ impl WeatherService {
         now: EpochMs,
     ) -> Option<ContextSnapshot> {
         let date_key = format_local_date_key(occurred_at);
+        let vars = "pm2_5,pm10,dust,ozone,nitrogen_dioxide,uv_index,us_aqi";
         let url = if *mode == ContextSourceMode::Live {
             format!(
-                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={}&longitude={}&current=pm2_5,us_aqi&timezone=auto",
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={}&longitude={}&current={vars}&timezone=auto",
                 city.latitude, city.longitude
             )
         } else {
             format!(
-                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={}&longitude={}&start_date={}&end_date={}&hourly=pm2_5,us_aqi&timezone=auto",
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={}&longitude={}&start_date={}&end_date={}&hourly={vars}&timezone=auto",
                 city.latitude, city.longitude, date_key, date_key
             )
         };
@@ -231,40 +435,47 @@ impl WeatherService {
 
         let mut pm25 = None;
         let mut aqi = None;
+        let mut ext = serde_json::Map::new();
+        ext.insert("endpoint".into(), json!("air-quality"));
 
         if *mode == ContextSourceMode::Live {
             if let Some(cur) = root.get("current") {
                 pm25 = cur.get("pm2_5").and_then(|v| v.as_f64());
-                aqi = cur
-                    .get("us_aqi")
-                    .and_then(|v| v.as_f64())
-                    .map(|n| n.round() as i32);
+                aqi = cur.get("us_aqi").and_then(|v| v.as_f64()).map(|n| n.round() as i32);
+                if let Some(v) = cur.get("pm10").and_then(|v| v.as_f64()) { ext.insert("pm10".into(), json!(v)); }
+                if let Some(v) = cur.get("dust").and_then(|v| v.as_f64()) { ext.insert("dust".into(), json!(v)); }
+                if let Some(v) = cur.get("ozone").and_then(|v| v.as_f64()) { ext.insert("ozone".into(), json!(v)); }
+                if let Some(v) = cur.get("nitrogen_dioxide").and_then(|v| v.as_f64()) { ext.insert("no2".into(), json!(v)); }
+                if let Some(v) = cur.get("uv_index").and_then(|v| v.as_f64()) { ext.insert("uvIndex".into(), json!(v)); }
             }
         } else if let Some(hourly) = root.get("hourly") {
-            let pms: Vec<f64> = hourly
-                .get("pm2_5")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
-                .unwrap_or_default();
-            if !pms.is_empty() {
-                pm25 = Some(((pms.iter().sum::<f64>() / pms.len() as f64) * 10.0).round() / 10.0);
-            }
-            let aqis: Vec<f64> = hourly
-                .get("us_aqi")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
-                .unwrap_or_default();
-            if !aqis.is_empty() {
-                aqi = Some((aqis.iter().sum::<f64>() / aqis.len() as f64).round() as i32);
-            }
+            let avg_key = |k: &str| -> Option<f64> {
+                let vals: Vec<f64> = hourly
+                    .get(k)
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default();
+                if vals.is_empty() {
+                    None
+                } else {
+                    Some(((vals.iter().sum::<f64>() / vals.len() as f64) * 10.0).round() / 10.0)
+                }
+            };
+            pm25 = avg_key("pm2_5");
+            aqi = avg_key("us_aqi").map(|v| v.round() as i32);
+            if let Some(v) = avg_key("pm10") { ext.insert("pm10".into(), json!(v)); }
+            if let Some(v) = avg_key("dust") { ext.insert("dust".into(), json!(v)); }
+            if let Some(v) = avg_key("ozone") { ext.insert("ozone".into(), json!(v)); }
+            if let Some(v) = avg_key("nitrogen_dioxide") { ext.insert("no2".into(), json!(v)); }
+            if let Some(v) = avg_key("uv_index") { ext.insert("uvIndex".into(), json!(v)); }
         }
 
-        if pm25.is_none() && aqi.is_none() {
+        if pm25.is_none() && aqi.is_none() && !ext.contains_key("pm10") && !ext.contains_key("dust") {
             return None;
         }
 
         Some(ContextSnapshot {
-            id: generate_uuidv7(Some(now)),
+            id: generate_uuidv7(Some(now + 2)),
             entry_id: entry_id.to_string(),
             provider_key: "open_meteo_aqi".to_string(),
             source_mode: mode.clone(),
@@ -279,7 +490,7 @@ impl WeatherService {
             aqi,
             pm25,
             weather_code: None,
-            raw_payload_json: None,
+            raw_payload_json: Some(Value::Object(ext).to_string()),
             updated_at: now,
             deleted_at: None,
             device_id: device_id.to_string(),

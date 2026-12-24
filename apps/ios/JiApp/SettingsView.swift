@@ -123,6 +123,9 @@ private struct WeatherLocationSettingsView: View {
     @State private var locating = false
     @State private var geoProvider: GeocodingProvider = .nominatim
     @State private var geoCustomUrl = ""
+    @State private var qwHost = ""
+    @State private var qwKey = ""
+    @State private var qwBusy = false
     @State private var notice: String? = nil
 
     var body: some View {
@@ -201,12 +204,47 @@ private struct WeatherLocationSettingsView: View {
                     .fontWeight(.semibold)
                 }
             }
+
+            Section("和风天气（选填）") {
+                Text("填个人免费 Key 后实时记录优先用国内实测并补充过敏指数，补记自动回退历史气象")
+                    .font(.caption)
+                    .foregroundStyle(JiTheme.textTertiary)
+                TextField("接口域名（如 https://xxxx.re.qweatherapi.com）", text: $qwHost)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("API 密钥（留空则默认 Open-Meteo）", text: $qwKey)
+                HStack {
+                    Button(qwBusy ? "测试中…" : "测试连接") {
+                        let cfg = QWeatherConfig(apiHost: qwHost, apiKey: qwKey)
+                        qwBusy = true
+                        notice = nil
+                        Task {
+                            defer { qwBusy = false }
+                            do {
+                                try await state.testQWeatherConnection(cfg)
+                                notice = "和风天气连接正常"
+                            } catch {
+                                notice = error.localizedDescription
+                            }
+                        }
+                    }
+                    .disabled(qwBusy)
+                    Spacer()
+                    Button("保存") {
+                        state.saveQWeatherConfig(QWeatherConfig(apiHost: qwHost, apiKey: qwKey))
+                        notice = qwHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "已清除和风天气配置" : "已保存和风天气配置"
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
         }
         .navigationTitle("天气与定位")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             geoProvider = state.geocodingConfig.provider
             geoCustomUrl = state.geocodingConfig.customUrl
+            qwHost = state.qweatherConfig.apiHost
+            qwKey = state.qweatherConfig.apiKey
         }
         .sheet(isPresented: $cityPickerPresented) {
             CityPickerSheet(onSelect: { city in

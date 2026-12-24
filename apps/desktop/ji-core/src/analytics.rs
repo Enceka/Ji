@@ -20,6 +20,20 @@ pub struct MergedWeatherView {
     pub temp_delta_24h_c: Option<f64>,
     pub aqi: Option<i32>,
     pub pm25: Option<f64>,
+    pub apparent_temp_c: Option<f64>,
+    pub dew_point_c: Option<f64>,
+    pub pressure_delta_24h_hpa: Option<f64>,
+    pub wind_speed_kmh: Option<f64>,
+    pub precipitation_mm: Option<f64>,
+    pub pm10: Option<f64>,
+    pub dust: Option<f64>,
+    pub ozone: Option<f64>,
+    pub no2: Option<f64>,
+    pub uv_index: Option<f64>,
+    pub allergy_level: Option<i32>,
+    pub allergy_category: Option<String>,
+    pub flu_level: Option<i32>,
+    pub flu_category: Option<String>,
 }
 
 impl MergedWeatherView {
@@ -27,16 +41,16 @@ impl MergedWeatherView {
         if contexts.is_empty() {
             return None;
         }
+        let mut ordered: Vec<&ContextSnapshot> = contexts.iter().collect();
+        ordered.sort_by_key(|c| if c.provider_key == "qweather_live" { 0 } else { 1 });
+
         let mut out = Self::default();
-        for ctx in contexts {
+        for ctx in ordered {
             if out.location_label.is_none() {
                 out.location_label = ctx.location_label.clone();
             }
             if out.weather_code.is_none() {
                 out.weather_code = ctx.weather_code.clone();
-                if let Some(code) = ctx.weather_code.as_deref() {
-                    out.weather_text = describe_weather_code(code).map(|s| s.to_string());
-                }
             }
             if out.temperature_c.is_none() {
                 out.temperature_c = ctx.temperature_c;
@@ -55,6 +69,42 @@ impl MergedWeatherView {
             }
             if out.pm25.is_none() {
                 out.pm25 = ctx.pm25;
+            }
+            if let Some(raw) = ctx.raw_payload_json.as_deref() {
+                if let Ok(obj) = serde_json::from_str::<serde_json::Value>(raw) {
+                    let num = |k: &str| obj.get(k).and_then(|v| v.as_f64());
+                    let str_v = |k: &str| {
+                        obj.get(k)
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                    };
+                    if out.weather_text.is_none() { out.weather_text = str_v("weatherText"); }
+                    if out.apparent_temp_c.is_none() { out.apparent_temp_c = num("apparentTempC"); }
+                    if out.dew_point_c.is_none() { out.dew_point_c = num("dewPointC"); }
+                    if out.pressure_delta_24h_hpa.is_none() { out.pressure_delta_24h_hpa = num("pressureDelta24hHpa"); }
+                    if out.wind_speed_kmh.is_none() { out.wind_speed_kmh = num("windSpeedKmh"); }
+                    if out.precipitation_mm.is_none() { out.precipitation_mm = num("precipitationMm"); }
+                    if out.pm10.is_none() { out.pm10 = num("pm10"); }
+                    if out.dust.is_none() { out.dust = num("dust"); }
+                    if out.ozone.is_none() { out.ozone = num("ozone"); }
+                    if out.no2.is_none() { out.no2 = num("no2"); }
+                    if out.uv_index.is_none() { out.uv_index = num("uvIndex"); }
+                    if out.allergy_level.is_none() {
+                        out.allergy_level = num("allergyLevel").map(|v| v.round() as i32);
+                    }
+                    if out.allergy_category.is_none() { out.allergy_category = str_v("allergyCategory"); }
+                    if out.flu_level.is_none() {
+                        out.flu_level = num("fluLevel").map(|v| v.round() as i32);
+                    }
+                    if out.flu_category.is_none() { out.flu_category = str_v("fluCategory"); }
+                }
+            }
+        }
+        if out.weather_text.is_none() {
+            if let Some(code) = out.weather_code.as_deref() {
+                out.weather_text = describe_weather_code(code).map(|s| s.to_string());
             }
         }
         Some(out)
@@ -665,7 +715,7 @@ pub fn analyze_local_correlations(
         }
     };
 
-    let factors = vec![
+    let mut factors = vec![
         make_factor(
             "humidity_lt_35",
             "湿度 < 35%",
@@ -697,6 +747,33 @@ pub fn analyze_local_correlations(
             |w| w.humidity_pct.unwrap_or(0.0) > 60.0,
         ),
     ];
+    let pd_factor = make_factor(
+        "pressure_drop_5",
+        "气压骤降 > 5hPa",
+        |w| w.pressure_delta_24h_hpa.is_some(),
+        |w| w.pressure_delta_24h_hpa.unwrap_or(0.0) <= -5.0,
+    );
+    if pd_factor.eligible_count > 0 {
+        factors.push(pd_factor);
+    }
+    let pm10_factor = make_factor(
+        "pm10_gt_100",
+        "PM10 > 100",
+        |w| w.pm10.is_some(),
+        |w| w.pm10.unwrap_or(0.0) > 100.0,
+    );
+    if pm10_factor.eligible_count > 0 {
+        factors.push(pm10_factor);
+    }
+    let allergy_factor = make_factor(
+        "allergy_high",
+        "过敏易发 ≥ 3 级",
+        |w| w.allergy_level.is_some(),
+        |w| w.allergy_level.unwrap_or(0) >= 3,
+    );
+    if allergy_factor.eligible_count > 0 {
+        factors.push(allergy_factor);
+    }
 
     let mut tag_counts: HashMap<String, usize> = HashMap::new();
     for item in entries {
@@ -945,6 +1022,15 @@ pub fn build_analysis_digest_json(
                 if let Some(p) = wv.pm25 {
                     w_parts.push(format!("PM{}", p.round() as i32));
                 }
+                if let Some(pd) = wv.pressure_delta_24h_hpa.filter(|v| v.abs() >= 4.0) {
+                    w_parts.push(format!("压{}{}", if pd > 0.0 { "+" } else { "" }, pd.round() as i32));
+                }
+                if let Some(ref ac) = wv.allergy_category {
+                    w_parts.push(format!("过敏:{ac}"));
+                }
+                if let Some(d) = wv.dust.filter(|v| *v >= 50.0) {
+                    w_parts.push(format!("沙{}", d.round() as i32));
+                }
             }
             let raw_note = item.entry.note.trim();
             let clipped: String = if raw_note.chars().count() > 48 {
@@ -1015,7 +1101,7 @@ pub fn build_analysis_digest_json(
 
 pub fn export_entries_to_csv(entries: &[EntryWithContext]) -> String {
     let mut lines = vec![
-        "\u{FEFF}日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5".to_string(),
+        "\u{FEFF}日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,PM10,扬沙,臭氧,24h气压变化hPa,露点C,紫外线,过敏指数".to_string(),
     ];
     let esc = |s: &str| -> String {
         if s.contains(',') || s.contains('"') || s.contains('\n') {
@@ -1059,6 +1145,33 @@ pub fn export_entries_to_csv(entries: &[EntryWithContext]) -> String {
             w.as_ref()
                 .and_then(|x| x.pm25)
                 .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.pm10)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.dust)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.ozone)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.pressure_delta_24h_hpa)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.dew_point_c)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.uv_index)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_default(),
+            w.as_ref()
+                .and_then(|x| x.allergy_category.clone())
                 .unwrap_or_default(),
         ];
         lines.push(cols.iter().map(|c| esc(c)).collect::<Vec<_>>().join(","));

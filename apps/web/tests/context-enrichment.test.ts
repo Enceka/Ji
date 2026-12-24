@@ -11,6 +11,7 @@ import {
   OPEN_METEO_FORECAST_BASE,
   OpenMeteoAirQualityProvider,
   OpenMeteoWeatherProvider,
+  QWeatherProvider,
 } from '@/domain/context/openMeteoProviders';
 import type { HttpFetcher, LocationResolver } from '@/domain/context/types';
 import { RecordingService } from '@/domain/recording/recordingService';
@@ -305,5 +306,133 @@ describe('ContextEnrichmentPipeline & Open-Meteo Providers', () => {
     expect(restored.label).toBe('浦东新区');
     expect(restored.region).toBe('上海市 · 中国');
     expect(restored.latitude).toBeCloseTo(31.2215, 3);
+  });
+
+  it('captures extended Open-Meteo metrics (pressure drop, PM10, dust, UV) and QWeather live allergy index', async () => {
+    const store = new SqliteStore(createNodeSqliteExecutor());
+    await store.init();
+    const recSvc = new RecordingService(store);
+    const topic = await recSvc.createTopic({ name: '鼻炎鼻塞' });
+
+    const mockFetcher: HttpFetcher = async (url, init) => {
+      if (url.startsWith('https://demo.qweatherapi.com/v7/weather/now')) {
+        expect(init?.headers?.['X-QW-Api-Key']).toBe('qw-test-key');
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              code: '200',
+              now: {
+                temp: '14',
+                feelsLike: '12',
+                humidity: '32',
+                pressure: '1010',
+                dew: '2',
+                windSpeed: '18',
+                precip: '0.0',
+                text: '多云',
+              },
+            };
+          },
+        };
+      }
+      if (url.startsWith('https://demo.qweatherapi.com/v7/air/now')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              code: '200',
+              now: { aqi: '88', pm2p5: '64', pm10: '112', o3: '70', no2: '35' },
+            };
+          },
+        };
+      }
+      if (url.startsWith('https://demo.qweatherapi.com/v7/indices/1d')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              code: '200',
+              daily: [
+                { type: '7', level: '4', category: '易发' },
+                { type: '9', level: '3', category: '较易发' },
+              ],
+            };
+          },
+        };
+      }
+      if (url.startsWith(OPEN_METEO_FORECAST_BASE)) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              hourly: {
+                time: ['2026-12-23T09:00', '2026-12-24T09:00'],
+                temperature_2m: [20, 14],
+                relative_humidity_2m: [45, 34],
+                apparent_temperature: [19, 12],
+                dew_point_2m: [8, 2],
+                surface_pressure: [1017, 1010],
+                precipitation: [0, 0],
+                wind_speed_10m: [10, 18],
+                weather_code: [0, 2],
+              },
+            };
+          },
+        };
+      }
+      if (url.startsWith(OPEN_METEO_AQI_BASE)) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              hourly: {
+                time: ['2026-12-24T09:00'],
+                pm2_5: [55],
+                pm10: [105],
+                dust: [68],
+                ozone: [66],
+                nitrogen_dioxide: [30],
+                uv_index: [5.5],
+                us_aqi: [95],
+              },
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const pipeline = new ContextEnrichmentPipeline(store, beijingResolver, [
+      new QWeatherProvider(
+        () => ({ apiHost: 'https://demo.qweatherapi.com', apiKey: 'qw-test-key' }),
+        mockFetcher
+      ),
+      new OpenMeteoWeatherProvider(mockFetcher),
+      new OpenMeteoAirQualityProvider(mockFetcher),
+    ]);
+
+    const nowMs = new Date(2026, 11, 24, 9, 10, 0).getTime();
+    const entry = await recSvc.recordEvent({
+      topicId: topic.id,
+      occurredAt: new Date(2026, 11, 24, 9, 0, 0).getTime(),
+      recordedAt: nowMs,
+    });
+    expect(await pipeline.enrichEntry(entry.id, nowMs)).toBe(true);
+
+    const summary = mergeContextSnapshots(await store.listContextsByEntryIds([entry.id]));
+    expect(summary?.weatherText).toBe('多云');
+    expect(summary?.pm25).toBe(64);
+    expect(summary?.pm10).toBe(112);
+    expect(summary?.allergyLevel).toBe(4);
+    expect(summary?.allergyCategory).toBe('易发');
+    expect(summary?.pressureDelta24hHpa).toBe(-7);
+    expect(summary?.dust).toBe(68);
+    expect(summary?.uvIndex).toBe(5.5);
   });
 });

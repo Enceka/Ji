@@ -32,6 +32,27 @@ public struct GeocodingConfig: Equatable, Sendable {
     }
 }
 
+public struct QWeatherConfig: Equatable, Sendable {
+    public var apiHost: String
+    public var apiKey: String
+
+    public init(apiHost: String = "", apiKey: String = "") {
+        self.apiHost = apiHost
+        self.apiKey = apiKey
+    }
+
+    public var isConfigured: Bool {
+        !normalizedHost.isEmpty && !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var normalizedHost: String {
+        let trimmed = apiHost.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty { return "" }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") { return trimmed }
+        return "https://\(trimmed)"
+    }
+}
+
 public struct ResolvedLocation: Equatable, Sendable {
     public var latitude: Double
     public var longitude: Double
@@ -60,6 +81,7 @@ public final class WeatherService: @unchecked Sendable {
         store: SQLiteStore,
         entryId: String,
         location: ResolvedLocation,
+        qweatherConfig: QWeatherConfig = QWeatherConfig(),
         nowMs: EpochMs = DateKeyFormatter.nowMs()
     ) async -> Bool {
         guard var entry = try? store.getEntryById(entryId) else { return false }
@@ -69,6 +91,18 @@ public final class WeatherService: @unchecked Sendable {
         let mode: ContextSourceMode = isHistorical ? .historical : .live
 
         var anySuccess = false
+
+        if !isHistorical && qweatherConfig.isConfigured,
+           let qwSnap = await fetchQWeatherLive(
+               entryId: entry.id,
+               location: location,
+               config: qweatherConfig,
+               deviceId: devId,
+               nowMs: nowMs
+           ) {
+            try? store.upsertContextSnapshot(qwSnap)
+            anySuccess = true
+        }
 
         if let weatherSnap = await fetchWeather(
             entryId: entry.id,
@@ -101,6 +135,131 @@ public final class WeatherService: @unchecked Sendable {
         return anySuccess
     }
 
+    public func testQWeatherConnection(config: QWeatherConfig) async throws {
+        let host = config.normalizedHost
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { throw RemoteServiceError.message("请先填写和风天气接口域名（API Host）") }
+        guard !key.isEmpty else { throw RemoteServiceError.message("请先填写和风天气 API 密钥") }
+        guard let url = URL(string: "\(host)/v7/weather/now?location=116.41,39.90&lang=zh") else {
+            throw RemoteServiceError.message("接口域名格式有误")
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        req.setValue(key, forHTTPHeaderField: "X-QW-Api-Key")
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw RemoteServiceError.message("和风天气密钥无效或无权限，请核对 API Host 与 Key")
+        }
+        guard (200..<300).contains(code),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            throw RemoteServiceError.message("和风天气连接失败（状态码 \(code)）")
+        }
+        if let qwCode = json["code"] as? String, qwCode != "200" {
+            throw RemoteServiceError.message("和风天气返回错误码：\(qwCode)")
+        }
+    }
+
+    private func fetchQWeatherLive(
+        entryId: String,
+        location: ResolvedLocation,
+        config: QWeatherConfig,
+        deviceId: String,
+        nowMs: EpochMs
+    ) async -> ContextSnapshot? {
+        let host = config.normalizedHost
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, !key.isEmpty else { return nil }
+        let loc = String(format: "%.2f,%.2f", location.longitude, location.latitude)
+
+        let sessionRef = self.session
+        let getJson: @Sendable (String) async -> [String: Any]? = { path in
+            guard let url = URL(string: "\(host)\(path)") else { return nil }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            req.setValue(key, forHTTPHeaderField: "X-QW-Api-Key")
+            guard let (data, resp) = try? await sessionRef.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (obj["code"] as? String) == "200"
+            else { return nil }
+            return obj
+        }
+
+        async let wTask = getJson("/v7/weather/now?location=\(loc)&lang=zh")
+        async let aTask = getJson("/v7/air/now?location=\(loc)&lang=zh")
+        async let iTask = getJson("/v7/indices/1d?type=7,9&location=\(loc)&lang=zh")
+        let (wJson, aJson, iJson) = await (wTask, aTask, iTask)
+
+        var tempC: Double?
+        var humPct: Double?
+        var pressHpa: Double?
+        var aqi: Int?
+        var pm25: Double?
+        var ext: [String: Any] = ["endpoint": "qweather"]
+
+        if let now = wJson?["now"] as? [String: Any] {
+            if let s = now["temp"] as? String { tempC = Double(s) }
+            if let s = now["humidity"] as? String { humPct = Double(s) }
+            if let s = now["pressure"] as? String { pressHpa = Double(s) }
+            if let s = now["feelsLike"] as? String, let v = Double(s) { ext["apparentTempC"] = v }
+            if let s = now["dew"] as? String, let v = Double(s) { ext["dewPointC"] = v }
+            if let s = now["windSpeed"] as? String, let v = Double(s) { ext["windSpeedKmh"] = v }
+            if let s = now["precip"] as? String, let v = Double(s) { ext["precipitationMm"] = v }
+            if let t = now["text"] as? String, !t.isEmpty { ext["weatherText"] = t }
+        }
+
+        if let now = aJson?["now"] as? [String: Any] {
+            if let s = now["aqi"] as? String, let v = Double(s) { aqi = Int(v.rounded()) }
+            if let s = now["pm2p5"] as? String { pm25 = Double(s) }
+            if let s = now["pm10"] as? String, let v = Double(s) { ext["pm10"] = v }
+            if let s = now["o3"] as? String, let v = Double(s) { ext["ozone"] = v }
+            if let s = now["no2"] as? String, let v = Double(s) { ext["no2"] = v }
+        }
+
+        if let daily = iJson?["daily"] as? [[String: Any]] {
+            for item in daily {
+                let t = item["type"] as? String
+                if t == "7" {
+                    if let s = item["level"] as? String, let v = Int(s) { ext["allergyLevel"] = v }
+                    if let c = item["category"] as? String, !c.isEmpty { ext["allergyCategory"] = c }
+                } else if t == "9" {
+                    if let s = item["level"] as? String, let v = Int(s) { ext["fluLevel"] = v }
+                    if let c = item["category"] as? String, !c.isEmpty { ext["fluCategory"] = c }
+                }
+            }
+        }
+
+        guard tempC != nil || humPct != nil || aqi != nil || pm25 != nil || ext["allergyLevel"] != nil else {
+            return nil
+        }
+
+        let rawJson = (try? JSONSerialization.data(withJSONObject: ext)).flatMap { String(data: $0, encoding: .utf8) }
+        return ContextSnapshot(
+            id: UUIDv7.generate(nowMs: nowMs),
+            entryId: entryId,
+            providerKey: "qweather_live",
+            sourceMode: .live,
+            capturedAt: nowMs,
+            latitude: location.latitude,
+            longitude: location.longitude,
+            locationLabel: location.label,
+            temperatureC: tempC,
+            humidityPct: humPct,
+            pressureHpa: pressHpa,
+            tempDelta24hC: nil,
+            aqi: aqi,
+            pm25: pm25,
+            weatherCode: nil,
+            rawPayloadJson: rawJson,
+            updatedAt: nowMs,
+            deletedAt: nil,
+            deviceId: deviceId,
+            syncVersion: 1
+        )
+    }
+
     private func fetchWeather(
         entryId: String,
         occurredAt: EpochMs,
@@ -110,11 +269,12 @@ public final class WeatherService: @unchecked Sendable {
         nowMs: EpochMs
     ) async -> ContextSnapshot? {
         let dateKey = DateKeyFormatter.formatLocalDateKey(ms: occurredAt)
+        let prevDateKey = DateKeyFormatter.formatLocalDateKey(ms: occurredAt - 86_400_000)
         let urlStr: String
         if mode == .live {
-            urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(location.latitude)&longitude=\(location.longitude)&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+            urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(location.latitude)&longitude=\(location.longitude)&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,surface_pressure,precipitation,wind_speed_10m,weather_code&hourly=surface_pressure&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&past_days=1&forecast_days=1"
         } else {
-            urlStr = "https://archive-api.open-meteo.com/v1/archive?latitude=\(location.latitude)&longitude=\(location.longitude)&start_date=\(dateKey)&end_date=\(dateKey)&daily=temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,weather_code&timezone=auto"
+            urlStr = "https://archive-api.open-meteo.com/v1/archive?latitude=\(location.latitude)&longitude=\(location.longitude)&start_date=\(prevDateKey)&end_date=\(dateKey)&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_mean,relative_humidity_2m_mean,dew_point_2m_mean,surface_pressure_mean,precipitation_sum,wind_speed_10m_max,weather_code&timezone=auto"
         }
 
         guard let url = URL(string: urlStr),
@@ -128,31 +288,66 @@ public final class WeatherService: @unchecked Sendable {
         var pressure: Double?
         var tempDelta: Double?
         var weatherCode: String?
+        var ext: [String: Any] = ["endpoint": mode == .live ? "forecast" : "archive"]
 
         if mode == .live, let current = root["current"] as? [String: Any] {
             tempC = current["temperature_2m"] as? Double
             humidity = current["relative_humidity_2m"] as? Double
             pressure = current["surface_pressure"] as? Double
+            if let v = current["apparent_temperature"] as? Double { ext["apparentTempC"] = v }
+            if let v = current["dew_point_2m"] as? Double { ext["dewPointC"] = v }
+            if let v = current["precipitation"] as? Double { ext["precipitationMm"] = v }
+            if let v = current["wind_speed_10m"] as? Double { ext["windSpeedKmh"] = v }
             if let wc = current["weather_code"] as? Int { weatherCode = String(wc) }
+            if let pNow = pressure,
+               let hourly = root["hourly"] as? [String: Any],
+               let pArr = (hourly["surface_pressure"] as? [Any])?.compactMap({ $0 as? Double }),
+               let pPrev = pArr.first {
+                ext["pressureDelta24hHpa"] = ((pNow - pPrev) * 10.0).rounded() / 10.0
+            }
         }
 
         if let daily = root["daily"] as? [String: Any] {
-            let maxArr = daily["temperature_2m_max"] as? [Double?]
-            let minArr = daily["temperature_2m_min"] as? [Double?]
-            if let hi = maxArr?.first ?? nil, let lo = minArr?.first ?? nil {
+            let maxArr = (daily["temperature_2m_max"] as? [Any])?.compactMap { $0 as? Double } ?? []
+            let minArr = (daily["temperature_2m_min"] as? [Any])?.compactMap { $0 as? Double } ?? []
+            if let hi = maxArr.last, let lo = minArr.last {
                 tempDelta = ((hi - lo) * 10.0).rounded() / 10.0
                 if tempC == nil {
                     tempC = (((hi + lo) / 2.0) * 10.0).rounded() / 10.0
                 }
             }
-            if humidity == nil, let hArr = daily["relative_humidity_2m_mean"] as? [Double?], let h = hArr.first ?? nil {
+            if humidity == nil, let hArr = (daily["relative_humidity_2m_mean"] as? [Any])?.compactMap({ $0 as? Double }), let h = hArr.last {
                 humidity = h
             }
-            if weatherCode == nil, let wArr = daily["weather_code"] as? [Int?], let w = wArr.first ?? nil {
+            if weatherCode == nil, let wArr = (daily["weather_code"] as? [Any])?.compactMap({ $0 as? Int }), let w = wArr.last {
                 weatherCode = String(w)
+            }
+            if let uvArr = (daily["uv_index_max"] as? [Any])?.compactMap({ $0 as? Double }), let uv = uvArr.last {
+                ext["uvIndex"] = uv
+            }
+            if mode == .historical {
+                if let pArr = (daily["surface_pressure_mean"] as? [Any])?.compactMap({ $0 as? Double }), let pLast = pArr.last {
+                    pressure = pLast
+                    if pArr.count >= 2 {
+                        ext["pressureDelta24hHpa"] = ((pLast - pArr[pArr.count - 2]) * 10.0).rounded() / 10.0
+                    }
+                }
+                if let arr = (daily["apparent_temperature_mean"] as? [Any])?.compactMap({ $0 as? Double }), let v = arr.last {
+                    ext["apparentTempC"] = v
+                }
+                if let arr = (daily["dew_point_2m_mean"] as? [Any])?.compactMap({ $0 as? Double }), let v = arr.last {
+                    ext["dewPointC"] = v
+                }
+                if let arr = (daily["precipitation_sum"] as? [Any])?.compactMap({ $0 as? Double }), let v = arr.last {
+                    ext["precipitationMm"] = v
+                }
+                if let arr = (daily["wind_speed_10m_max"] as? [Any])?.compactMap({ $0 as? Double }), let v = arr.last {
+                    ext["windSpeedKmh"] = v
+                }
             }
         }
 
+        let rawJson = (try? JSONSerialization.data(withJSONObject: ext)).flatMap { String(data: $0, encoding: .utf8) }
         return ContextSnapshot(
             id: UUIDv7.generate(nowMs: nowMs),
             entryId: entryId,
@@ -169,7 +364,7 @@ public final class WeatherService: @unchecked Sendable {
             aqi: nil,
             pm25: nil,
             weatherCode: weatherCode,
-            rawPayloadJson: nil,
+            rawPayloadJson: rawJson,
             updatedAt: nowMs,
             deletedAt: nil,
             deviceId: deviceId,
@@ -186,9 +381,10 @@ public final class WeatherService: @unchecked Sendable {
         nowMs: EpochMs
     ) async -> ContextSnapshot? {
         let dateKey = DateKeyFormatter.formatLocalDateKey(ms: occurredAt)
+        let vars = "pm2_5,pm10,dust,ozone,nitrogen_dioxide,uv_index,us_aqi"
         let urlStr = mode == .live
-            ? "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(location.latitude)&longitude=\(location.longitude)&current=pm2_5,us_aqi&timezone=auto"
-            : "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(location.latitude)&longitude=\(location.longitude)&start_date=\(dateKey)&end_date=\(dateKey)&hourly=pm2_5,us_aqi&timezone=auto"
+            ? "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(location.latitude)&longitude=\(location.longitude)&current=\(vars)&timezone=auto"
+            : "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(location.latitude)&longitude=\(location.longitude)&start_date=\(dateKey)&end_date=\(dateKey)&hourly=\(vars)&timezone=auto"
 
         guard let url = URL(string: urlStr),
               let (data, resp) = try? await session.data(from: url),
@@ -198,24 +394,36 @@ public final class WeatherService: @unchecked Sendable {
 
         var pm25: Double?
         var aqi: Int?
+        var ext: [String: Any] = ["endpoint": "air-quality"]
+
+        func avg(_ key: String, in dict: [String: Any]) -> Double? {
+            let vals = (dict[key] as? [Any])?.compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) } ?? []
+            guard !vals.isEmpty else { return nil }
+            return ((vals.reduce(0, +) / Double(vals.count)) * 10.0).rounded() / 10.0
+        }
 
         if mode == .live, let current = root["current"] as? [String: Any] {
             pm25 = current["pm2_5"] as? Double
             if let a = current["us_aqi"] as? Double { aqi = Int(a.rounded()) }
             else if let a = current["us_aqi"] as? Int { aqi = a }
+            if let v = current["pm10"] as? Double { ext["pm10"] = v }
+            if let v = current["dust"] as? Double { ext["dust"] = v }
+            if let v = current["ozone"] as? Double { ext["ozone"] = v }
+            if let v = current["nitrogen_dioxide"] as? Double { ext["no2"] = v }
+            if let v = current["uv_index"] as? Double { ext["uvIndex"] = v }
         } else if let hourly = root["hourly"] as? [String: Any] {
-            let pmArr = (hourly["pm2_5"] as? [Any])?.compactMap { $0 as? Double } ?? []
-            if !pmArr.isEmpty {
-                pm25 = ((pmArr.reduce(0, +) / Double(pmArr.count)) * 10.0).rounded() / 10.0
-            }
-            let aqiArr = (hourly["us_aqi"] as? [Any])?.compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) } ?? []
-            if !aqiArr.isEmpty {
-                aqi = Int((aqiArr.reduce(0, +) / Double(aqiArr.count)).rounded())
-            }
+            pm25 = avg("pm2_5", in: hourly)
+            if let a = avg("us_aqi", in: hourly) { aqi = Int(a.rounded()) }
+            if let v = avg("pm10", in: hourly) { ext["pm10"] = v }
+            if let v = avg("dust", in: hourly) { ext["dust"] = v }
+            if let v = avg("ozone", in: hourly) { ext["ozone"] = v }
+            if let v = avg("nitrogen_dioxide", in: hourly) { ext["no2"] = v }
+            if let v = avg("uv_index", in: hourly) { ext["uvIndex"] = v }
         }
 
-        guard pm25 != nil || aqi != nil else { return nil }
+        guard pm25 != nil || aqi != nil || ext["pm10"] != nil || ext["dust"] != nil else { return nil }
 
+        let rawJson = (try? JSONSerialization.data(withJSONObject: ext)).flatMap { String(data: $0, encoding: .utf8) }
         return ContextSnapshot(
             id: UUIDv7.generate(nowMs: nowMs),
             entryId: entryId,
@@ -227,6 +435,7 @@ public final class WeatherService: @unchecked Sendable {
             locationLabel: location.label,
             aqi: aqi,
             pm25: pm25,
+            rawPayloadJson: rawJson,
             updatedAt: nowMs,
             deletedAt: nil,
             deviceId: deviceId,

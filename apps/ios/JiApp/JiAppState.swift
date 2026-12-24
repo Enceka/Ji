@@ -133,6 +133,7 @@ public final class JiAppState: ObservableObject {
     @Published public var defaultCityKey: String = PresetCity.defaultKey
     @Published public var defaultCity: PresetCity = PresetCity.lookup(PresetCity.defaultKey)
     @Published public var geocodingConfig: GeocodingConfig = GeocodingConfig()
+    @Published public var qweatherConfig: QWeatherConfig = QWeatherConfig()
     @Published public var autoWeatherEnabled: Bool = true
     @Published public var themePreference: ThemePreference = .system
     @Published public var reminderRule: ReminderRule? = nil
@@ -186,6 +187,7 @@ public final class JiAppState: ObservableObject {
         let resolvedCity = PresetCity.parseStored(json: cityJson, fallbackKey: cityKey)
         let geoProviderRaw = (try? store.getMeta("geocoding_provider")) ?? "nominatim"
         let geoCustomUrl = (try? store.getMeta("geocoding_custom_url")) ?? ""
+        let qwHost = (try? store.getMeta("qweather_api_host")) ?? ""
         let autoWeather = ((try? store.getMeta("auto_weather_enabled")) ?? "1") != "0"
         let themeRaw = (try? store.getMeta("theme_preference")) ?? "system"
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
@@ -244,6 +246,10 @@ public final class JiAppState: ObservableObject {
         self.geocodingConfig = GeocodingConfig(
             provider: GeocodingProvider(rawValue: geoProviderRaw) ?? .nominatim,
             customUrl: geoCustomUrl
+        )
+        self.qweatherConfig = QWeatherConfig(
+            apiHost: qwHost,
+            apiKey: KeychainHelper.load(account: "qweather_api_key")
         )
         self.weatherBaselines = (try? store.listWeatherBaselines(cityKey: resolvedCity.key)) ?? []
         self.autoWeatherEnabled = autoWeather
@@ -331,14 +337,25 @@ public final class JiAppState: ObservableObject {
     public func triggerEnrichment(entryId: String, overrideCityKey: String? = nil, overrideCity: PresetCity? = nil) {
         let city = overrideCity ?? (overrideCityKey != nil ? PresetCity.lookup(overrideCityKey) : defaultCity)
         let loc = ResolvedLocation.fromCity(city)
+        let qw = qweatherConfig
         enrichingEntryIds.insert(entryId)
         Task {
-            _ = await weatherService.enrichEntry(store: store, entryId: entryId, location: loc)
+            _ = await weatherService.enrichEntry(store: store, entryId: entryId, location: loc, qweatherConfig: qw)
             await MainActor.run {
                 self.enrichingEntryIds.remove(entryId)
                 self.reload()
             }
         }
+    }
+
+    public func saveQWeatherConfig(_ config: QWeatherConfig) {
+        try? store.setMeta("qweather_api_host", value: config.apiHost.trimmingCharacters(in: .whitespacesAndNewlines))
+        KeychainHelper.save(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "qweather_api_key")
+        reload()
+    }
+
+    public func testQWeatherConnection(_ config: QWeatherConfig) async throws {
+        try await weatherService.testQWeatherConnection(config: config)
     }
 
     public func dismissYesterdayPrompt() {

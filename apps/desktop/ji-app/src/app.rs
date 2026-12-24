@@ -13,11 +13,11 @@ use gpui::{
 use ji_core::{
     AiAnalysisClient, AiClientConfig, AnalysisReport, DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline,
     EnrichmentStatus, EntryWithContext, EventEntry, EventTopic, GeocodingConfig,
-    GeocodingProvider, PresetCity, ReminderRule, ReminderStrategy, ReportPeriodType, SqliteStore,
-    SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient, analyze_cross_topic_links,
-    build_analysis_digest_json, decrypt_envelope, default_severity_labels, export_entries_to_csv,
-    format_local_date_key, generate_uuidv7, is_encrypted_payload, now_ms, parse_local_date_key,
-    resolve_severity_labels,
+    GeocodingProvider, PresetCity, QWeatherConfig, ReminderRule, ReminderStrategy,
+    ReportPeriodType, SqliteStore, SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient,
+    analyze_cross_topic_links, build_analysis_digest_json, decrypt_envelope,
+    default_severity_labels, export_entries_to_csv, format_local_date_key, generate_uuidv7,
+    is_encrypted_payload, now_ms, parse_local_date_key, resolve_severity_labels,
 };
 
 use crate::text_input::TextInput;
@@ -80,6 +80,7 @@ pub struct JiDesktopApp {
     pub reports: Vec<AnalysisReport>,
     pub default_city: PresetCity,
     pub geocoding_config: GeocodingConfig,
+    pub qweather_config: QWeatherConfig,
     pub ai_config: AiClientConfig,
     pub webdav_config: WebDavConfig,
     pub custom_severity_labels: HashMap<String, Vec<String>>,
@@ -137,6 +138,9 @@ pub struct JiDesktopApp {
     pub city_search_results: Vec<PresetCity>,
     pub is_city_searching: bool,
     pub geocoding_custom_url_input: Entity<TextInput>,
+    pub qw_host_input: Entity<TextInput>,
+    pub qw_key_input: Entity<TextInput>,
+    pub is_qw_testing: bool,
 
     // Settings: AI state
     pub ai_base_url_input: Entity<TextInput>,
@@ -208,6 +212,7 @@ impl JiDesktopApp {
             .unwrap_or_default();
         let reports = store.list_reports(None).unwrap_or_default();
         let geocoding_config = store.load_geocoding_config().unwrap_or_default();
+        let qweather_config = store.load_qweather_config().unwrap_or_default();
         let ai_config = store.load_ai_config().unwrap_or_default();
         let webdav_config = store.load_webdav_config().unwrap_or_default();
         let custom_severity_labels = store.load_topic_severity_labels().unwrap_or_default();
@@ -263,6 +268,20 @@ impl JiDesktopApp {
             "自定义搜索地址（可用 {query} 占位）",
             &geocoding_config.custom_url,
             false,
+            false,
+        );
+        let qw_host_input = make_input(
+            cx,
+            "如 https://xxxx.re.qweatherapi.com",
+            &qweather_config.api_host,
+            false,
+            false,
+        );
+        let qw_key_input = make_input(
+            cx,
+            "留空则默认使用 Open-Meteo",
+            &qweather_config.api_key,
+            true,
             false,
         );
 
@@ -345,6 +364,7 @@ impl JiDesktopApp {
             reports,
             default_city,
             geocoding_config,
+            qweather_config,
             ai_config,
             webdav_config,
             custom_severity_labels,
@@ -388,6 +408,9 @@ impl JiDesktopApp {
             city_search_results: vec![],
             is_city_searching: false,
             geocoding_custom_url_input,
+            qw_host_input,
+            qw_key_input,
+            is_qw_testing: false,
             ai_base_url_input,
             ai_model_input,
             ai_key_input,
@@ -567,6 +590,8 @@ impl JiDesktopApp {
             &self.topic_new_tag_input,
             &self.city_search_input,
             &self.geocoding_custom_url_input,
+            &self.qw_host_input,
+            &self.qw_key_input,
             &self.ai_base_url_input,
             &self.ai_model_input,
             &self.ai_key_input,
@@ -674,13 +699,14 @@ impl JiDesktopApp {
         cx.notify();
         let db_path = self.db_path.clone();
         let city = self.default_city.clone();
+        let qw = self.qweather_config.clone();
         let eid = entry_id.clone();
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_executor()
                 .spawn(async move {
                     if let Ok(bg_store) = SqliteStore::open(&db_path) {
-                        WeatherService::enrich_entry(&bg_store, &eid, &city)
+                        WeatherService::enrich_entry(&bg_store, &eid, &city, Some(&qw))
                     } else {
                         false
                     }
@@ -1258,6 +1284,55 @@ impl JiDesktopApp {
             let _ = store.save_geocoding_config(&self.geocoding_config);
         }
         self.set_status("自定义搜索源已保存", false, cx);
+    }
+
+    pub fn save_qweather_config(&mut self, cx: &mut Context<Self>) {
+        let cfg = QWeatherConfig {
+            api_host: self.qw_host_input.read(cx).value().trim().to_string(),
+            api_key: self.qw_key_input.read(cx).value().trim().to_string(),
+        };
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let _ = store.save_qweather_config(&cfg);
+        }
+        let configured = cfg.is_configured();
+        self.qweather_config = cfg;
+        self.set_status(
+            if configured {
+                "已保存和风天气配置"
+            } else {
+                "已清除和风天气配置，将使用 Open-Meteo"
+            },
+            false,
+            cx,
+        );
+    }
+
+    pub fn test_qweather_connection(&mut self, cx: &mut Context<Self>) {
+        if self.is_qw_testing {
+            return;
+        }
+        let cfg = QWeatherConfig {
+            api_host: self.qw_host_input.read(cx).value().trim().to_string(),
+            api_key: self.qw_key_input.read(cx).value().trim().to_string(),
+        };
+        self.is_qw_testing = true;
+        self.set_status("正在测试和风天气连接…", false, cx);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    WeatherService::test_qweather_connection(&cfg).map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.is_qw_testing = false;
+                match res {
+                    Ok(()) => view.set_status("和风天气连接正常", false, cx),
+                    Err(e) => view.set_status(e, true, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn search_cities(&mut self, cx: &mut Context<Self>) {

@@ -210,6 +210,24 @@ export function RecordPage() {
                     {weather.pm25 != null && (
                       <span className="ctx-chip">PM2.5 {Math.round(weather.pm25)}</span>
                     )}
+                    {weather.pressureDelta24hHpa != null && Math.abs(weather.pressureDelta24hHpa) >= 4 && (
+                      <span className="ctx-chip">
+                        气压 {weather.pressureDelta24hHpa > 0 ? '+' : ''}
+                        {weather.pressureDelta24hHpa}hPa
+                      </span>
+                    )}
+                    {weather.allergyCategory && (
+                      <span className="ctx-chip">过敏 {weather.allergyCategory}</span>
+                    )}
+                    {weather.pm10 != null && weather.pm10 > 80 && (
+                      <span className="ctx-chip">PM10 {Math.round(weather.pm10)}</span>
+                    )}
+                    {weather.dust != null && weather.dust >= 50 && (
+                      <span className="ctx-chip">扬沙 {Math.round(weather.dust)}</span>
+                    )}
+                    {weather.uvIndex != null && weather.uvIndex >= 5 && (
+                      <span className="ctx-chip">紫外线 {weather.uvIndex.toFixed(1)}</span>
+                    )}
                   </div>
                 ) : (
                   <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>

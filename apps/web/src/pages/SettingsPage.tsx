@@ -40,6 +40,7 @@ export function SettingsPage() {
     topicSeverityLabels,
     defaultCity,
     geocodingConfig,
+    qweatherConfig,
     autoWeatherEnabled,
     themePreference,
     reminderRule,
@@ -52,6 +53,8 @@ export function SettingsPage() {
     deleteTopic,
     setDefaultCity,
     saveGeocodingConfig,
+    saveQWeatherConfig,
+    testQWeather,
     detectCurrentLocation,
     findCities,
     setAutoWeatherEnabled,
@@ -78,6 +81,8 @@ export function SettingsPage() {
 
   const [geoProvider, setGeoProvider] = useState<GeocodingProvider>(geocodingConfig.provider);
   const [geoCustomUrl, setGeoCustomUrl] = useState(geocodingConfig.customUrl);
+  const [qwHost, setQwHost] = useState(qweatherConfig.apiHost);
+  const [qwKey, setQwKey] = useState(qweatherConfig.apiKey);
 
   const [baseUrl, setBaseUrl] = useState(aiConfig.baseUrl);
   const [model, setModel] = useState(aiConfig.model);
@@ -99,6 +104,11 @@ export function SettingsPage() {
     setGeoProvider(geocodingConfig.provider);
     setGeoCustomUrl(geocodingConfig.customUrl);
   }, [geocodingConfig]);
+
+  useEffect(() => {
+    setQwHost(qweatherConfig.apiHost);
+    setQwKey(qweatherConfig.apiKey);
+  }, [qweatherConfig]);
 
   useEffect(() => {
     setBaseUrl(aiConfig.baseUrl);
@@ -486,6 +496,63 @@ export function SettingsPage() {
                     </div>
                   </>
                 )}
+              </div>
+
+              <div className="card">
+                <strong style={{ display: 'block', marginBottom: 4, fontSize: 14 }}>
+                  和风天气（选填）
+                </strong>
+                <div className="setting-desc" style={{ marginBottom: 10 }}>
+                  填个人免费 Key 后实时记录优先用国内实测并补充过敏指数，补记自动回退历史气象
+                </div>
+                <div className="field">
+                  <label>接口域名（API Host）</label>
+                  <input
+                    className="input"
+                    value={qwHost}
+                    onChange={(e) => setQwHost(e.target.value)}
+                    placeholder="如 https://xxxx.re.qweatherapi.com"
+                  />
+                </div>
+                <div className="field">
+                  <label>API 密钥</label>
+                  <input
+                    className="input"
+                    type="password"
+                    value={qwKey}
+                    onChange={(e) => setQwKey(e.target.value)}
+                    placeholder="留空则默认使用 Open-Meteo"
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                  <button
+                    className="btn-ghost"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setNotice(null);
+                      try {
+                        await testQWeather({ apiHost: qwHost, apiKey: qwKey });
+                        setNotice('和风天气连接正常');
+                      } catch (e) {
+                        setNotice(e instanceof Error ? e.message : '连接失败');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    测试连接
+                  </button>
+                  <button
+                    className="btn-primary"
+                    onClick={async () => {
+                      await saveQWeatherConfig({ apiHost: qwHost, apiKey: qwKey });
+                      setNotice(qwHost.trim() && qwKey.trim() ? '已保存和风天气配置' : '已清除和风天气配置');
+                    }}
+                  >
+                    保存
+                  </button>
+                </div>
               </div>
             </>
           )}

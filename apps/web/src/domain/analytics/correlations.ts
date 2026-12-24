@@ -158,6 +158,9 @@ export function analyzeLocalCorrelations(
   const withDelta = enriched.filter((x) => x.ctx?.tempDelta24hC != null);
   const withPm25 = enriched.filter((x) => x.ctx?.pm25 != null);
   const withTemp = enriched.filter((x) => x.ctx?.temperatureC != null);
+  const withPressureDelta = enriched.filter((x) => x.ctx?.pressureDelta24hHpa != null);
+  const withPm10 = enriched.filter((x) => x.ctx?.pm10 != null);
+  const withAllergy = enriched.filter((x) => x.ctx?.allergyLevel != null);
 
   const weatherCoveredCount = enriched.filter(
     (x) =>
@@ -193,6 +196,29 @@ export function analyzeLocalCorrelations(
     makeFactor('pm25_gt_75', 'PM2.5 > 75', withPm25, (x) => (x.ctx!.pm25 ?? 0) > 75),
     makeFactor('temp_lt_5', '气温 < 5°C', withTemp, (x) => (x.ctx!.temperatureC ?? 99) < 5),
     makeFactor('humidity_gt_60', '湿度 > 60%', withHumidity, (x) => (x.ctx!.humidityPct ?? 0) > 60),
+    ...(withPressureDelta.length > 0
+      ? [
+          makeFactor(
+            'pressure_drop_5',
+            '气压骤降 > 5hPa',
+            withPressureDelta,
+            (x) => (x.ctx!.pressureDelta24hHpa ?? 0) <= -5
+          ),
+        ]
+      : []),
+    ...(withPm10.length > 0
+      ? [makeFactor('pm10_gt_100', 'PM10 > 100', withPm10, (x) => (x.ctx!.pm10 ?? 0) > 100)]
+      : []),
+    ...(withAllergy.length > 0
+      ? [
+          makeFactor(
+            'allergy_high',
+            '过敏易发 ≥ 3 级',
+            withAllergy,
+            (x) => (x.ctx!.allergyLevel ?? 0) >= 3
+          ),
+        ]
+      : []),
   ];
 
   const tagCounts = new Map<string, number>();

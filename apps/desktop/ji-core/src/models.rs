@@ -466,6 +466,30 @@ impl Default for GeocodingConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QWeatherConfig {
+    pub api_host: String,
+    pub api_key: String,
+}
+
+impl QWeatherConfig {
+    pub fn normalized_host(&self) -> String {
+        let trimmed = self.api_host.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            format!("https://{trimmed}")
+        }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        !self.normalized_host().is_empty() && !self.api_key.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiProviderPreset {
     pub key: &'static str,

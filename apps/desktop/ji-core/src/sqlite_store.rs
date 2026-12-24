@@ -1,8 +1,8 @@
 use crate::models::{
     AiClientConfig, AnalysisReport, ContextSnapshot, ContextSourceMode, DailyWeatherBaseline,
     EnrichmentStatus, EntryWithContext, EpochMs, EventEntry, EventTopic, GeocodingConfig,
-    GeocodingProvider, MergeResult, PresetCity, ReminderRule, ReminderStrategy, ReportPeriodType,
-    SyncEnvelope, SyncEnvelopeRecords, WebDavConfig, now_ms,
+    GeocodingProvider, MergeResult, PresetCity, QWeatherConfig, ReminderRule, ReminderStrategy,
+    ReportPeriodType, SyncEnvelope, SyncEnvelopeRecords, WebDavConfig, now_ms,
 };
 use crate::sync_merge::should_incoming_win;
 use crate::uuidv7::generate_uuidv7;
@@ -735,6 +735,19 @@ impl SqliteStore {
     pub fn save_geocoding_config(&self, cfg: &GeocodingConfig) -> Result<(), StoreError> {
         self.set_meta("geocoding_provider", cfg.provider.as_str(), None)?;
         self.set_meta("geocoding_custom_url", cfg.custom_url.trim(), None)?;
+        Ok(())
+    }
+
+    pub fn load_qweather_config(&self) -> Result<QWeatherConfig, StoreError> {
+        Ok(QWeatherConfig {
+            api_host: self.get_meta("qweather_api_host")?.unwrap_or_default(),
+            api_key: self.get_meta("qweather_api_key")?.unwrap_or_default(),
+        })
+    }
+
+    pub fn save_qweather_config(&self, cfg: &QWeatherConfig) -> Result<(), StoreError> {
+        self.set_meta("qweather_api_host", cfg.api_host.trim(), None)?;
+        self.set_meta("qweather_api_key", cfg.api_key.trim(), None)?;
         Ok(())
     }
 

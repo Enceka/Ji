@@ -16,6 +16,22 @@ data class GeocodingConfig(
     val customUrl: String = "",
 )
 
+data class QWeatherConfig(
+    val apiHost: String = "",
+    val apiKey: String = "",
+) {
+    val normalizedHost: String
+        get() {
+            val t = apiHost.trim().trimEnd('/')
+            return when {
+                t.isEmpty() -> ""
+                t.startsWith("http://") || t.startsWith("https://") -> t
+                else -> "https://$t"
+            }
+        }
+    val isConfigured: Boolean get() = normalizedHost.isNotEmpty() && apiKey.trim().isNotEmpty()
+}
+
 data class AiClientConfig(
     val baseUrl: String = "https://api.deepseek.com/v1",
     val model: String = "deepseek-chat",
@@ -94,23 +110,143 @@ object HttpLite {
 }
 
 object WeatherClient {
+    fun testQWeatherConnection(config: QWeatherConfig) {
+        val host = config.normalizedHost
+        val key = config.apiKey.trim()
+        if (host.isEmpty()) throw IllegalStateException("请先填写和风天气接口域名（API Host）")
+        if (key.isEmpty()) throw IllegalStateException("请先填写和风天气 API 密钥")
+        val resp = HttpLite.request(
+            "$host/v7/weather/now?location=116.41,39.90&lang=zh",
+            headers = mapOf("X-QW-Api-Key" to key),
+            readTimeoutMs = 15_000,
+        )
+        if (resp.status == 401 || resp.status == 403) {
+            throw IllegalStateException("和风天气密钥无效或无权限，请核对 API Host 与 Key")
+        }
+        if (resp.status !in 200..299) {
+            throw IllegalStateException("和风天气连接失败（状态码 ${resp.status}）")
+        }
+        val code = runCatching { JSONObject(resp.body).optString("code", "") }.getOrDefault("")
+        if (code.isNotEmpty() && code != "200") {
+            throw IllegalStateException("和风天气返回错误码：$code")
+        }
+    }
+
+    private fun fetchQWeatherLive(
+        entryId: String,
+        city: PresetCity,
+        config: QWeatherConfig,
+        deviceId: String,
+        nowMs: Long,
+    ): ContextSnapshot? {
+        if (!config.isConfigured) return null
+        val host = config.normalizedHost
+        val headers = mapOf("X-QW-Api-Key" to config.apiKey.trim())
+        val loc = String.format(java.util.Locale.US, "%.2f,%.2f", city.longitude, city.latitude)
+
+        fun getJson(path: String): JSONObject? = runCatching {
+            val r = HttpLite.request("$host$path", headers = headers, readTimeoutMs = 12_000)
+            if (r.status == 200) {
+                val obj = JSONObject(r.body)
+                if (obj.optString("code") == "200") obj else null
+            } else null
+        }.getOrNull()
+
+        val wJson = getJson("/v7/weather/now?location=$loc&lang=zh")
+        val aJson = getJson("/v7/air/now?location=$loc&lang=zh")
+        val iJson = getJson("/v7/indices/1d?type=7,9&location=$loc&lang=zh")
+
+        var temp: Double? = null
+        var hum: Double? = null
+        var press: Double? = null
+        var aqi: Int? = null
+        var pm25: Double? = null
+        val ext = JSONObject().put("endpoint", "qweather")
+
+        wJson?.optJSONObject("now")?.let { now ->
+            temp = now.optString("temp").toDoubleOrNull()
+            hum = now.optString("humidity").toDoubleOrNull()
+            press = now.optString("pressure").toDoubleOrNull()
+            now.optString("feelsLike").toDoubleOrNull()?.let { ext.put("apparentTempC", it) }
+            now.optString("dew").toDoubleOrNull()?.let { ext.put("dewPointC", it) }
+            now.optString("windSpeed").toDoubleOrNull()?.let { ext.put("windSpeedKmh", it) }
+            now.optString("precip").toDoubleOrNull()?.let { ext.put("precipitationMm", it) }
+            now.optString("text").trim().takeIf { it.isNotEmpty() }?.let { ext.put("weatherText", it) }
+        }
+        aJson?.optJSONObject("now")?.let { now ->
+            aqi = now.optString("aqi").toDoubleOrNull()?.let { round(it).toInt() }
+            pm25 = now.optString("pm2p5").toDoubleOrNull()
+            now.optString("pm10").toDoubleOrNull()?.let { ext.put("pm10", it) }
+            now.optString("o3").toDoubleOrNull()?.let { ext.put("ozone", it) }
+            now.optString("no2").toDoubleOrNull()?.let { ext.put("no2", it) }
+        }
+        iJson?.optJSONArray("daily")?.let { daily ->
+            for (i in 0 until daily.length()) {
+                val item = daily.optJSONObject(i) ?: continue
+                when (item.optString("type")) {
+                    "7" -> {
+                        item.optString("level").toIntOrNull()?.let { ext.put("allergyLevel", it) }
+                        item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("allergyCategory", it) }
+                    }
+                    "9" -> {
+                        item.optString("level").toIntOrNull()?.let { ext.put("fluLevel", it) }
+                        item.optString("category").trim().takeIf { it.isNotEmpty() }?.let { ext.put("fluCategory", it) }
+                    }
+                }
+            }
+        }
+        if (temp == null && hum == null && aqi == null && pm25 == null && !ext.has("allergyLevel")) {
+            return null
+        }
+        return ContextSnapshot(
+            id = UUIDv7.generate(nowMs),
+            entryId = entryId,
+            providerKey = "qweather_live",
+            sourceMode = "live",
+            capturedAt = nowMs,
+            latitude = city.latitude,
+            longitude = city.longitude,
+            locationLabel = city.label,
+            temperatureC = temp,
+            humidityPct = hum,
+            pressureHpa = press,
+            aqi = aqi,
+            pm25 = pm25,
+            rawPayloadJson = ext.toString(),
+            updatedAt = nowMs,
+            deviceId = deviceId,
+        )
+    }
+
     fun fetchSnapshots(
         entryId: String,
         occurredAt: Long,
         city: PresetCity,
         deviceId: String,
+        qweatherConfig: QWeatherConfig = QWeatherConfig(),
         nowMs: Long = System.currentTimeMillis(),
     ): List<ContextSnapshot> {
         val isHistorical = (nowMs - occurredAt) > 6L * 3600L * 1000L
         val mode = if (isHistorical) "historical" else "live"
         val dateKey = DateKeyUtils.formatLocalDateKey(occurredAt)
+        val prevDateKey = DateKeyUtils.formatLocalDateKey(occurredAt - 86_400_000L)
         val out = mutableListOf<ContextSnapshot>()
+
+        if (!isHistorical && qweatherConfig.isConfigured) {
+            fetchQWeatherLive(entryId, city, qweatherConfig, deviceId, nowMs)?.let { out.add(it) }
+        }
+
+        fun lastDouble(arr: JSONArray?): Double? {
+            if (arr == null || arr.length() == 0) return null
+            val i = arr.length() - 1
+            return if (!arr.isNull(i)) arr.optDouble(i).takeIf { !it.isNaN() } else null
+        }
 
         runCatching {
             val url = if (!isHistorical) {
-                "https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current=temperature_2m,relative_humidity_2m,surface_pressure,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+                "https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,surface_pressure,precipitation,wind_speed_10m,weather_code&hourly=surface_pressure&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&past_days=1&forecast_days=1"
             } else {
-                "https://archive-api.open-meteo.com/v1/archive?latitude=${city.latitude}&longitude=${city.longitude}&start_date=$dateKey&end_date=$dateKey&daily=temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,weather_code&timezone=auto"
+                "https://archive-api.open-meteo.com/v1/archive?latitude=${city.latitude}&longitude=${city.longitude}&start_date=$prevDateKey&end_date=$dateKey&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_mean,relative_humidity_2m_mean,dew_point_2m_mean,surface_pressure_mean,precipitation_sum,wind_speed_10m_max,weather_code&timezone=auto"
             }
             val resp = HttpLite.request(url)
             if (resp.status == 200) {
@@ -119,26 +255,58 @@ object WeatherClient {
                 val daily = root.optJSONObject("daily")
                 var temp = cur?.optDouble("temperature_2m")?.takeIf { !it.isNaN() }
                 var hum = cur?.optDouble("relative_humidity_2m")?.takeIf { !it.isNaN() }
-                val press = cur?.optDouble("surface_pressure")?.takeIf { !it.isNaN() }
+                var press = cur?.optDouble("surface_pressure")?.takeIf { !it.isNaN() }
                 var code = if (cur != null && cur.has("weather_code")) cur.optInt("weather_code").toString() else null
                 var delta: Double? = null
+                val ext = JSONObject().put("endpoint", if (isHistorical) "archive" else "forecast")
 
-                val hi = daily?.optJSONArray("temperature_2m_max")?.optDouble(0)?.takeIf { !it.isNaN() }
-                val lo = daily?.optJSONArray("temperature_2m_min")?.optDouble(0)?.takeIf { !it.isNaN() }
+                if (cur != null) {
+                    cur.optDouble("apparent_temperature").takeIf { !it.isNaN() }?.let { ext.put("apparentTempC", it) }
+                    cur.optDouble("dew_point_2m").takeIf { !it.isNaN() }?.let { ext.put("dewPointC", it) }
+                    cur.optDouble("precipitation").takeIf { !it.isNaN() }?.let { ext.put("precipitationMm", it) }
+                    cur.optDouble("wind_speed_10m").takeIf { !it.isNaN() }?.let { ext.put("windSpeedKmh", it) }
+                    val pNow = press
+                    val pHourly = root.optJSONObject("hourly")?.optJSONArray("surface_pressure")
+                    val pPrev = if (pHourly != null && pHourly.length() > 0 && !pHourly.isNull(0)) pHourly.optDouble(0).takeIf { !it.isNaN() } else null
+                    if (pNow != null && pPrev != null) {
+                        ext.put("pressureDelta24hHpa", round((pNow - pPrev) * 10.0) / 10.0)
+                    }
+                }
+
+                val hi = lastDouble(daily?.optJSONArray("temperature_2m_max"))
+                val lo = lastDouble(daily?.optJSONArray("temperature_2m_min"))
                 if (hi != null && lo != null) {
                     delta = round((hi - lo) * 10.0) / 10.0
                     if (temp == null) temp = round(((hi + lo) / 2.0) * 10.0) / 10.0
                 }
-                if (hum == null) {
-                    hum = daily?.optJSONArray("relative_humidity_2m_mean")?.optDouble(0)?.takeIf { !it.isNaN() }
-                }
+                if (hum == null) hum = lastDouble(daily?.optJSONArray("relative_humidity_2m_mean"))
                 if (code == null) {
                     val wcArr = daily?.optJSONArray("weather_code")
-                    if (wcArr != null && wcArr.length() > 0 && !wcArr.isNull(0)) code = wcArr.optInt(0).toString()
+                    if (wcArr != null && wcArr.length() > 0 && !wcArr.isNull(wcArr.length() - 1)) {
+                        code = wcArr.optInt(wcArr.length() - 1).toString()
+                    }
+                }
+                lastDouble(daily?.optJSONArray("uv_index_max"))?.let { ext.put("uvIndex", it) }
+                if (isHistorical) {
+                    val pArr = daily?.optJSONArray("surface_pressure_mean")
+                    if (pArr != null && pArr.length() > 0) {
+                        val pLast = lastDouble(pArr)
+                        if (pLast != null) {
+                            press = pLast
+                            if (pArr.length() >= 2 && !pArr.isNull(pArr.length() - 2)) {
+                                val pPrev = pArr.optDouble(pArr.length() - 2).takeIf { !it.isNaN() }
+                                if (pPrev != null) ext.put("pressureDelta24hHpa", round((pLast - pPrev) * 10.0) / 10.0)
+                            }
+                        }
+                    }
+                    lastDouble(daily?.optJSONArray("apparent_temperature_mean"))?.let { ext.put("apparentTempC", it) }
+                    lastDouble(daily?.optJSONArray("dew_point_2m_mean"))?.let { ext.put("dewPointC", it) }
+                    lastDouble(daily?.optJSONArray("precipitation_sum"))?.let { ext.put("precipitationMm", it) }
+                    lastDouble(daily?.optJSONArray("wind_speed_10m_max"))?.let { ext.put("windSpeedKmh", it) }
                 }
 
                 out.add(ContextSnapshot(
-                    id = UUIDv7.generate(nowMs),
+                    id = UUIDv7.generate(nowMs + 1),
                     entryId = entryId,
                     providerKey = "open_meteo_weather",
                     sourceMode = mode,
@@ -151,6 +319,7 @@ object WeatherClient {
                     pressureHpa = press,
                     tempDelta24hC = delta,
                     weatherCode = code,
+                    rawPayloadJson = ext.toString(),
                     updatedAt = nowMs,
                     deviceId = deviceId,
                 ))
@@ -158,33 +327,47 @@ object WeatherClient {
         }
 
         runCatching {
+            val vars = "pm2_5,pm10,dust,ozone,nitrogen_dioxide,uv_index,us_aqi"
             val url = if (!isHistorical) {
-                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.latitude}&longitude=${city.longitude}&current=pm2_5,us_aqi&timezone=auto"
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.latitude}&longitude=${city.longitude}&current=$vars&timezone=auto"
             } else {
-                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.latitude}&longitude=${city.longitude}&start_date=$dateKey&end_date=$dateKey&hourly=pm2_5,us_aqi&timezone=auto"
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.latitude}&longitude=${city.longitude}&start_date=$dateKey&end_date=$dateKey&hourly=$vars&timezone=auto"
             }
             val resp = HttpLite.request(url)
             if (resp.status == 200) {
                 val root = JSONObject(resp.body)
                 var pm25: Double? = null
                 var aqi: Int? = null
+                val ext = JSONObject().put("endpoint", "air-quality")
+                fun avgArr(hourly: JSONObject?, key: String): Double? {
+                    val arr = hourly?.optJSONArray(key) ?: return null
+                    val vals = (0 until arr.length()).mapNotNull { i ->
+                        if (!arr.isNull(i)) arr.optDouble(i).takeIf { !it.isNaN() } else null
+                    }
+                    return if (vals.isNotEmpty()) round(vals.average() * 10.0) / 10.0 else null
+                }
                 val cur = root.optJSONObject("current")
                 if (cur != null) {
                     pm25 = cur.optDouble("pm2_5").takeIf { !it.isNaN() }
                     aqi = cur.optDouble("us_aqi").takeIf { !it.isNaN() }?.let { round(it).toInt() }
+                    cur.optDouble("pm10").takeIf { !it.isNaN() }?.let { ext.put("pm10", it) }
+                    cur.optDouble("dust").takeIf { !it.isNaN() }?.let { ext.put("dust", it) }
+                    cur.optDouble("ozone").takeIf { !it.isNaN() }?.let { ext.put("ozone", it) }
+                    cur.optDouble("nitrogen_dioxide").takeIf { !it.isNaN() }?.let { ext.put("no2", it) }
+                    cur.optDouble("uv_index").takeIf { !it.isNaN() }?.let { ext.put("uvIndex", it) }
                 } else {
                     val hourly = root.optJSONObject("hourly")
-                    val pmArr = hourly?.optJSONArray("pm2_5")
-                    if (pmArr != null) {
-                        val vals = (0 until pmArr.length()).mapNotNull { i ->
-                            if (!pmArr.isNull(i)) pmArr.optDouble(i).takeIf { !it.isNaN() } else null
-                        }
-                        if (vals.isNotEmpty()) pm25 = round(vals.average() * 10.0) / 10.0
-                    }
+                    pm25 = avgArr(hourly, "pm2_5")
+                    aqi = avgArr(hourly, "us_aqi")?.let { round(it).toInt() }
+                    avgArr(hourly, "pm10")?.let { ext.put("pm10", it) }
+                    avgArr(hourly, "dust")?.let { ext.put("dust", it) }
+                    avgArr(hourly, "ozone")?.let { ext.put("ozone", it) }
+                    avgArr(hourly, "nitrogen_dioxide")?.let { ext.put("no2", it) }
+                    avgArr(hourly, "uv_index")?.let { ext.put("uvIndex", it) }
                 }
-                if (pm25 != null || aqi != null) {
+                if (pm25 != null || aqi != null || ext.has("pm10") || ext.has("dust")) {
                     out.add(ContextSnapshot(
-                        id = UUIDv7.generate(nowMs + 1),
+                        id = UUIDv7.generate(nowMs + 2),
                         entryId = entryId,
                         providerKey = "open_meteo_aqi",
                         sourceMode = mode,
@@ -194,6 +377,7 @@ object WeatherClient {
                         locationLabel = city.label,
                         aqi = aqi,
                         pm25 = pm25,
+                        rawPayloadJson = ext.toString(),
                         updatedAt = nowMs,
                         deviceId = deviceId,
                     ))

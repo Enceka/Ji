@@ -35,8 +35,14 @@ import { ContextEnrichmentPipeline } from '@/domain/context/enrichmentPipeline';
 import {
   OpenMeteoAirQualityProvider,
   OpenMeteoWeatherProvider,
+  QWeatherProvider,
+  testQWeatherConnection,
 } from '@/domain/context/openMeteoProviders';
-import type { ResolvedLocation } from '@/domain/context/types';
+import {
+  DEFAULT_QWEATHER_CONFIG,
+  type QWeatherConfig,
+  type ResolvedLocation,
+} from '@/domain/context/types';
 import {
   exportEntriesToCsv,
   importSyncEnvelopeJson,
@@ -91,6 +97,7 @@ const DEFAULT_WEBDAV_CONFIG: WebDavConfig = {
 
 const WEBDAV_PASSWORD_SECRET = 'ji_webdav_password';
 const WEBDAV_PASSPHRASE_SECRET = 'ji_webdav_passphrase';
+const QWEATHER_KEY_SECRET = 'ji_qweather_api_key';
 
 function toOverrideLocation(city?: PresetCity | string | null): ResolvedLocation | undefined {
   if (!city) return undefined;
@@ -128,6 +135,7 @@ interface WebAppContextValue {
   defaultCityKey: string;
   defaultCity: PresetCity;
   geocodingConfig: GeocodingConfig;
+  qweatherConfig: QWeatherConfig;
   autoWeatherEnabled: boolean;
   themePreference: ThemePreference;
   reminderRule: ReminderRule | null;
@@ -152,6 +160,8 @@ interface WebAppContextValue {
   setDefaultCityKey: (cityKey: string) => Promise<void>;
   setDefaultCity: (city: PresetCity) => Promise<void>;
   saveGeocodingConfig: (next: GeocodingConfig) => Promise<void>;
+  saveQWeatherConfig: (next: QWeatherConfig) => Promise<void>;
+  testQWeather: (override?: QWeatherConfig) => Promise<void>;
   detectCurrentLocation: () => Promise<PresetCity>;
   findCities: (query: string, override?: GeocodingConfig) => Promise<PresetCity[]>;
   setAutoWeatherEnabled: (enabled: boolean) => Promise<void>;
@@ -189,6 +199,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const pipelineRef = useRef<ContextEnrichmentPipeline | null>(null);
   const reminderRef = useRef<ReminderService | null>(null);
   const analysisRef = useRef<AnalysisService | null>(null);
+  const qweatherRef = useRef<QWeatherConfig>(DEFAULT_QWEATHER_CONFIG);
 
   const [ready, setReady] = useState(false);
   const [topics, setTopics] = useState<EventTopic[]>([]);
@@ -203,6 +214,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const [defaultCityKey, setDefaultCityKeyState] = useState<string>(DEFAULT_CITY_KEY);
   const [defaultCity, setDefaultCityState] = useState<PresetCity>(getPresetCity(DEFAULT_CITY_KEY));
   const [geocodingConfig, setGeocodingConfigState] = useState<GeocodingConfig>(DEFAULT_GEOCODING_CONFIG);
+  const [qweatherConfig, setQweatherConfigState] = useState<QWeatherConfig>(DEFAULT_QWEATHER_CONFIG);
   const [autoWeatherEnabled, setAutoWeatherEnabledState] = useState<boolean>(true);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
   const [reminderRule, setReminderRule] = useState<ReminderRule | null>(null);
@@ -267,6 +279,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedCityJson,
       savedGeoProvider,
       savedGeoCustomUrl,
+      savedQweatherHost,
+      savedQweatherKey,
       savedAutoWeather,
       savedTheme,
       savedBaseUrl,
@@ -285,6 +299,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.getMeta('default_city_json'),
       store.getMeta('geocoding_provider'),
       store.getMeta('geocoding_custom_url'),
+      store.getMeta('qweather_api_host'),
+      loadSecret(QWEATHER_KEY_SECRET),
       store.getMeta('auto_weather_enabled'),
       store.getMeta('theme_preference'),
       store.getMeta('ai_base_url'),
@@ -328,6 +344,12 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       provider: geoProvider,
       customUrl: savedGeoCustomUrl ?? '',
     });
+    const resolvedQweather: QWeatherConfig = {
+      apiHost: savedQweatherHost ?? '',
+      apiKey: savedQweatherKey ?? '',
+    };
+    qweatherRef.current = resolvedQweather;
+    setQweatherConfigState(resolvedQweather);
     setWeatherBaselines(await store.listWeatherBaselines(activeCityKey));
     setAutoWeatherEnabledState(savedAutoWeather !== '0');
     setThemePreferenceState(pref);
@@ -382,6 +404,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         createStoredCityReader((k) => s.getMeta(k))
       );
       const pipe = new ContextEnrichmentPipeline(s, locResolver, [
+        new QWeatherProvider(() => qweatherRef.current),
         new OpenMeteoWeatherProvider(),
         new OpenMeteoAirQualityProvider(),
       ]);
@@ -553,6 +576,28 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     ]);
     setGeocodingConfigState(cleaned);
   }, []);
+
+  const saveQWeatherConfig = useCallback(async (next: QWeatherConfig) => {
+    const store = storeRef.current;
+    if (!store) return;
+    const cleaned: QWeatherConfig = {
+      apiHost: next.apiHost.trim(),
+      apiKey: next.apiKey.trim(),
+    };
+    await Promise.all([
+      store.setMeta('qweather_api_host', cleaned.apiHost),
+      saveSecret(QWEATHER_KEY_SECRET, cleaned.apiKey),
+    ]);
+    qweatherRef.current = cleaned;
+    setQweatherConfigState(cleaned);
+  }, []);
+
+  const testQWeather = useCallback(
+    async (override?: QWeatherConfig) => {
+      await testQWeatherConnection(override ?? qweatherConfig);
+    },
+    [qweatherConfig]
+  );
 
   const detectCurrentLocation = useCallback(async () => {
     const located = await requestBrowserLocation();
@@ -742,6 +787,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         defaultCityKey,
         defaultCity,
         geocodingConfig,
+        qweatherConfig,
         autoWeatherEnabled,
         themePreference,
         reminderRule,
@@ -761,6 +807,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
         setDefaultCityKey,
         setDefaultCity,
         saveGeocodingConfig,
+        saveQWeatherConfig,
+        testQWeather,
         detectCurrentLocation,
         findCities,
         setAutoWeatherEnabled,

@@ -10,22 +10,64 @@ public struct MergedWeatherView: Equatable, Sendable {
     public var tempDelta24hC: Double?
     public var aqi: Int?
     public var pm25: Double?
+    public var apparentTempC: Double?
+    public var dewPointC: Double?
+    public var pressureDelta24hHpa: Double?
+    public var windSpeedKmh: Double?
+    public var precipitationMm: Double?
+    public var pm10: Double?
+    public var dust: Double?
+    public var ozone: Double?
+    public var no2: Double?
+    public var uvIndex: Double?
+    public var allergyLevel: Int?
+    public var allergyCategory: String?
+    public var fluLevel: Int?
+    public var fluCategory: String?
 
     public static func merge(_ contexts: [ContextSnapshot]) -> MergedWeatherView? {
         guard !contexts.isEmpty else { return nil }
+        let ordered = contexts.sorted {
+            ($0.providerKey == "qweather_live" ? 0 : 1) < ($1.providerKey == "qweather_live" ? 0 : 1)
+        }
         var out = MergedWeatherView()
-        for ctx in contexts {
+        for ctx in ordered {
             if out.locationLabel == nil { out.locationLabel = ctx.locationLabel }
-            if out.weatherCode == nil {
-                out.weatherCode = ctx.weatherCode
-                if let code = ctx.weatherCode { out.weatherText = WeatherCodeMapper.describe(code) }
-            }
+            if out.weatherCode == nil { out.weatherCode = ctx.weatherCode }
             if out.temperatureC == nil { out.temperatureC = ctx.temperatureC }
             if out.humidityPct == nil { out.humidityPct = ctx.humidityPct }
             if out.pressureHpa == nil { out.pressureHpa = ctx.pressureHpa }
             if out.tempDelta24hC == nil { out.tempDelta24hC = ctx.tempDelta24hC }
             if out.aqi == nil { out.aqi = ctx.aqi }
             if out.pm25 == nil { out.pm25 = ctx.pm25 }
+
+            if let raw = ctx.rawPayloadJson,
+               let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                func num(_ k: String) -> Double? {
+                    if let d = obj[k] as? Double { return d }
+                    if let i = obj[k] as? Int { return Double(i) }
+                    return nil
+                }
+                if out.weatherText == nil, let wt = obj["weatherText"] as? String, !wt.isEmpty { out.weatherText = wt }
+                if out.apparentTempC == nil { out.apparentTempC = num("apparentTempC") }
+                if out.dewPointC == nil { out.dewPointC = num("dewPointC") }
+                if out.pressureDelta24hHpa == nil { out.pressureDelta24hHpa = num("pressureDelta24hHpa") }
+                if out.windSpeedKmh == nil { out.windSpeedKmh = num("windSpeedKmh") }
+                if out.precipitationMm == nil { out.precipitationMm = num("precipitationMm") }
+                if out.pm10 == nil { out.pm10 = num("pm10") }
+                if out.dust == nil { out.dust = num("dust") }
+                if out.ozone == nil { out.ozone = num("ozone") }
+                if out.no2 == nil { out.no2 = num("no2") }
+                if out.uvIndex == nil { out.uvIndex = num("uvIndex") }
+                if out.allergyLevel == nil, let v = num("allergyLevel") { out.allergyLevel = Int(v.rounded()) }
+                if out.allergyCategory == nil, let s = obj["allergyCategory"] as? String, !s.isEmpty { out.allergyCategory = s }
+                if out.fluLevel == nil, let v = num("fluLevel") { out.fluLevel = Int(v.rounded()) }
+                if out.fluCategory == nil, let s = obj["fluCategory"] as? String, !s.isEmpty { out.fluCategory = s }
+            }
+        }
+        if out.weatherText == nil, let code = out.weatherCode {
+            out.weatherText = WeatherCodeMapper.describe(code)
         }
         return out
     }
@@ -450,6 +492,9 @@ public enum JiAnalytics {
         let withDelta = enriched.filter { $0.1?.tempDelta24hC != nil }
         let withPm25 = enriched.filter { $0.1?.pm25 != nil }
         let withTemp = enriched.filter { $0.1?.temperatureC != nil }
+        let withPressureDelta = enriched.filter { $0.1?.pressureDelta24hHpa != nil }
+        let withPm10 = enriched.filter { $0.1?.pm10 != nil }
+        let withAllergy = enriched.filter { $0.1?.allergyLevel != nil }
 
         let weatherCovered = enriched.filter { row in
             guard let c = row.1 else { return false }
@@ -475,13 +520,22 @@ public enum JiAnalytics {
             )
         }
 
-        let factors = [
+        var factors = [
             makeFactor(key: "humidity_lt_35", label: "湿度 < 35%", pool: withHumidity) { ($0.humidityPct ?? 100) < 35 },
             makeFactor(key: "temp_delta_gt_10", label: "温差 > 10°C", pool: withDelta) { ($0.tempDelta24hC ?? 0) > 10 },
             makeFactor(key: "pm25_gt_75", label: "PM2.5 > 75", pool: withPm25) { ($0.pm25 ?? 0) > 75 },
             makeFactor(key: "temp_lt_5", label: "气温 < 5°C", pool: withTemp) { ($0.temperatureC ?? 99) < 5 },
             makeFactor(key: "humidity_gt_60", label: "湿度 > 60%", pool: withHumidity) { ($0.humidityPct ?? 0) > 60 },
         ]
+        if !withPressureDelta.isEmpty {
+            factors.append(makeFactor(key: "pressure_drop_5", label: "气压骤降 > 5hPa", pool: withPressureDelta) { ($0.pressureDelta24hHpa ?? 0) <= -5 })
+        }
+        if !withPm10.isEmpty {
+            factors.append(makeFactor(key: "pm10_gt_100", label: "PM10 > 100", pool: withPm10) { ($0.pm10 ?? 0) > 100 })
+        }
+        if !withAllergy.isEmpty {
+            factors.append(makeFactor(key: "allergy_high", label: "过敏易发 ≥ 3 级", pool: withAllergy) { ($0.allergyLevel ?? 0) >= 3 })
+        }
 
         var tagCounts: [String: Int] = [:]
         for item in entries {
@@ -720,6 +774,11 @@ public enum JiAnalytics {
             if let h = w?.humidityPct { wParts.append("湿\(Int(h.rounded()))%") }
             if let d = w?.tempDelta24hC { wParts.append("差\(Int(d.rounded()))°C") }
             if let p = w?.pm25 { wParts.append("PM\(Int(p.rounded()))") }
+            if let pd = w?.pressureDelta24hHpa, abs(pd) >= 4 {
+                wParts.append("压\(pd > 0 ? "+" : "")\(Int(pd.rounded()))")
+            }
+            if let ac = w?.allergyCategory { wParts.append("过敏:\(ac)") }
+            if let dust = w?.dust, dust >= 50 { wParts.append("沙\(Int(dust.rounded()))") }
             let rawNote = item.entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
             let clippedNote = rawNote.count > 48 ? String(rawNote.prefix(47)) + "…" : rawNote
 

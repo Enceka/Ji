@@ -277,6 +277,13 @@ private struct EntryCardRow: View {
                             if let h = w.humidityPct { ctxPill("湿度 \(Int(h.rounded()))%") }
                             if let d = w.tempDelta24hC { ctxPill("温差 \(String(format: "%.1f", d))°C") }
                             if let p = w.pm25 { ctxPill("PM2.5 \(Int(p.rounded()))") }
+                            if let pd = w.pressureDelta24hHpa, abs(pd) >= 4 {
+                                ctxPill("气压 \(pd > 0 ? "+" : "")\(String(format: "%.1f", pd))hPa")
+                            }
+                            if let ac = w.allergyCategory { ctxPill("过敏 \(ac)") }
+                            if let p10 = w.pm10, p10 > 80 { ctxPill("PM10 \(Int(p10.rounded()))") }
+                            if let dust = w.dust, dust >= 50 { ctxPill("扬沙 \(Int(dust.rounded()))") }
+                            if let uv = w.uvIndex, uv >= 5 { ctxPill("紫外线 \(String(format: "%.1f", uv))") }
                         }
                     }
                 } else {

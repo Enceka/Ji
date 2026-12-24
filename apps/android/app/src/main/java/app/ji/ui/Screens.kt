@@ -263,6 +263,13 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
                                     weather.humidityPct?.let { "湿度 ${it.roundToInt()}%" },
                                     weather.tempDelta24hC?.let { "温差 ${it}°C" },
                                     weather.pm25?.let { "PM2.5 ${it.roundToInt()}" },
+                                    weather.pressureDelta24hHpa?.takeIf { kotlin.math.abs(it) >= 4.0 }?.let {
+                                        "气压 ${if (it > 0) "+" else ""}${it}hPa"
+                                    },
+                                    weather.allergyCategory?.let { "过敏 $it" },
+                                    weather.pm10?.takeIf { it > 80.0 }?.let { "PM10 ${it.roundToInt()}" },
+                                    weather.dust?.takeIf { it >= 50.0 }?.let { "扬沙 ${it.roundToInt()}" },
+                                    weather.uvIndex?.takeIf { it >= 5.0 }?.let { "紫外线 ${String.format(java.util.Locale.US, "%.1f", it)}" },
                                 ).forEach { chip ->
                                     Text(chip, fontSize = 11.sp, color = palette.textSecondary, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bgSubtle).padding(horizontal = 7.dp, vertical = 2.dp))
                                 }
@@ -991,6 +998,8 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
 
     var geoProvider by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.provider) }
     var geoCustomUrl by remember(controller.geocodingConfig) { mutableStateOf(controller.geocodingConfig.customUrl) }
+    var qwHost by remember(controller.qweatherConfig) { mutableStateOf(controller.qweatherConfig.apiHost) }
+    var qwKey by remember(controller.qweatherConfig) { mutableStateOf(controller.qweatherConfig.apiKey) }
 
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -1254,6 +1263,42 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                 Button(onClick = {
                                     controller.saveGeocodingConfig(GeocodingConfig("custom", geoCustomUrl))
                                     notice = "已保存自定义搜索源"
+                                }) { Text("保存") }
+                            }
+                        }
+                    }
+
+                    item {
+                        JiCard(palette) {
+                            Text("和风天气（选填）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text("填个人免费 Key 后实时记录优先用国内实测并补充过敏指数，补记自动回退历史气象", fontSize = 11.sp, color = palette.textTertiary)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = qwHost,
+                                onValueChange = { qwHost = it },
+                                label = { Text("接口域名（API Host）") },
+                                placeholder = { Text("https://xxxx.re.qweatherapi.com", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = qwKey,
+                                onValueChange = { qwKey = it },
+                                label = { Text("API 密钥（留空默认 Open-Meteo）") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    controller.testQWeather(QWeatherConfig(qwHost, qwKey)) { notice = it }
+                                }) { Text("测试连接") }
+                                Button(onClick = {
+                                    controller.saveQWeatherConfig(QWeatherConfig(qwHost, qwKey))
+                                    notice = if (qwHost.isNotBlank() && qwKey.isNotBlank()) "已保存和风天气配置" else "已清除和风天气配置"
                                 }) { Text("保存") }
                             }
                         }

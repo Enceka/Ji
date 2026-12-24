@@ -538,6 +538,21 @@ impl JiDesktopApp {
                         if let Some(p) = w.pm25 {
                             parts.push(format!("PM2.5 {:.0}", p));
                         }
+                        if let Some(pd) = w.pressure_delta_24h_hpa.filter(|v| v.abs() >= 4.0) {
+                            parts.push(format!("气压 {}{:.1}hPa", if pd > 0.0 { "+" } else { "" }, pd));
+                        }
+                        if let Some(ac) = w.allergy_category {
+                            parts.push(format!("过敏 {ac}"));
+                        }
+                        if let Some(p10) = w.pm10.filter(|v| *v > 80.0) {
+                            parts.push(format!("PM10 {:.0}", p10));
+                        }
+                        if let Some(dust) = w.dust.filter(|v| *v >= 50.0) {
+                            parts.push(format!("扬沙 {:.0}", dust));
+                        }
+                        if let Some(uv) = w.uv_index.filter(|v| *v >= 5.0) {
+                            parts.push(format!("紫外线 {:.1}", uv));
+                        }
                         if parts.is_empty() {
                             "已记录环境".to_string()
                         } else {
@@ -2284,12 +2299,50 @@ impl JiDesktopApp {
             ));
         }
 
+        let qw_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "和风天气（选填）"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("填个人免费 Key 后实时记录优先用国内实测并补充过敏指数，补记自动回退历史气象"),
+            )
+            .child(self.field_label(t, "接口域名（API Host）"))
+            .child(self.qw_host_input.clone())
+            .child(self.field_label(t, "API 密钥（留空则默认使用 Open-Meteo）"))
+            .child(self.qw_key_input.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(self.primary_btn(
+                        "save-qw-btn",
+                        "保存",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.save_qweather_config(cx);
+                        }),
+                    ))
+                    .child(self.secondary_btn(
+                        "test-qw-btn",
+                        if self.is_qw_testing { "测试中…" } else { "测试连接" },
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.test_qweather_connection(cx);
+                        }),
+                    )),
+            );
+
         div()
             .flex()
             .flex_col()
             .gap(px(16.0))
             .child(self.settings_sub_header(t, "常用地点与搜索源", cx))
             .child(source_card)
+            .child(qw_card)
             .child(search_card)
             .child(
                 self.card(t)

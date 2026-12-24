@@ -11,10 +11,10 @@ Status: implemented
 领域层 `src/domain/context/` 实现插件化、非阻塞的 `ContextEnrichmentPipeline`：
 
 1. **先落盘后异步采集**：`RecordingService.recordEvent` 立即将记录以 `enrichmentStatus = 'pending'` 落盘并刷新 UI，随后由 `AppContext` 在后台异步调用 `pipeline.enrichEntry(entry.id)`，不阻塞保存流程。
-2. **实时 vs 历史自动路由**：`src/domain/context/openMeteoProviders.ts` 根据 `|nowMs - occurredAt| > 3 小时` 自动切换端点：
-   - 3 小时内走 Open-Meteo Forecast API（`past_days=1&forecast_days=1`）提取当前小时气象并计算近 24 小时温差（`tempDelta24hC`）；
-   - 超过 3 小时走 Open-Meteo Historical Archive API（按 `occurredAt` 前一天至当天范围）回填对应小时温湿度、气压、WMO 天气代码与 24 小时温差；
-   - `OpenMeteoAirQualityProvider` 并行拉取 `pm2_5` 与 `us_aqi`，单字段缺失或空气质量端点异常时不影响天气快照落盘。
+2. **实时 vs 历史自动路由与扩展环境指标**：
+   - **默认免 Key 源（Open-Meteo）**：根据 `|nowMs - occurredAt| > 3–6 小时` 自动切换 Forecast API 与 Historical Archive API；除基础温湿度、气压、24 小时温差、PM2.5、AQI 外，四端同步扩展采集 **24 小时气压变化（`pressureDelta24hHpa`）、露点温度（`dewPointC`）、体感温度（`apparentTempC`）、风速（`windSpeedKmh`）、降水量（`precipitationMm`）、PM10（`pm10`）、扬沙/沙尘（`dust`）、臭氧（`ozone`）、二氧化氮（`no2`）与紫外线指数（`uvIndex`）**；
+   - **可选国内精细源（和风天气 QWeather，BYOK）**：用户可在「设置 → 天气与定位」选填专属 API Host 与个人免费 Key（月 5 万次免费额度，请求头 `X-QW-Api-Key`）；实时记录时优先抓取和风实况天气、国内实时 AQI/PM2.5/PM10/O₃/NO₂ 与生活健康指数（`type=7,9,8`：**过敏指数 / 感冒指数 / 舒适度**），补记历史日期时自动回退 Open-Meteo Archive 兜底；
+   - **零 Schema 破坏的扩展序列化**：全部扩展指标以统一的扁平 camelCase JSON 存入 `context_snapshots.raw_payload_json`，`spec/schema.sql` 与 `SyncEnvelope v1` 保持 100% 向后兼容，并参与四端本地相关性统计（新增「气压骤降 < -5 hPa」「PM10 > 100」「过敏易发 ≥ 3 级」）、AI 摘要与 CSV 导出。
 3. **三合一城市与定位解析（自动定位 / 任意城市搜索 / 快捷选择）**：
    - **自动定位**：iOS 使用原生 `CoreLocation` + `CLGeocoder`，Android 使用原生 `LocationManager`（`ACCESS_COARSE_LOCATION`，免 Google Play 服务）+ `Geocoder`，Web 使用浏览器 `navigator.geolocation` + 反向地理编码；在设置页支持一键「自动定位」并落盘为当前常用城市坐标。
    - **可配置城市/区县搜索源**：三端默认使用 OpenStreetMap Nominatim 行政区划过滤源（`class=boundary|place`，`accept-language=zh-CN`，精确支持省市区县及同名区县层级区分），并在「设置 → 天气与定位」二级页支持用户切换 `OpenStreetMap` / `Open-Meteo` 或配置自定义搜索接口（支持 `{query}` 模板，持久化于 `sync_metadata.geocoding_provider` 与 `geocoding_custom_url`），离线时自动回退至内置 20 个常用城市模糊匹配。
