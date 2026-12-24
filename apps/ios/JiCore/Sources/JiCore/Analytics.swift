@@ -957,6 +957,15 @@ public enum JiAnalytics {
         if let pct { deltaObj["entriesPct"] = pct }
         if let sevDiff { deltaObj["avgSeverityDiff"] = sevDiff }
 
+        let factorChangesJson: [[String: Any]] = factorChanges.map { fc in
+            [
+                "factor": fc.label,
+                "currentShare": fc.currentShare,
+                "previousShare": fc.previousShare,
+                "diffPctPoints": fc.diffPctPoints,
+            ]
+        }
+
         let dict: [String: Any] = [
             "mode": "period_comparison",
             "topic": topicName,
@@ -965,14 +974,7 @@ public enum JiAnalytics {
             "current": curObj,
             "previous": prevObj,
             "delta": deltaObj,
-            "factorChanges": factorChanges.map {
-                [
-                    "factor": $0.label,
-                    "currentShare": $0.currentShare,
-                    "previousShare": $0.previousShare,
-                    "diffPctPoints": $0.diffPctPoints,
-                ]
-            },
+            "factorChanges": factorChangesJson,
         ]
         let outJson: String
         if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
@@ -1001,7 +1003,14 @@ public enum JiAnalytics {
         for item in entries {
             let date = Date(timeIntervalSince1970: Double(item.entry.occurredAt) / 1000.0)
             let w = MergedWeatherView.merge(item.contexts)
-            let cols = [
+            let tempStr: String = w?.temperatureC.map { String($0) } ?? ""
+            let humStr: String = w?.humidityPct.map { String(Int($0.rounded())) } ?? ""
+            let deltaStr: String = w?.tempDelta24hC.map { String($0) } ?? ""
+            let pm25Str: String = w?.pm25.map { String(Int($0.rounded())) } ?? ""
+            let sleepStr: String = w?.sleepHours.map { String(format: "%.1f", $0) } ?? ""
+            let stepsStr: String = w?.steps.map { String($0) } ?? ""
+            let hrStr: String = w?.restingHr.map { String($0) } ?? ""
+            let rawCols: [String] = [
                 df.string(from: date),
                 tf.string(from: date),
                 item.topic?.name ?? "",
@@ -1011,14 +1020,15 @@ public enum JiAnalytics {
                 item.entry.note,
                 w?.locationLabel ?? "",
                 w?.weatherText ?? "",
-                w?.temperatureC.map { String($0) } ?? "",
-                w?.humidityPct.map { String(Int($0.rounded())) } ?? "",
-                w?.tempDelta24hC.map { String($0) } ?? "",
-                w?.pm25.map { String(Int($0.rounded())) } ?? "",
-                w?.sleepHours.map { String(format: "%.1f", $0) } ?? "",
-                w?.steps.map { String($0) } ?? "",
-                w?.restingHr.map { String($0) } ?? "",
-            ].map(esc)
+                tempStr,
+                humStr,
+                deltaStr,
+                pm25Str,
+                sleepStr,
+                stepsStr,
+                hrStr,
+            ]
+            let cols: [String] = rawCols.map(esc)
             lines.append(cols.joined(separator: ","))
         }
         return "\u{FEFF}" + lines.joined(separator: "\n")
