@@ -12,6 +12,6 @@ ji-core = { path = "../ji-core" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["runtime_shaders"] }
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 serde_json = "1"
 unicode-segmentation = "1"
