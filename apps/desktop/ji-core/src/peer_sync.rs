@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::crypto::{EncryptedSyncPackage, decrypt_envelope, encrypt_envelope, is_encrypted_payload};
@@ -14,7 +16,169 @@ use crate::remote::RemoteError;
 use crate::sqlite_store::SqliteStore;
 
 pub const DEFAULT_PEER_SYNC_PORT: u16 = 17820;
+pub const PEER_DISCOVERY_PORT: u16 = 17821;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredPeer {
+    pub name: String,
+    pub url: String,
+    pub encrypted: bool,
+}
+
+pub fn build_peer_qr_uri(url: &str, pair_code: &str) -> String {
+    format!(
+        "ji-sync://peer?url={}&code={}",
+        urlencoding::encode(url.trim()),
+        urlencoding::encode(pair_code.trim())
+    )
+}
+
+pub fn parse_peer_qr_uri(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    let query = trimmed.strip_prefix("ji-sync://peer?")?;
+    let mut url: Option<String> = None;
+    let mut code: Option<String> = None;
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            let decoded = urlencoding::decode(v).ok()?.into_owned();
+            match k {
+                "url" => url = Some(decoded),
+                "code" => code = Some(decoded),
+                _ => {}
+            }
+        }
+    }
+    let u = url.filter(|s| !s.trim().is_empty())?;
+    let c = code.filter(|s| !s.trim().is_empty())?;
+    Some((u, c))
+}
+
+fn local_device_display_name() -> String {
+    if let Ok(name) = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")) {
+        let cleaned = name.trim();
+        if !cleaned.is_empty() {
+            return cleaned.to_string();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+        return "Mac 桌面端".to_string();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return "Windows 桌面端".to_string();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "Linux 桌面端".to_string()
+    }
+}
+
+pub struct PeerDiscoveryScanner {
+    running: Arc<AtomicBool>,
+    peers: Arc<Mutex<HashMap<String, (DiscoveredPeer, Instant)>>>,
+}
+
+impl PeerDiscoveryScanner {
+    pub fn start(discovery_port: u16) -> Option<Self> {
+        let sock = bind_reusable_udp(discovery_port)?;
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(350)));
+        let running = Arc::new(AtomicBool::new(true));
+        let peers: Arc<Mutex<HashMap<String, (DiscoveredPeer, Instant)>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
+        let running_bg = running.clone();
+        let peers_bg = peers.clone();
+
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            while running_bg.load(Ordering::Relaxed) {
+                if let Ok((n, _src)) = sock.recv_from(&mut buf) {
+                    if let Ok(text) = std::str::from_utf8(&buf[..n]) {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+                            let is_ji = val.get("app").and_then(|v| v.as_str()) == Some("ji");
+                            let url = val.get("url").and_then(|v| v.as_str()).map(str::trim);
+                            let name = val
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("附近设备");
+                            let encrypted = val
+                                .get("encrypted")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            if is_ji {
+                                if let Some(u) = url.filter(|s| !s.is_empty()) {
+                                    if let Ok(mut map) = peers_bg.lock() {
+                                        map.insert(
+                                            u.to_string(),
+                                            (
+                                                DiscoveredPeer {
+                                                    name: name.to_string(),
+                                                    url: u.to_string(),
+                                                    encrypted,
+                                                },
+                                                Instant::now(),
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut map) = peers_bg.lock() {
+                    let cutoff = Duration::from_secs(8);
+                    map.retain(|_, (_, seen)| seen.elapsed() <= cutoff);
+                }
+            }
+        });
+
+        Some(Self { running, peers })
+    }
+
+    pub fn snapshot(&self, exclude_url: Option<&str>) -> Vec<DiscoveredPeer> {
+        let Ok(mut map) = self.peers.lock() else {
+            return Vec::new();
+        };
+        let cutoff = Duration::from_secs(8);
+        map.retain(|_, (_, seen)| seen.elapsed() <= cutoff);
+        let mut out: Vec<DiscoveredPeer> = map
+            .values()
+            .map(|(p, _)| p.clone())
+            .filter(|p| exclude_url.map(|ex| ex != p.url).unwrap_or(true))
+            .collect();
+        out.sort_by(|a, b| a.url.cmp(&b.url));
+        out
+    }
+
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Drop for PeerDiscoveryScanner {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn bind_reusable_udp(port: u16) -> Option<UdpSocket> {
+    UdpSocket::bind(("0.0.0.0", port)).ok()
+}
 
 pub fn generate_pair_code() -> String {
     let n: u32 = rand::thread_rng().gen_range(100_000..1_000_000);
@@ -64,6 +228,7 @@ pub struct PeerSyncServerHandle {
     pub port: u16,
     pub lan_url: String,
     pub pair_code: String,
+    pub qr_uri: String,
     running: Arc<AtomicBool>,
 }
 
@@ -73,6 +238,24 @@ impl PeerSyncServerHandle {
         preferred_port: u16,
         pair_code: String,
         passphrase: String,
+        on_merged: Option<Arc<dyn Fn(MergeResult) + Send + Sync>>,
+    ) -> Result<Self, RemoteError> {
+        Self::start_with_beacon(
+            db_path,
+            preferred_port,
+            pair_code,
+            passphrase,
+            Some(PEER_DISCOVERY_PORT),
+            on_merged,
+        )
+    }
+
+    pub fn start_with_beacon(
+        db_path: PathBuf,
+        preferred_port: u16,
+        pair_code: String,
+        passphrase: String,
+        beacon_port: Option<u16>,
         on_merged: Option<Arc<dyn Fn(MergeResult) + Send + Sync>>,
     ) -> Result<Self, RemoteError> {
         let listener = if preferred_port != 0 {
@@ -93,10 +276,40 @@ impl PeerSyncServerHandle {
 
         let lan_ip = detect_lan_ip();
         let lan_url = format!("http://{lan_ip}:{port}");
+        let qr_uri = build_peer_qr_uri(&lan_url, &pair_code);
         let running = Arc::new(AtomicBool::new(true));
         let running_worker = running.clone();
         let expected_code = pair_code.trim().to_string();
         let pass = passphrase.trim().to_string();
+
+        // Broadcast LAN discovery beacon (never includes pair_code or user data)
+        if let Some(bport) = beacon_port {
+            let running_beacon = running.clone();
+            let beacon_payload = json!({
+                "app": "ji",
+                "v": 1,
+                "name": local_device_display_name(),
+                "url": lan_url,
+                "encrypted": !pass.is_empty(),
+            })
+            .to_string();
+            std::thread::spawn(move || {
+                if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+                    let _ = sock.set_broadcast(true);
+                    let bytes = beacon_payload.as_bytes();
+                    while running_beacon.load(Ordering::Relaxed) {
+                        let _ = sock.send_to(bytes, ("255.255.255.255", bport));
+                        let _ = sock.send_to(bytes, ("127.0.0.1", bport));
+                        for _ in 0..15 {
+                            if !running_beacon.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                }
+            });
+        }
 
         std::thread::spawn(move || {
             while running_worker.load(Ordering::Relaxed) {
@@ -121,6 +334,7 @@ impl PeerSyncServerHandle {
             port,
             lan_url,
             pair_code,
+            qr_uri,
             running,
         })
     }

@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1296,10 +1297,17 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var peerUrl by remember(controller.savedPeerUrl) { mutableStateOf(controller.savedPeerUrl) }
     var peerCode by remember { mutableStateOf("") }
     var peerPhrase by remember { mutableStateOf("") }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     DisposableEffect(subPage) {
+        if (subPage == "sync") {
+            controller.startPeerDiscovery()
+        }
         onDispose {
-            if (subPage == "sync") controller.stopPeerServer()
+            if (subPage == "sync") {
+                controller.stopPeerServer()
+                controller.stopPeerDiscovery()
+            }
         }
     }
 
@@ -1352,6 +1360,16 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     ) { granted ->
         if (!granted) {
             notice = "未授予通知权限，将在应用内保留温和提醒"
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showQrScanner = true
+        } else {
+            notice = "未获得相机权限，可直接点击附近设备或手动输入地址"
         }
     }
 
@@ -1818,19 +1836,41 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                         JiCard(palette) {
                             Text("局域网点对点同步", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                             Spacer(Modifier.height(4.dp))
-                            Text("同一局域网内两台设备直连，任意端均可作为服务端或客户端。", fontSize = 11.sp, color = palette.textTertiary)
+                            Text("同一局域网内自动发现附近设备，扫码或输入配对码即可双向同步。", fontSize = 11.sp, color = palette.textTertiary)
                             Spacer(Modifier.height(8.dp))
                             val srvUrl = controller.peerServerUrl
                             val srvCode = controller.peerServerCode
+                            val srvQr = controller.peerServerQrUri
                             if (srvUrl != null && srvCode != null) {
+                                val qrBitmap = remember(srvQr) { srvQr?.let { generateQrImageBitmap(it, 360) } }
                                 Column(
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.accentSoft).padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text("本机服务运行中（请保持此页打开）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accentText)
+                                    if (qrBitmap != null) {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color.White)
+                                                    .padding(8.dp),
+                                            ) {
+                                                Image(
+                                                    bitmap = qrBitmap,
+                                                    contentDescription = "局域网同步二维码",
+                                                    modifier = Modifier.size(152.dp),
+                                                )
+                                            }
+                                        }
+                                        Text("另一台手机扫码即可一键双向同步", fontSize = 11.sp, color = palette.textTertiary)
+                                    }
                                     Text("连接地址：$srvUrl", fontSize = 13.sp, color = palette.textPrimary)
                                     Text("6 位配对码：$srvCode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(2.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(onClick = { controller.startPeerServer(peerPhrase) { notice = it } }) { Text("刷新配对码", fontSize = 12.sp) }
                                         OutlinedButton(
@@ -1845,6 +1885,36 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("附近设备", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                                OutlinedButton(
+                                    enabled = !controller.peerSyncing,
+                                    onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                ) { Text("扫码一键同步", fontSize = 12.sp) }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            if (controller.discoveredPeers.isEmpty()) {
+                                Text("正在自动发现同一局域网内已开启服务的设备…", fontSize = 11.sp, color = palette.textTertiary)
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                ) {
+                                    controller.discoveredPeers.forEach { peer ->
+                                        val label = if (peer.encrypted) "📡 ${peer.name} · 加密" else "📡 ${peer.name}"
+                                        PillChip(label, peerUrl == peer.url, palette) {
+                                            peerUrl = peer.url
+                                            notice = "已选中附近设备「${peer.name}」，请输入 6 位配对码或扫码同步"
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = peerUrl,
                                 onValueChange = { peerUrl = it },
@@ -1913,5 +1983,19 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
 
     if (showManageTopics) {
         TopicManageDialog(controller, palette, onDismiss = { showManageTopics = false })
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            palette = palette,
+            onScanned = { scannedUrl, scannedCode ->
+                showQrScanner = false
+                peerUrl = scannedUrl
+                peerCode = scannedCode
+                notice = "已扫码识别设备，正在双向同步…"
+                controller.syncWithPeer(scannedUrl, scannedCode, peerPhrase) { notice = it }
+            },
+            onDismiss = { showQrScanner = false },
+        )
     }
 }

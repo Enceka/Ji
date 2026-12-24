@@ -54,9 +54,12 @@ class JiAppController(context: Context) {
     var syncing by mutableStateOf(false)
     var peerServerUrl by mutableStateOf<String?>(null)
     var peerServerCode by mutableStateOf<String?>(null)
+    var peerServerQrUri by mutableStateOf<String?>(null)
+    var discoveredPeers by mutableStateOf<List<DiscoveredPeer>>(emptyList())
     var peerSyncing by mutableStateOf(false)
     var savedPeerUrl by mutableStateOf("")
     private var peerServer: PeerSyncServer? = null
+    private var peerScanner: PeerDiscoveryScanner? = null
 
     init {
         store.ensureDefaultTopics()
@@ -515,6 +518,8 @@ class JiAppController(context: Context) {
                 peerServer = srv
                 peerServerUrl = srv.lanUrl
                 peerServerCode = srv.pairCode
+                peerServerQrUri = srv.qrUri
+                peerScanner?.setExcludedUrl(srv.lanUrl)
                 onDone("已开启本机局域网同步服务")
             }.onFailure { err ->
                 onDone(err.message ?: "启动局域网服务失败")
@@ -527,6 +532,21 @@ class JiAppController(context: Context) {
         peerServer = null
         peerServerUrl = null
         peerServerCode = null
+        peerServerQrUri = null
+        peerScanner?.setExcludedUrl(null)
+    }
+
+    fun startPeerDiscovery() {
+        if (peerScanner != null) return
+        peerScanner = PeerDiscoveryScanner(excludeUrl = peerServerUrl) { peers ->
+            scope.launch { discoveredPeers = peers }
+        }
+    }
+
+    fun stopPeerDiscovery() {
+        peerScanner?.stop()
+        peerScanner = null
+        discoveredPeers = emptyList()
     }
 
     fun testPeerConnection(url: String, pairCode: String, onDone: (String) -> Unit) {

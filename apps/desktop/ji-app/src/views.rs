@@ -2003,6 +2003,9 @@ impl JiDesktopApp {
                     .child(div().text_sm().text_color(t.text_tertiary).child("›"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_page = page;
+                        if page == SettingsSubPage::Sync {
+                            this.start_peer_discovery(cx);
+                        }
                         cx.notify();
                     })),
             );
@@ -2718,68 +2721,115 @@ impl JiDesktopApp {
             );
 
         if let Some(ref srv) = self.peer_server {
-            peer_card = peer_card.child(
-                div()
-                    .p(px(12.0))
-                    .rounded(px(10.0))
-                    .bg(t.accent_soft)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.accent_text)
-                            .child("本机服务运行中（另一台设备填入以下信息即可同步）"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(t.text_primary)
-                            .child(format!("连接地址：{}", srv.lan_url)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text_primary)
-                            .child(format!("配对码：{}", srv.pair_code)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.0))
-                            .pt(px(4.0))
-                            .child(self.secondary_btn(
-                                "peer-refresh-code",
-                                "刷新配对码",
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    this.refresh_peer_server_code(cx);
-                                }),
-                            ))
-                            .child(self.secondary_btn(
-                                "peer-stop-server",
-                                "停止服务",
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    this.toggle_peer_server(cx);
-                                }),
-                            )),
-                    ),
-            );
+            let srv_info = div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.accent_text)
+                        .child("本机服务运行中（手机端扫码或手填即可一键同步）"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(t.text_primary)
+                        .child(format!("连接地址：{}", srv.lan_url)),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.text_primary)
+                        .child(format!("配对码：{}", srv.pair_code)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .child(self.secondary_btn(
+                            "peer-refresh-code",
+                            "刷新配对码",
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.refresh_peer_server_code(cx);
+                            }),
+                        ))
+                        .child(self.secondary_btn(
+                            "peer-stop-server",
+                            "停止服务",
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.toggle_peer_server(cx);
+                            }),
+                        )),
+                );
+            let mut srv_row = div()
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .bg(t.accent_soft)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(14.0))
+                .child(div().flex_1().child(srv_info));
+            if let Some(ref qr_img) = self.peer_server_qr_image {
+                srv_row = srv_row.child(
+                    div()
+                        .p(px(6.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(0xFFFFFF))
+                        .child(img(qr_img.clone()).w(px(128.0)).h(px(128.0))),
+                );
+            }
+            peer_card = peer_card.child(srv_row);
         } else {
             peer_card = peer_card.child(
                 div().child(self.secondary_btn(
                     "peer-start-server",
-                    "开启本机服务（等待其他设备连接）",
+                    "开启本机服务（生成同步二维码）",
                     t,
                     cx.listener(|this, _, _, cx| {
                         this.toggle_peer_server(cx);
                     }),
                 )),
+            );
+        }
+
+        if !self.discovered_peers.is_empty() {
+            let mut found_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+            for (idx, p) in self.discovered_peers.iter().enumerate() {
+                let u = p.url.clone();
+                let label = format!(
+                    "📡 {} · {}{}",
+                    p.name,
+                    p.url.trim_start_matches("http://"),
+                    if p.encrypted { " 🔒" } else { "" }
+                );
+                found_row = found_row.child(self.pill_btn(
+                    format!("disc-peer-{idx}"),
+                    label,
+                    false,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.select_discovered_peer(u.clone(), cx);
+                    }),
+                ));
+            }
+            peer_card = peer_card
+                .child(self.field_label(t, "局域网自动发现的附近设备（点击自动填入地址）"))
+                .child(found_row);
+        } else {
+            peer_card = peer_card.child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_tertiary)
+                    .child("正在自动发现局域网内已开启服务的其他设备…"),
             );
         }
 

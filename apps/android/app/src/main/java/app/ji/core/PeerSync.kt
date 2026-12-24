@@ -3,21 +3,71 @@ package app.ji.core
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class DiscoveredPeer(
+    val name: String,
+    val url: String,
+    val encrypted: Boolean,
+)
+
 object PeerSyncDefaults {
     const val DEFAULT_PORT = 17820
+    const val DISCOVERY_PORT = 17821
     const val MAX_BODY_BYTES = 32 * 1024 * 1024
     private val rng = SecureRandom()
 
     fun generatePairCode(): String = (100_000 + rng.nextInt(900_000)).toString()
+
+    fun localDeviceName(): String {
+        val model = runCatching {
+            val cls = Class.forName("android.os.Build")
+            val m = cls.getField("MODEL").get(null) as? String
+            m?.trim()
+        }.getOrNull()
+        return if (!model.isNullOrBlank()) model else "Android 设备"
+    }
+
+    fun buildPeerQrUri(url: String, pairCode: String): String {
+        val encodedUrl = URLEncoder.encode(url.trim(), "UTF-8").replace("+", "%20")
+        val encodedCode = URLEncoder.encode(pairCode.trim(), "UTF-8").replace("+", "%20")
+        return "ji-sync://peer?url=$encodedUrl&code=$encodedCode"
+    }
+
+    fun parsePeerQrUri(raw: String): Pair<String, String>? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("ji-sync://peer?")) return null
+        val query = trimmed.removePrefix("ji-sync://peer?")
+        var url: String? = null
+        var code: String? = null
+        for (pair in query.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val k = pair.substring(0, idx)
+            val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrNull() ?: continue
+            when (k) {
+                "url" -> url = v.trim()
+                "code" -> code = v.trim()
+            }
+        }
+        val u = url ?: return null
+        val c = code ?: return null
+        if (!(u.startsWith("http://") || u.startsWith("https://")) || c.isEmpty()) return null
+        return u to c
+    }
 
     fun detectLanIp(): String {
         return runCatching {
@@ -54,10 +104,90 @@ object PeerSyncDefaults {
     }
 }
 
+class PeerDiscoveryScanner(
+    discoveryPort: Int = PeerSyncDefaults.DISCOVERY_PORT,
+    excludeUrl: String? = null,
+    private val onUpdate: (List<DiscoveredPeer>) -> Unit,
+) {
+    private val running = AtomicBoolean(true)
+    @Volatile
+    private var ignoredUrl: String? = excludeUrl?.trim()?.trimEnd('/')
+    private var socket: DatagramSocket? = null
+
+    init {
+        Thread({
+            val sock = runCatching {
+                DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress(discoveryPort))
+                    soTimeout = 350
+                }
+            }.getOrNull()
+            if (sock == null) return@Thread
+            socket = sock
+
+            val seen = LinkedHashMap<String, Pair<DiscoveredPeer, Long>>()
+            val buf = ByteArray(2048)
+            var lastSnapshot: List<DiscoveredPeer> = emptyList()
+
+            try {
+                while (running.get() && !sock.isClosed) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    try {
+                        sock.receive(packet)
+                        val text = String(packet.data, packet.offset, packet.length, StandardCharsets.UTF_8)
+                        val obj = runCatching { JSONObject(text) }.getOrNull()
+                        if (obj != null && obj.optString("app") == "ji" && obj.optInt("v", 0) == 1) {
+                            val peerUrl = obj.optString("url").trim().trimEnd('/')
+                            val name = obj.optString("name").trim().ifEmpty { "记设备" }
+                            val encrypted = obj.optBoolean("encrypted", false)
+                            if (peerUrl.isNotEmpty() && peerUrl != ignoredUrl) {
+                                seen[peerUrl] = DiscoveredPeer(name, peerUrl, encrypted) to System.currentTimeMillis()
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // periodic expiry check
+                    } catch (_: Exception) {
+                        if (!running.get()) break
+                    }
+
+                    val now = System.currentTimeMillis()
+                    val iter = seen.entries.iterator()
+                    while (iter.hasNext()) {
+                        val entry = iter.next()
+                        if (now - entry.value.second > 8_000L || entry.key == ignoredUrl) {
+                            iter.remove()
+                        }
+                    }
+
+                    val list = seen.values.map { it.first }.sortedBy { it.name }
+                    if (list != lastSnapshot) {
+                        lastSnapshot = list
+                        onUpdate(list)
+                    }
+                }
+            } finally {
+                runCatching { sock.close() }
+            }
+        }, "ji-peer-discover").start()
+    }
+
+    fun setExcludedUrl(url: String?) {
+        ignoredUrl = url?.trim()?.trimEnd('/')
+    }
+
+    fun stop() {
+        running.set(false)
+        runCatching { socket?.close() }
+    }
+}
+
 class PeerSyncServer(
     preferredPort: Int = PeerSyncDefaults.DEFAULT_PORT,
     val pairCode: String = PeerSyncDefaults.generatePairCode(),
     passphrase: String = "",
+    beaconPort: Int? = PeerSyncDefaults.DISCOVERY_PORT,
     private val exportEnvelope: () -> SyncEnvelope,
     private val mergeEnvelope: (SyncEnvelope) -> MergeResult,
     private val onMerged: ((MergeResult) -> Unit)? = null,
@@ -68,6 +198,7 @@ class PeerSyncServer(
     private val serverSocket: ServerSocket
     val port: Int
     val lanUrl: String
+    val qrUri: String
 
     init {
         serverSocket = try {
@@ -78,6 +209,7 @@ class PeerSyncServer(
         serverSocket.soTimeout = 400
         port = serverSocket.localPort
         lanUrl = "http://${PeerSyncDefaults.detectLanIp()}:$port"
+        qrUri = PeerSyncDefaults.buildPeerQrUri(lanUrl, expectedCode)
 
         Thread({
             while (running.get() && !serverSocket.isClosed) {
@@ -96,6 +228,44 @@ class PeerSyncServer(
                 }, "ji-peer-conn").start()
             }
         }, "ji-peer-accept").start()
+
+        if (beaconPort != null && beaconPort > 0) {
+            val payloadJson = JSONObject().apply {
+                put("app", "ji")
+                put("v", 1)
+                put("name", PeerSyncDefaults.localDeviceName())
+                put("url", lanUrl)
+                put("encrypted", pass.isNotEmpty())
+            }.toString()
+            val payloadBytes = payloadJson.toByteArray(StandardCharsets.UTF_8)
+            Thread({
+                val udp = runCatching {
+                    DatagramSocket().apply { broadcast = true }
+                }.getOrNull() ?: return@Thread
+                try {
+                    val broadcastAddr = InetAddress.getByName("255.255.255.255")
+                    val loopbackAddr = InetAddress.getByName("127.0.0.1")
+                    while (running.get()) {
+                        runCatching {
+                            udp.send(DatagramPacket(payloadBytes, payloadBytes.size, broadcastAddr, beaconPort))
+                        }
+                        runCatching {
+                            udp.send(DatagramPacket(payloadBytes, payloadBytes.size, loopbackAddr, beaconPort))
+                        }
+                        for (step in 0 until 15) {
+                            if (!running.get()) break
+                            try {
+                                Thread.sleep(100)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                        }
+                    }
+                } finally {
+                    runCatching { udp.close() }
+                }
+            }, "ji-peer-beacon").start()
+        }
     }
 
     fun stop() {

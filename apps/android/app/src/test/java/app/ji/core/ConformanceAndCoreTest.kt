@@ -207,4 +207,49 @@ class ConformanceAndCoreTest {
             server.stop()
         }
     }
+
+    @Test
+    fun peerQrUriAndUdpDiscovery() {
+        val uri = PeerSyncDefaults.buildPeerQrUri("http://192.168.1.9:17820", "482910")
+        assertTrue(uri.startsWith("ji-sync://peer?"))
+        val parsed = PeerSyncDefaults.parsePeerQrUri(uri)
+        assertNotNull(parsed)
+        assertEquals("http://192.168.1.9:17820", parsed?.first)
+        assertEquals("482910", parsed?.second)
+        assertNull(PeerSyncDefaults.parsePeerQrUri("https://example.com"))
+
+        val beaconPort = 27823
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var found: List<DiscoveredPeer> = emptyList()
+        val scanner = PeerDiscoveryScanner(discoveryPort = beaconPort) { peers ->
+            if (peers.isNotEmpty()) {
+                found = peers
+                latch.countDown()
+            }
+        }
+        val emptyEnv = SyncEnvelope(
+            schemaVersion = 1,
+            exportedAt = System.currentTimeMillis(),
+            deviceId = "dev-beacon",
+            records = SyncEnvelopeRecords(),
+        )
+        val server = PeerSyncServer(
+            preferredPort = 0,
+            pairCode = "654321",
+            passphrase = "secret",
+            beaconPort = beaconPort,
+            exportEnvelope = { emptyEnv },
+            mergeEnvelope = { MergeResult() },
+        )
+        try {
+            assertTrue(latch.await(4, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(found.any { it.url == server.lanUrl && it.encrypted })
+            val qrParsed = PeerSyncDefaults.parsePeerQrUri(server.qrUri)
+            assertEquals(server.lanUrl, qrParsed?.first)
+            assertEquals("654321", qrParsed?.second)
+        } finally {
+            server.stop()
+            scanner.stop()
+        }
+    }
 }

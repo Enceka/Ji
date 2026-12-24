@@ -14,10 +14,11 @@ use gpui::{
 };
 use ji_core::{
     AiAnalysisClient, AiClientConfig, AnalysisReport, ComparisonMode, DEFAULT_PEER_SYNC_PORT,
-    DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline, EnrichmentStatus, EntryWithContext, EventEntry,
-    EventTopic, GeocodingConfig, GeocodingProvider, PeerSyncClient, PeerSyncServerHandle,
-    PresetCity, QWeatherConfig, ReminderRule, ReminderStrategy, ReportPeriodType, SqliteStore,
-    SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient, analyze_cross_topic_links,
+    DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline, DiscoveredPeer, EnrichmentStatus,
+    EntryWithContext, EventEntry, EventTopic, GeocodingConfig, GeocodingProvider,
+    PEER_DISCOVERY_PORT, PeerDiscoveryScanner, PeerSyncClient, PeerSyncServerHandle, PresetCity,
+    QWeatherConfig, ReminderRule, ReminderStrategy, ReportPeriodType, SqliteStore, SyncEnvelope,
+    WeatherService, WebDavConfig, WebDavSyncClient, analyze_cross_topic_links,
     build_analysis_digest_json, build_comparison_digest, decrypt_envelope, default_severity_labels,
     export_entries_to_csv, format_local_date_key, generate_pair_code, generate_uuidv7,
     is_encrypted_payload, now_ms, parse_local_date_key, resolve_severity_labels,
@@ -243,6 +244,9 @@ pub struct JiDesktopApp {
     pub peer_code_input: Entity<TextInput>,
     pub peer_passphrase_input: Entity<TextInput>,
     pub peer_server: Option<PeerSyncServerHandle>,
+    pub peer_server_qr_image: Option<Arc<Image>>,
+    pub peer_discovery: Option<PeerDiscoveryScanner>,
+    pub discovered_peers: Vec<DiscoveredPeer>,
     pub peer_merge_counter: Arc<AtomicUsize>,
     pub is_peer_syncing: bool,
 
@@ -537,6 +541,9 @@ impl JiDesktopApp {
             peer_code_input,
             peer_passphrase_input,
             peer_server: None,
+            peer_server_qr_image: None,
+            peer_discovery: None,
+            discovered_peers: Vec::new(),
             peer_merge_counter: Arc::new(AtomicUsize::new(0)),
             is_peer_syncing: false,
             import_path_input,
@@ -1923,14 +1930,91 @@ impl JiDesktopApp {
         if let Some(srv) = self.peer_server.take() {
             srv.stop();
         }
+        if let Some(sc) = self.peer_discovery.take() {
+            sc.stop();
+        }
         cx.quit();
     }
 
     // --- Settings: LAN Peer-to-Peer Sync ---
 
+    pub fn start_peer_discovery(&mut self, cx: &mut Context<Self>) {
+        if self.peer_discovery.is_some() {
+            return;
+        }
+        let Some(scanner) = PeerDiscoveryScanner::start(PEER_DISCOVERY_PORT) else {
+            return;
+        };
+        self.peer_discovery = Some(scanner);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if view.active_tab != MainTab::Settings
+                            || view.settings_page != SettingsSubPage::Sync
+                        {
+                            if let Some(sc) = view.peer_discovery.take() {
+                                sc.stop();
+                            }
+                            return false;
+                        }
+                        if let Some(ref sc) = view.peer_discovery {
+                            let exclude = view.peer_server.as_ref().map(|s| s.lan_url.as_str());
+                            let next = sc.snapshot(exclude);
+                            if next != view.discovered_peers {
+                                view.discovered_peers = next;
+                                cx.notify();
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn select_discovered_peer(&mut self, url: String, cx: &mut Context<Self>) {
+        self.peer_url_input
+            .update(cx, |i, cx| i.set_value(url.clone(), cx));
+        self.set_status(format!("已选择设备：{url}，填入 6 位配对码即可同步"), false, cx);
+    }
+
+    fn render_qr_png_image(uri: &str) -> Option<Arc<Image>> {
+        let code = qrcode::QrCode::new(uri.as_bytes()).ok()?;
+        let quiet = 4usize;
+        let scale = 6usize;
+        let w = code.width();
+        let dim = (w + quiet * 2) * scale;
+        let mut img_buf = image::RgbImage::from_pixel(dim as u32, dim as u32, image::Rgb([255, 255, 255]));
+        for y in 0..w {
+            for x in 0..w {
+                if code[(x, y)] == qrcode::Color::Dark {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = ((x + quiet) * scale + dx) as u32;
+                            let py = ((y + quiet) * scale + dy) as u32;
+                            img_buf.put_pixel(px, py, image::Rgb([30, 29, 26]));
+                        }
+                    }
+                }
+            }
+        }
+        let mut png_bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img_buf)
+            .write_to(&mut png_bytes, image::ImageFormat::Png)
+            .ok()?;
+        Some(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes.into_inner())))
+    }
+
     pub fn toggle_peer_server(&mut self, cx: &mut Context<Self>) {
         if let Some(srv) = self.peer_server.take() {
             srv.stop();
+            self.peer_server_qr_image = None;
             self.set_status("已停止本机局域网同步服务", false, cx);
             return;
         }
@@ -1950,6 +2034,7 @@ impl JiDesktopApp {
         ) {
             Ok(handle) => {
                 let msg = format!("本机服务已开启：{}（配对码 {}）", handle.lan_url, handle.pair_code);
+                self.peer_server_qr_image = Self::render_qr_png_image(&handle.qr_uri);
                 self.peer_server = Some(handle);
                 self.set_status(msg, false, cx);
 

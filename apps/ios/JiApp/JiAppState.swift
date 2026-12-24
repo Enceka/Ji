@@ -146,6 +146,8 @@ public final class JiAppState: ObservableObject {
     @Published public var syncing: Bool = false
     @Published public var peerServerUrl: String? = nil
     @Published public var peerServerCode: String? = nil
+    @Published public var peerServerQrUri: String? = nil
+    @Published public var discoveredPeers: [DiscoveredPeer] = []
     @Published public var peerSyncing: Bool = false
     @Published public var savedPeerUrl: String = ""
 
@@ -156,6 +158,7 @@ public final class JiAppState: ObservableObject {
     private let webdavClient = WebDavSyncClient()
     private let peerClient = PeerSyncClient()
     private var peerServer: PeerSyncServer? = nil
+    private var peerDiscovery: PeerDiscoveryScanner? = nil
 
     public var isHealthDataAvailable: Bool {
         healthService.isAvailable
@@ -605,6 +608,8 @@ public final class JiAppState: ObservableObject {
         self.peerServer = server
         self.peerServerUrl = server.lanUrl
         self.peerServerCode = server.pairCode
+        self.peerServerQrUri = server.qrUri
+        self.peerDiscovery?.setExcludedUrl(server.lanUrl)
     }
 
     public func stopPeerServer() {
@@ -612,6 +617,26 @@ public final class JiAppState: ObservableObject {
         peerServer = nil
         peerServerUrl = nil
         peerServerCode = nil
+        peerServerQrUri = nil
+        peerDiscovery?.setExcludedUrl(nil)
+    }
+
+    public func startPeerDiscovery() {
+        guard peerDiscovery == nil else { return }
+        peerDiscovery = PeerDiscoveryScanner(
+            discoveryPort: PeerSyncDefaults.discoveryPort,
+            excludeUrl: peerServerUrl
+        ) { [weak self] peers in
+            Task { @MainActor in
+                self?.discoveredPeers = peers
+            }
+        }
+    }
+
+    public func stopPeerDiscovery() {
+        peerDiscovery?.stop()
+        peerDiscovery = nil
+        discoveredPeers = []
     }
 
     public func testPeerConnection(url: String, pairCode: String) async throws {

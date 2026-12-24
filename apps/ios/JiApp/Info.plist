@@ -28,6 +28,8 @@
 	<string>仅在您开启后读取当日睡眠、步数与静息心率，用于本地记录与规律分析</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在同一局域网内与您的其他设备直接双向同步记录</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描另一台设备上的同步二维码</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

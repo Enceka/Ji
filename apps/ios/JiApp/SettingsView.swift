@@ -273,6 +273,7 @@ private struct HealthSettingsView: View {
     @EnvironmentObject private var state: JiAppState
     @State private var busy = false
     @State private var importingJson = false
+    @State private var scanningQr = false
     @State private var notice: String? = nil
     @State private var latestPreview: String? = nil
 
@@ -367,6 +368,7 @@ private struct AiSettingsView: View {
     @State private var promptExpanded = false
     @State private var busy = false
     @State private var importingJson = false
+    @State private var scanningQr = false
     @State private var notice: String? = nil
 
     var body: some View {
@@ -511,6 +513,7 @@ private struct SyncSettingsView: View {
     @State private var peerPhrase = ""
     @State private var busy = false
     @State private var importingJson = false
+    @State private var scanningQr = false
     @State private var notice: String? = nil
 
     var body: some View {
@@ -544,10 +547,24 @@ private struct SyncSettingsView: View {
                     .foregroundStyle(JiTheme.textTertiary)
 
                 if let url = state.peerServerUrl, let code = state.peerServerCode {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("本机服务运行中（请保持此页打开）")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("本机服务运行中（另一台设备扫码或手填即可同步）")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(JiTheme.accentText)
+                        if let qrUri = state.peerServerQrUri, let qrImg = QrCodeGenerator.generate(from: qrUri) {
+                            HStack {
+                                Spacer()
+                                Image(uiImage: qrImg)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 150, height: 150)
+                                    .padding(8)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Spacer()
+                            }
+                        }
                         Text("连接地址：\(url)")
                             .font(.footnote)
                             .textSelection(.enabled)
@@ -571,12 +588,44 @@ private struct SyncSettingsView: View {
                         }
                     }
                 } else {
-                    Button("开启本机服务（等待其他设备连接）") {
+                    Button("开启本机服务（生成同步二维码）") {
                         do {
                             try state.startPeerServer(passphrase: peerPhrase)
                             notice = "已开启本机局域网同步服务"
                         } catch {
                             notice = error.localizedDescription
+                        }
+                    }
+                }
+
+                Button {
+                    scanningQr = true
+                } label: {
+                    Label("扫码一键同步", systemImage: "qrcode.viewfinder")
+                        .fontWeight(.semibold)
+                }
+                .disabled(busy || state.peerSyncing)
+
+                if !state.discoveredPeers.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("局域网发现的附近设备（点击填入地址）")
+                            .font(.caption2)
+                            .foregroundStyle(JiTheme.textTertiary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(state.discoveredPeers) { peer in
+                                    Button("📡 \(peer.name)\(peer.encrypted ? " 🔒" : "")") {
+                                        peerUrl = peer.url
+                                        notice = "已选择设备：\(peer.name)，填入 6 位配对码或扫码同步"
+                                    }
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(JiTheme.accentSoft)
+                                    .foregroundStyle(JiTheme.accentText)
+                                    .clipShape(Capsule())
+                                }
+                            }
                         }
                     }
                 }
@@ -669,9 +718,25 @@ private struct SyncSettingsView: View {
             davPass = state.webdavConfig.password
             davPhrase = state.webdavConfig.passphrase
             peerUrl = state.savedPeerUrl
+            state.startPeerDiscovery()
         }
         .onDisappear {
             state.stopPeerServer()
+            state.stopPeerDiscovery()
+        }
+        .sheet(isPresented: $scanningQr) {
+            QrScannerSheet { scannedUrl, scannedCode in
+                peerUrl = scannedUrl
+                peerCode = scannedCode
+                Task {
+                    do {
+                        let merged = try await state.syncWithPeer(url: scannedUrl, pairCode: scannedCode, passphrase: peerPhrase)
+                        notice = "扫码双向同步完成：合入 \(merged.entriesMerged) 条记录、\(merged.topicsMerged) 个事件"
+                    } catch {
+                        notice = error.localizedDescription
+                    }
+                }
+            }
         }
         .fileImporter(
             isPresented: $importingJson,

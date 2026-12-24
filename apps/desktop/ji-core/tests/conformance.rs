@@ -334,3 +334,57 @@ fn test_peer_sync_bidirectional_and_e2ee_and_auth() {
     server.stop();
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn test_peer_qr_uri_and_udp_discovery() {
+    use ji_core::{
+        PeerDiscoveryScanner, PeerSyncServerHandle, build_peer_qr_uri, parse_peer_qr_uri,
+    };
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let uri = build_peer_qr_uri("http://192.168.1.8:17820", "482910");
+    let (parsed_url, parsed_code) = parse_peer_qr_uri(&uri).expect("valid QR URI");
+    assert_eq!(parsed_url, "http://192.168.1.8:17820");
+    assert_eq!(parsed_code, "482910");
+    assert!(parse_peer_qr_uri("https://example.com").is_none());
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp_dir = std::env::temp_dir().join(format!("ji-disc-test-{nonce}"));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let db = tmp_dir.join("d.sqlite3");
+    let _store = SqliteStore::open(&db).unwrap();
+
+    let test_port: u16 = 27821;
+    let scanner = PeerDiscoveryScanner::start(test_port).expect("scanner binds");
+    let server = PeerSyncServerHandle::start_with_beacon(
+        db,
+        0,
+        "123456".into(),
+        String::new(),
+        Some(test_port),
+        None,
+    )
+    .unwrap();
+
+    let mut found = Vec::new();
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_millis(120));
+        found = scanner.snapshot(None);
+        if !found.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        found.iter().any(|p| p.url == server.lan_url),
+        "expected scanner to discover {}, got {:?}",
+        server.lan_url,
+        found
+    );
+
+    server.stop();
+    scanner.stop();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

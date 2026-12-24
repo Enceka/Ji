@@ -2,13 +2,58 @@ import Darwin
 import Foundation
 import Network
 
+public struct DiscoveredPeer: Equatable, Identifiable, Sendable {
+    public var id: String { url }
+    public var name: String
+    public var url: String
+    public var encrypted: Bool
+
+    public init(name: String, url: String, encrypted: Bool) {
+        self.name = name
+        self.url = url
+        self.encrypted = encrypted
+    }
+}
+
 public enum PeerSyncDefaults {
     public static let defaultPort: UInt16 = 17820
+    public static let discoveryPort: UInt16 = 17821
     public static let maxBodyBytes: Int = 32 * 1024 * 1024
 
     public static func generatePairCode() -> String {
         let n = Int.random(in: 100_000...999_999)
         return String(format: "%06d", n)
+    }
+
+    public static func buildPeerQrUri(url: String, pairCode: String) -> String {
+        var comps = URLComponents()
+        comps.scheme = "ji-sync"
+        comps.host = "peer"
+        comps.queryItems = [
+            URLQueryItem(name: "url", value: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+            URLQueryItem(name: "code", value: pairCode.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+        return comps.string ?? "ji-sync://peer?url=\(url)&code=\(pairCode)"
+    }
+
+    public static func parsePeerQrUri(_ raw: String) -> (url: String, code: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed),
+              comps.scheme == "ji-sync",
+              comps.host == "peer",
+              let items = comps.queryItems
+        else { return nil }
+        let url = items.first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let code = items.first(where: { $0.name == "code" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !url.isEmpty, !code.isEmpty else { return nil }
+        return (url, code)
+    }
+
+    public static func localDeviceName() -> String {
+        let host = ProcessInfo.processInfo.hostName
+            .replacingOccurrences(of: ".local", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return host.isEmpty ? "iPhone" : host
     }
 
     public static func detectLanIP() -> String {
@@ -43,9 +88,114 @@ public enum PeerSyncDefaults {
     }
 }
 
+public final class PeerDiscoveryScanner: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = true
+    private var excludedUrl: String?
+    private var peers: [String: (peer: DiscoveredPeer, lastSeen: Date)] = [:]
+    private let onUpdate: @Sendable ([DiscoveredPeer]) -> Void
+
+    public init(
+        discoveryPort: UInt16 = PeerSyncDefaults.discoveryPort,
+        excludeUrl: String? = nil,
+        onUpdate: @escaping @Sendable ([DiscoveredPeer]) -> Void
+    ) {
+        self.excludedUrl = excludeUrl
+        self.onUpdate = onUpdate
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.runLoop(port: discoveryPort)
+        }
+    }
+
+    public func setExcludedUrl(_ url: String?) {
+        lock.lock()
+        excludedUrl = url
+        lock.unlock()
+    }
+
+    public func stop() {
+        lock.lock()
+        running = false
+        lock.unlock()
+    }
+
+    public func snapshot(excludeUrl: String? = nil) -> [DiscoveredPeer] {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date()
+        let ignored = excludeUrl ?? excludedUrl
+        peers = peers.filter { now.timeIntervalSince($0.value.lastSeen) <= 8.0 }
+        return peers.values
+            .map(\.peer)
+            .filter { ignored == nil || $0.url != ignored }
+            .sorted { $0.url < $1.url }
+    }
+
+    private func isRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
+    private func runLoop(port: UInt16) {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY.bigEndian)
+
+        let bindOk = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindOk == 0 else { return }
+
+        var buf = [UInt8](repeating: 0, count: 2048)
+        var lastSnapshot: [DiscoveredPeer] = []
+        while isRunning() {
+            let n = recv(fd, &buf, buf.count, 0)
+            if n > 0 {
+                let data = Data(buf[0..<n])
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   (obj["app"] as? String) == "ji",
+                   let url = (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !url.isEmpty {
+                    let name = ((obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "附近设备"
+                    let enc = (obj["encrypted"] as? Bool) ?? false
+                    let peer = DiscoveredPeer(name: name, url: url, encrypted: enc)
+                    lock.lock()
+                    peers[url] = (peer, Date())
+                    lock.unlock()
+                }
+            }
+            let cur = snapshot()
+            if cur != lastSnapshot {
+                lastSnapshot = cur
+                onUpdate(cur)
+            }
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}
+
 public final class PeerSyncServer: @unchecked Sendable {
     public private(set) var port: UInt16 = 0
     public private(set) var lanUrl: String = ""
+    public private(set) var qrUri: String = ""
     public let pairCode: String
 
     private let listener: NWListener
@@ -54,12 +204,15 @@ public final class PeerSyncServer: @unchecked Sendable {
     private let expectedCode: String
     private let passphrase: String
     private let onMerged: (@Sendable (MergeResult) -> Void)?
+    private let beaconLock = NSLock()
+    private var beaconActive = true
 
     public init(
         store: SQLiteStore,
         preferredPort: UInt16 = PeerSyncDefaults.defaultPort,
         pairCode: String = PeerSyncDefaults.generatePairCode(),
         passphrase: String = "",
+        beaconPort: UInt16? = PeerSyncDefaults.discoveryPort,
         onMerged: (@Sendable (MergeResult) -> Void)? = nil
     ) throws {
         self.store = store
@@ -120,14 +273,72 @@ public final class PeerSyncServer: @unchecked Sendable {
         self.port = resolvedPort
         let ip = PeerSyncDefaults.detectLanIP()
         self.lanUrl = "http://\(ip):\(resolvedPort)"
+        self.qrUri = PeerSyncDefaults.buildPeerQrUri(url: self.lanUrl, pairCode: self.pairCode)
+
+        if let bPort = beaconPort {
+            let payloadDict: [String: Any] = [
+                "app": "ji",
+                "v": 1,
+                "name": PeerSyncDefaults.localDeviceName(),
+                "url": self.lanUrl,
+                "encrypted": !self.passphrase.isEmpty,
+            ]
+            if let payload = try? JSONSerialization.data(withJSONObject: payloadDict) {
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    self?.broadcastBeacon(port: bPort, payload: payload)
+                }
+            }
+        }
+    }
+
+    private func isBeaconActive() -> Bool {
+        beaconLock.lock()
+        defer { beaconLock.unlock() }
+        return beaconActive
+    }
+
+    private func broadcastBeacon(port: UInt16, payload: Data) {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        func sendTo(ipStr: String) {
+            var dst = sockaddr_in()
+            dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            dst.sin_family = sa_family_t(AF_INET)
+            dst.sin_port = port.bigEndian
+            inet_pton(AF_INET, ipStr, &dst.sin_addr)
+            payload.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                withUnsafePointer(to: &dst) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        _ = sendto(fd, base, payload.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+        }
+
+        while isBeaconActive() {
+            sendTo(ipStr: "255.255.255.255")
+            sendTo(ipStr: "127.0.0.1")
+            for _ in 0..<15 {
+                if !isBeaconActive() { break }
+                usleep(100_000)
+            }
+        }
     }
 
     public func stop() {
+        beaconLock.lock()
+        beaconActive = false
+        beaconLock.unlock()
         listener.cancel()
     }
 
     deinit {
-        listener.cancel()
+        stop()
     }
 
     private func handleConnection(_ conn: NWConnection) {

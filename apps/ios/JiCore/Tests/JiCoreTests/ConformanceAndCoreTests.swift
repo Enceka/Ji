@@ -297,4 +297,28 @@ final class ConformanceAndCoreTests: XCTestCase {
         XCTAssertEqual(try storeA.listEntriesWithContext().count, 2)
         XCTAssertEqual(try storeB.listEntriesWithContext().count, 2)
     }
+
+    func testPeerQrUriAndUdpDiscovery() async throws {
+        let uri = PeerSyncDefaults.buildPeerQrUri(url: "http://192.168.1.8:17820", pairCode: "482910")
+        let parsed = try XCTUnwrap(PeerSyncDefaults.parsePeerQrUri(uri))
+        XCTAssertEqual(parsed.url, "http://192.168.1.8:17820")
+        XCTAssertEqual(parsed.code, "482910")
+        XCTAssertNil(PeerSyncDefaults.parsePeerQrUri("https://example.com"))
+
+        let store = try SQLiteStore(path: ":memory:")
+        let testPort: UInt16 = 27822
+        let scanner = PeerDiscoveryScanner(discoveryPort: testPort) { _ in }
+        defer { scanner.stop() }
+
+        let server = try PeerSyncServer(store: store, preferredPort: 0, pairCode: "654321", beaconPort: testPort)
+        defer { server.stop() }
+
+        var found: [DiscoveredPeer] = []
+        for _ in 0..<15 {
+            try await Task.sleep(nanoseconds: 120_000_000)
+            found = scanner.snapshot()
+            if !found.isEmpty { break }
+        }
+        XCTAssertTrue(found.contains(where: { $0.url == server.lanUrl }))
+    }
 }
