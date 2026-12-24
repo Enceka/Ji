@@ -2,6 +2,7 @@
   "name": "ji-monorepo",
   "version": "2.0.0-dev",
   "private": true,
+  "license": "GPL-3.0-only",
   "description": "记 (Ji) — 全平台纯原生个人记录与规律发现 Monorepo (iOS SwiftUI / Android Compose / Desktop Rust+GPUI / Web Vite)",
   "scripts": {
     "verify-notes": "node scripts/notes/verify-notes.mjs",
