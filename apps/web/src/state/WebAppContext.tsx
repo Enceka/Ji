@@ -426,15 +426,35 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       if (!active) return;
       setReady(true);
 
-      const autoFlag = await s.getMeta('auto_weather_enabled');
-      if (autoFlag !== '0') {
+      const flushPending = async () => {
+        const autoFlag = await s.getMeta('auto_weather_enabled');
+        if (autoFlag === '0') return;
+        const doneCount = await pipe.processPendingQueue(10);
+        if (active && doneCount > 0) await loadSnapshot();
+      };
+      void flushPending();
+    })();
+
+    const onOnline = () => {
+      const s = storeRef.current;
+      const pipe = pipelineRef.current;
+      if (!s || !pipe) return;
+      void s.getMeta('auto_weather_enabled').then((autoFlag) => {
+        if (autoFlag === '0') return;
         void pipe.processPendingQueue(10).then(async (doneCount) => {
           if (active && doneCount > 0) await loadSnapshot();
         });
-      }
-    })();
+      });
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+
     return () => {
       active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
     };
   }, [loadSnapshot]);
 
