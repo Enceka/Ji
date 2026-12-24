@@ -280,20 +280,25 @@ export function ReviewPage() {
           </div>
 
           <div className="card">
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>各月分布</div>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>各月分布</div>
             <div className="bar-chart">
               {(() => {
                 const maxVal = Math.max(1, ...quarterSummary.months.map((m) => m.count));
-                return quarterSummary.months.map((m) => (
-                  <div key={m.month} className="bar-col">
-                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{m.count}</span>
-                    <div
-                      className="bar-fill"
-                      style={{ height: `${Math.max(6, Math.round((m.count / maxVal) * 84))}%` }}
-                    />
-                    <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{m.label}</span>
-                  </div>
-                ));
+                return quarterSummary.months.map((m) => {
+                  const barPx = m.count > 0 ? Math.max(8, Math.round((m.count / maxVal) * 88)) : 3;
+                  return (
+                    <div key={m.month} className="bar-col">
+                      <span className="bar-val">{m.count > 0 ? m.count : ''}</span>
+                      <div className="bar-track">
+                        <div
+                          className={`bar-fill ${m.count === 0 ? 'empty' : ''}`}
+                          style={{ height: `${barPx}px` }}
+                        />
+                      </div>
+                      <span className="bar-label">{m.label}</span>
+                    </div>
+                  );
+                });
               })()}
             </div>
           </div>
@@ -382,22 +387,25 @@ export function ReviewPage() {
           </div>
 
           <div className="card">
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>12 个月趋势</div>
-            <div className="bar-chart">
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>12 个月趋势</div>
+            <div className="bar-chart compact">
               {(() => {
                 const maxVal = Math.max(1, ...yearSummary.monthlyCounts.map((m) => m.count));
-                return yearSummary.monthlyCounts.map((m) => (
-                  <div key={m.month} className="bar-col">
-                    <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                      {m.count > 0 ? m.count : ''}
-                    </span>
-                    <div
-                      className="bar-fill"
-                      style={{ height: `${Math.max(4, Math.round((m.count / maxVal) * 82))}%` }}
-                    />
-                    <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{m.month}</span>
-                  </div>
-                ));
+                return yearSummary.monthlyCounts.map((m) => {
+                  const barPx = m.count > 0 ? Math.max(8, Math.round((m.count / maxVal) * 88)) : 3;
+                  return (
+                    <div key={m.month} className="bar-col">
+                      <span className="bar-val">{m.count > 0 ? m.count : ''}</span>
+                      <div className="bar-track">
+                        <div
+                          className={`bar-fill ${m.count === 0 ? 'empty' : ''}`}
+                          style={{ height: `${barPx}px` }}
+                        />
+                      </div>
+                      <span className="bar-label">{m.month}</span>
+                    </div>
+                  );
+                });
               })()}
             </div>
           </div>

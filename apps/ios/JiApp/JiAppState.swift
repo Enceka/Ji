@@ -209,6 +209,7 @@ public final class JiAppState: ObservableObject {
         let savedBaseUrl = (try? store.getMeta("ai_base_url")) ?? "https://api.deepseek.com/v1"
         let savedModel = (try? store.getMeta("ai_model")) ?? "deepseek-chat"
         let savedTimeoutSec = (try? store.getMeta("ai_timeout_sec")).flatMap { Int($0) } ?? 120
+        let savedStreamEnabled = ((try? store.getMeta("ai_stream_enabled")) ?? "1") != "0"
         let savedCustomPref = (try? store.getMeta("ai_custom_preference")) ?? ""
         let savedSystemPrompt = (try? store.getMeta("ai_system_prompt")) ?? ""
         let savedDavUrl = (try? store.getMeta("webdav_endpoint_url")) ?? ""
@@ -277,6 +278,7 @@ public final class JiAppState: ObservableObject {
             model: savedModel,
             apiKey: KeychainHelper.load(account: "ai_api_key"),
             timeoutSec: savedTimeoutSec,
+            streamEnabled: savedStreamEnabled,
             customPreference: savedCustomPref,
             systemPrompt: savedSystemPrompt
         )
@@ -520,6 +522,18 @@ public final class JiAppState: ObservableObject {
         themePreference = pref
     }
 
+    public func updateReminderRule(enabled: Bool, strategy: ReminderStrategy, triggerTimeHhmm: String) {
+        guard var rule = reminderRule else { return }
+        rule.enabled = enabled
+        rule.strategy = strategy
+        rule.triggerTimeHhmm = triggerTimeHhmm
+        rule.updatedAt = DateKeyFormatter.nowMs()
+        rule.syncVersion += 1
+        try? store.upsertReminderRule(rule)
+        reload()
+        scheduleLocalNotificationIfAuthorized(rule: rule)
+    }
+
     public func cycleReminderRule() {
         guard var rule = reminderRule else { return }
         if !rule.enabled {
@@ -562,6 +576,7 @@ public final class JiAppState: ObservableObject {
         try? store.setMeta("ai_base_url", value: config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines))
         try? store.setMeta("ai_model", value: config.model.trimmingCharacters(in: .whitespacesAndNewlines))
         try? store.setMeta("ai_timeout_sec", value: String(clamped))
+        try? store.setMeta("ai_stream_enabled", value: config.streamEnabled ? "1" : "0")
         try? store.setMeta("ai_custom_preference", value: config.customPreference.trimmingCharacters(in: .whitespacesAndNewlines))
         try? store.setMeta("ai_system_prompt", value: config.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
         KeychainHelper.save(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "ai_api_key")

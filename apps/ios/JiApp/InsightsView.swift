@@ -489,7 +489,7 @@ struct InsightsView: View {
 
                     if generating {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(isThinking ? "模型正在思考…" : "正在实时接收分析内容…")
+                            Text(isThinking ? "模型正在思考…" : (state.aiConfig.streamEnabled ? "正在实时接收分析内容…" : "正在等待模型返回…"))
                                 .font(.caption2)
                                 .foregroundStyle(JiTheme.textTertiary)
                             Text(streamingText.isEmpty ? "等待模型输出…" : streamingText)

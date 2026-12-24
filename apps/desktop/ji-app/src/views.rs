@@ -1222,10 +1222,10 @@ impl JiDesktopApp {
                     heat_grid = heat_grid.child(div().w(px(11.0)).h(px(11.0)).rounded(px(2.5)).bg(bg));
                 }
 
-                let mut month_bars = div().flex().flex_row().items_end().gap(px(8.0)).h(px(110.0));
+                let mut month_bars = div().flex().flex_row().items_end().gap(px(6.0));
                 for m in &sum.monthly_counts {
                     let h = if m.count == 0 {
-                        4.0
+                        3.0
                     } else {
                         ((m.count as f32 / max_m as f32) * 84.0).max(8.0)
                     };
@@ -1239,10 +1239,28 @@ impl JiDesktopApp {
                             .gap(px(4.0))
                             .child(
                                 div()
+                                    .h(px(14.0))
+                                    .text_xs()
+                                    .text_color(t.text_secondary)
+                                    .child(if m.count > 0 {
+                                        format!("{}", m.count)
+                                    } else {
+                                        String::new()
+                                    }),
+                            )
+                            .child(
+                                div()
                                     .w_full()
-                                    .h(px(h))
-                                    .rounded(px(4.0))
-                                    .bg(if m.count > 0 { t.accent } else { t.bg_subtle }),
+                                    .h(px(84.0))
+                                    .flex()
+                                    .items_end()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(px(h))
+                                            .rounded(px(if m.count > 0 { 4.0 } else { 1.5 }))
+                                            .bg(if m.count > 0 { t.accent } else { t.bg_subtle }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1618,8 +1636,10 @@ impl JiDesktopApp {
                         .text_color(t.text_tertiary)
                         .child(if self.ai_thinking {
                             "模型正在思考…"
-                        } else {
+                        } else if self.ai_config.stream_enabled {
                             "正在实时接收分析内容…"
+                        } else {
+                            "正在等待模型返回…"
                         }),
                 );
             let live = self.ai_streaming_text.as_deref().unwrap_or("");
@@ -2358,8 +2378,11 @@ impl JiDesktopApp {
                                 t,
                                 cx.listener(|this, _, _, cx| {
                                     this.reminder_strategy = ReminderStrategy::NextDayMorning;
-                                    this.reminder_time_input
-                                        .update(cx, |i, cx| i.set_value("09:30", cx));
+                                    let cur = this.reminder_time_input.read(cx).value().trim().to_string();
+                                    if cur.is_empty() || cur == "21:00" {
+                                        this.reminder_time_input
+                                            .update(cx, |i, cx| i.set_value("09:30", cx));
+                                    }
                                     cx.notify();
                                 }),
                             ))
@@ -2370,8 +2393,11 @@ impl JiDesktopApp {
                                 t,
                                 cx.listener(|this, _, _, cx| {
                                     this.reminder_strategy = ReminderStrategy::SameDayEvening;
-                                    this.reminder_time_input
-                                        .update(cx, |i, cx| i.set_value("21:00", cx));
+                                    let cur = this.reminder_time_input.read(cx).value().trim().to_string();
+                                    if cur.is_empty() || cur == "09:30" {
+                                        this.reminder_time_input
+                                            .update(cx, |i, cx| i.set_value("21:00", cx));
+                                    }
                                     cx.notify();
                                 }),
                             )),
@@ -2659,39 +2685,55 @@ impl JiDesktopApp {
             );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(self.settings_sub_header(t, "AI 分析", cx))
-            .child(
-                self.card(t)
-                    .gap(px(10.0))
-                    .child(self.section_heading(t, "模型接口"))
-                    .child(presets)
-                    .child(self.field_label(t, "接口地址"))
-                    .child(self.ai_base_url_input.clone())
-                    .child(self.field_label(t, "模型名称"))
-                    .child(self.ai_model_input.clone())
-                    .child(self.field_label(t, "API 密钥（本机/局域网模型可留空）"))
-                    .child(self.ai_key_input.clone())
-                    .child(self.field_label(t, "请求超时时长（10–600 秒）"))
-                    .child(self.ai_timeout_input.clone()),
-            )
-            .child(prompt_card)
+        let mut api_card = self
+            .card(t)
+            .gap(px(10.0))
+            .child(self.section_heading(t, "模型接口"))
+            .child(presets)
+            .child(self.field_label(t, "接口地址"))
+            .child(self.ai_base_url_input.clone())
+            .child(self.field_label(t, "模型名称"))
+            .child(self.ai_model_input.clone())
+            .child(self.field_label(t, "API 密钥（本机/局域网模型可留空）"))
+            .child(self.ai_key_input.clone())
+            .child(self.field_label(t, "请求超时时长（10–600 秒）"))
+            .child(self.ai_timeout_input.clone())
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(10.0))
-                    .child(self.primary_btn(
-                        "save-ai-btn",
-                        "保存配置",
+                    .items_center()
+                    .justify_between()
+                    .pt(px(4.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(div().text_sm().text_color(t.text_primary).child("流式输出"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .child("开启后实时显示生成内容，关闭则等待完整返回"),
+                            ),
+                    )
+                    .child(self.pill_btn(
+                        "toggle-ai-stream-btn",
+                        if self.ai_stream_enabled { "已开启" } else { "已关闭" },
+                        self.ai_stream_enabled,
                         t,
                         cx.listener(|this, _, _, cx| {
-                            this.save_ai_config(cx);
+                            this.toggle_ai_stream_enabled(cx);
                         }),
-                    ))
+                    )),
+            )
+            .child(
+                div()
+                    .pt(px(4.0))
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.0))
                     .child(self.secondary_btn(
                         "test-ai-btn",
                         if self.is_ai_testing {
@@ -2703,8 +2745,42 @@ impl JiDesktopApp {
                         cx.listener(|this, _, _, cx| {
                             this.test_ai_connection(cx);
                         }),
+                    ))
+                    .child(self.primary_btn(
+                        "save-ai-btn",
+                        "保存配置",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.save_ai_config(cx);
+                        }),
                     )),
-            )
+            );
+
+        if let Some((ok, ref msg)) = self.ai_test_feedback {
+            api_card = api_card.child(
+                div()
+                    .text_xs()
+                    .text_color(if ok { t.accent_text } else { t.danger })
+                    .child(format!("{} {}", if ok { "✓" } else { "✕" }, msg)),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(self.settings_sub_header(t, "AI 分析", cx))
+            .child(api_card)
+            .child(prompt_card.child(
+                div().pt(px(4.0)).child(self.primary_btn(
+                    "save-ai-prompt-btn",
+                    "保存提示词与配置",
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.save_ai_config(cx);
+                    }),
+                )),
+            ))
             .into_any_element()
     }
 

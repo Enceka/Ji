@@ -87,6 +87,7 @@ const DEFAULT_AI_CONFIG: AiClientConfig = {
   model: 'deepseek-chat',
   apiKey: '',
   timeoutSec: DEFAULT_AI_TIMEOUT_SEC,
+  streamEnabled: true,
   customPreference: '',
   systemPrompt: '',
 };
@@ -297,6 +298,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedBaseUrl,
       savedModel,
       savedTimeoutSec,
+      savedStreamEnabled,
       savedCustomPref,
       savedSystemPrompt,
       savedApiKey,
@@ -317,6 +319,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.getMeta('ai_base_url'),
       store.getMeta('ai_model'),
       store.getMeta('ai_timeout_sec'),
+      store.getMeta('ai_stream_enabled'),
       store.getMeta('ai_custom_preference'),
       store.getMeta('ai_system_prompt'),
       loadSecretApiKey(),
@@ -369,6 +372,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       model: savedModel ?? DEFAULT_AI_CONFIG.model,
       apiKey: savedApiKey,
       timeoutSec: normalizeTimeoutSec(savedTimeoutSec ? Number(savedTimeoutSec) : null),
+      streamEnabled: savedStreamEnabled !== '0',
       customPreference: savedCustomPref ?? '',
       systemPrompt: savedSystemPrompt ?? '',
     });
@@ -675,6 +679,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       model: next.model.trim() || DEFAULT_AI_CONFIG.model,
       apiKey: next.apiKey.trim(),
       timeoutSec: normalizeTimeoutSec(next.timeoutSec),
+      streamEnabled: next.streamEnabled !== false,
       customPreference: (next.customPreference ?? '').trim(),
       systemPrompt: (next.systemPrompt ?? '').trim(),
     };
@@ -682,6 +687,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       store.setMeta('ai_base_url', cleaned.baseUrl),
       store.setMeta('ai_model', cleaned.model),
       store.setMeta('ai_timeout_sec', String(cleaned.timeoutSec)),
+      store.setMeta('ai_stream_enabled', cleaned.streamEnabled ? '1' : '0'),
       store.setMeta('ai_custom_preference', cleaned.customPreference ?? ''),
       store.setMeta('ai_system_prompt', cleaned.systemPrompt ?? ''),
       saveSecretApiKey(cleaned.apiKey),

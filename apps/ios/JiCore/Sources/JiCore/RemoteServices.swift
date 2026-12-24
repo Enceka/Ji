@@ -22,6 +22,7 @@ public struct AiClientConfig: Equatable, Sendable {
     public var model: String
     public var apiKey: String
     public var timeoutSec: Int
+    public var streamEnabled: Bool
     public var customPreference: String
     public var systemPrompt: String
 
@@ -30,6 +31,7 @@ public struct AiClientConfig: Equatable, Sendable {
         model: String = "deepseek-chat",
         apiKey: String = "",
         timeoutSec: Int = 120,
+        streamEnabled: Bool = true,
         customPreference: String = "",
         systemPrompt: String = ""
     ) {
@@ -37,6 +39,7 @@ public struct AiClientConfig: Equatable, Sendable {
         self.model = model
         self.apiKey = apiKey
         self.timeoutSec = min(600, max(10, timeoutSec))
+        self.streamEnabled = streamEnabled
         self.customPreference = customPreference
         self.systemPrompt = systemPrompt
     }
@@ -128,8 +131,9 @@ public final class AiAnalysisClient: @unchecked Sendable {
         let timeoutSec = min(600, max(10, config.timeoutSec))
         let req = try makeRequest(config: config, body: [
             "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
-            "max_tokens": 4,
+            "max_tokens": 16,
             "temperature": 0,
+            "stream": false,
             "messages": [["role": "user", "content": "ok"]],
         ], timeout: TimeInterval(timeoutSec))
         let data: Data
@@ -138,29 +142,37 @@ public final class AiAnalysisClient: @unchecked Sendable {
             (data, resp) = try await session.data(for: req)
         } catch let err as URLError where err.code == .timedOut {
             throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        } catch {
+            throw RemoteServiceError.message("网络连接失败，请检查接口地址或网络状态")
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
             throw RemoteServiceError.message("API 密钥无效或无权限")
         }
-        guard (200..<300).contains(code),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if !(200..<300).contains(code) {
+            let errMsg = (json?["error"] as? [String: Any])?["message"] as? String
+            let detail = errMsg.map { "：\($0)" } ?? ""
+            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）\(detail)")
+        }
+        guard let choices = json?["choices"] as? [[String: Any]],
               let msg = choices.first?["message"] as? [String: Any],
               (msg["content"] is String || msg["reasoning_content"] is String)
         else {
-            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
+            throw RemoteServiceError.message("连接已到达，但响应格式不兼容 OpenAI 协议")
         }
     }
 
-    public func generateInsight(config: AiClientConfig, digestJson: String) async throws -> String {
+    public func generateInsight(config: AiClientConfig, digestJson: String, userPromptOverride: String? = nil) async throws -> String {
         let timeoutSec = min(600, max(10, config.timeoutSec))
         let systemPrompt = config.resolvedSystemPrompt()
-        let userPrompt = "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n\(digestJson)"
+        let userPrompt = userPromptOverride
+            ?? "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n\(digestJson)"
 
         let req = try makeRequest(config: config, body: [
             "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
             "temperature": 0.3,
+            "stream": false,
             "messages": [
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": userPrompt],
@@ -172,18 +184,24 @@ public final class AiAnalysisClient: @unchecked Sendable {
             (data, resp) = try await session.data(for: req)
         } catch let err as URLError where err.code == .timedOut {
             throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        } catch {
+            throw RemoteServiceError.message("网络连接失败，请检查接口地址或网络状态")
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 {
             throw RemoteServiceError.message("API 密钥无效或无权限")
         }
-        guard (200..<300).contains(code),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if !(200..<300).contains(code) {
+            let errMsg = (json?["error"] as? [String: Any])?["message"] as? String
+            let detail = errMsg.map { "：\($0)" } ?? ""
+            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）\(detail)")
+        }
+        guard let choices = json?["choices"] as? [[String: Any]],
               let content = (choices.first?["message"] as? [String: Any])?["content"] as? String,
               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
+            throw RemoteServiceError.message("模型未返回有效文本内容")
         }
         return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -194,6 +212,15 @@ public final class AiAnalysisClient: @unchecked Sendable {
         userPromptOverride: String? = nil,
         onProgress: @escaping @Sendable (String, Bool) -> Void
     ) async throws -> String {
+        if !config.streamEnabled {
+            let text = try await generateInsight(
+                config: config,
+                digestJson: digestJson,
+                userPromptOverride: userPromptOverride
+            )
+            onProgress(text, false)
+            return text
+        }
         let timeoutSec = min(600, max(10, config.timeoutSec))
         let systemPrompt = config.resolvedSystemPrompt()
         let userPrompt = userPromptOverride

@@ -540,6 +540,7 @@ pub struct AiClientConfig {
     pub model: String,
     pub api_key: String,
     pub timeout_sec: u64,
+    pub stream_enabled: bool,
     pub custom_preference: String,
     pub system_prompt: String,
 }
@@ -551,6 +552,7 @@ impl Default for AiClientConfig {
             model: "deepseek-chat".to_string(),
             api_key: String::new(),
             timeout_sec: 120,
+            stream_enabled: true,
             custom_preference: String::new(),
             system_prompt: String::new(),
         }

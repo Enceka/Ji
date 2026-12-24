@@ -21,10 +21,10 @@ function downloadBlob(filename: string, text: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-const REMINDER_OPTIONS = [
-  { enabled: true, strategy: 'next_day_morning' as const, time: '09:30', label: '次日 09:30' },
-  { enabled: true, strategy: 'same_day_evening' as const, time: '21:00', label: '每晚 21:00' },
-  { enabled: false, strategy: 'next_day_morning' as const, time: '09:30', label: '已关闭' },
+const REMINDER_MODES = [
+  { key: 'off' as const, label: '已关闭' },
+  { key: 'next_day_morning' as const, label: '次日补记' },
+  { key: 'same_day_evening' as const, label: '当晚提醒' },
 ];
 
 const GEOCODING_OPTIONS: Array<{ key: GeocodingProvider; label: string; desc: string }> = [
@@ -92,9 +92,12 @@ export function SettingsPage() {
   const [model, setModel] = useState(aiConfig.model);
   const [apiKey, setApiKey] = useState(aiConfig.apiKey);
   const [timeoutSecRaw, setTimeoutSecRaw] = useState(String(aiConfig.timeoutSec ?? 120));
+  const [streamEnabled, setStreamEnabled] = useState(aiConfig.streamEnabled !== false);
   const [customPref, setCustomPref] = useState(aiConfig.customPreference ?? '');
   const [systemPrompt, setSystemPrompt] = useState(aiConfig.systemPrompt || ANALYSIS_SYSTEM_PROMPT);
   const [promptExpanded, setPromptExpanded] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiTestFeedback, setAiTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [davUrl, setDavUrl] = useState(webdavConfig.endpointUrl);
   const [davUser, setDavUser] = useState(webdavConfig.username);
@@ -122,6 +125,7 @@ export function SettingsPage() {
     setModel(aiConfig.model);
     setApiKey(aiConfig.apiKey);
     setTimeoutSecRaw(String(aiConfig.timeoutSec ?? 120));
+    setStreamEnabled(aiConfig.streamEnabled !== false);
     setCustomPref(aiConfig.customPreference ?? '');
     setSystemPrompt(aiConfig.systemPrompt || ANALYSIS_SYSTEM_PROMPT);
   }, [aiConfig]);
@@ -137,20 +141,52 @@ export function SettingsPage() {
     if (savedPeerUrl) setPeerUrl(savedPeerUrl);
   }, [savedPeerUrl]);
 
-  const reminderIndex = !reminderRule?.enabled
-    ? 2
+  const reminderMode: 'off' | 'next_day_morning' | 'same_day_evening' = !reminderRule?.enabled
+    ? 'off'
     : reminderRule.strategy === 'same_day_evening'
-      ? 1
-      : 0;
+      ? 'same_day_evening'
+      : 'next_day_morning';
 
-  const cycleReminder = async () => {
-    const next = REMINDER_OPTIONS[(reminderIndex + 1) % REMINDER_OPTIONS.length];
+  const reminderTime = reminderRule?.triggerTimeHhmm || '09:30';
+
+  const reminderSummary = !reminderRule?.enabled
+    ? '已关闭'
+    : reminderRule.strategy === 'same_day_evening'
+      ? `每晚 ${reminderTime}`
+      : `次日 ${reminderTime}`;
+
+  const selectReminderMode = async (mode: 'off' | 'next_day_morning' | 'same_day_evening') => {
+    if (mode === 'off') {
+      await updateReminderRule({ enabled: false });
+      setNotice('已关闭补记提醒');
+      return;
+    }
+    const nextTime =
+      mode === 'same_day_evening'
+        ? reminderTime === '09:30'
+          ? '21:00'
+          : reminderTime
+        : reminderTime === '21:00'
+          ? '09:30'
+          : reminderTime;
     await updateReminderRule({
-      enabled: next.enabled,
-      strategy: next.strategy,
-      triggerTimeHhmm: next.time,
+      enabled: true,
+      strategy: mode,
+      triggerTimeHhmm: nextTime,
     });
-    setNotice(`提醒已切换为：${next.label}`);
+    setNotice(mode === 'same_day_evening' ? `已设为每晚 ${nextTime} 提醒` : `已设为次日 ${nextTime} 提醒`);
+  };
+
+  const changeReminderTime = async (hhmm: string) => {
+    if (!/^\d{2}:\d{2}$/.test(hhmm)) return;
+    await updateReminderRule({
+      enabled: true,
+      strategy: reminderMode === 'same_day_evening' ? 'same_day_evening' : 'next_day_morning',
+      triggerTimeHhmm: hhmm,
+    });
+    setNotice(
+      reminderMode === 'same_day_evening' ? `已设为每晚 ${hhmm} 提醒` : `已设为次日 ${hhmm} 提醒`
+    );
   };
 
   const handleExportJson = async () => {
@@ -206,6 +242,7 @@ export function SettingsPage() {
     model,
     apiKey,
     timeoutSec: Number.isFinite(parsedTimeout) ? parsedTimeout : 120,
+    streamEnabled,
     customPreference: customPref,
     systemPrompt: normalizedSystemPrompt,
   };
@@ -276,7 +313,7 @@ export function SettingsPage() {
                 <div className="setting-desc">常用事件与补记提醒</div>
               </div>
               <span className="nav-meta">
-                {topics.length} 项 · {REMINDER_OPTIONS[reminderIndex].label}
+                {topics.length} 项 · {reminderSummary}
               </span>
               <span className="nav-chevron">›</span>
             </button>
@@ -334,15 +371,41 @@ export function SettingsPage() {
                 </button>
               </div>
 
-              <div className="setting-row">
+              <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
                 <div className="setting-info">
                   <div className="setting-title">补记提醒</div>
-                  <div className="setting-desc">漏记时温和提醒</div>
+                  <div className="setting-desc">漏记时温和提醒，可自定义提醒时间</div>
                 </div>
-                <button className="btn-ghost" onClick={() => void cycleReminder()}>
-                  {REMINDER_OPTIONS[reminderIndex].label}
-                </button>
+                <div className="chip-row">
+                  {REMINDER_MODES.map((m) => (
+                    <button
+                      key={m.key}
+                      className={`chip ${reminderMode === m.key ? 'active' : ''}`}
+                      onClick={() => void selectReminderMode(m.key)}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {reminderMode !== 'off' && (
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <div className="setting-title">提醒时间</div>
+                    <div className="setting-desc">
+                      {reminderMode === 'same_day_evening' ? '每天固定时间提醒记录当日' : '次日固定时间提醒补记昨日'}
+                    </div>
+                  </div>
+                  <input
+                    type="time"
+                    className="input"
+                    style={{ width: 120, textAlign: 'center' }}
+                    value={reminderTime}
+                    onChange={(e) => void changeReminderTime(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -630,6 +693,70 @@ export function SettingsPage() {
                 />
               </div>
 
+              <div className="setting-row" style={{ paddingTop: 6, paddingBottom: 12 }}>
+                <div className="setting-info">
+                  <div className="setting-title">流式输出</div>
+                  <div className="setting-desc">开启后实时显示生成内容，关闭则等待完整返回</div>
+                </div>
+                <button
+                  type="button"
+                  className={streamEnabled ? 'btn-primary' : 'btn-ghost'}
+                  onClick={() => setStreamEnabled((v) => !v)}
+                >
+                  {streamEnabled ? '已开启' : '已关闭'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginBottom: 10 }}>
+                <button
+                  className="btn-ghost"
+                  disabled={aiTesting || busy}
+                  onClick={async () => {
+                    setAiTesting(true);
+                    setAiTestFeedback(null);
+                    const t0 = Date.now();
+                    try {
+                      await testAiConnection(currentAi);
+                      const ms = Date.now() - t0;
+                      const msg = `模型连接正常（${ms} ms）`;
+                      setAiTestFeedback({ ok: true, text: msg });
+                      setNotice(msg);
+                    } catch (e) {
+                      const msg = e instanceof Error ? e.message : '连接失败';
+                      setAiTestFeedback({ ok: false, text: msg });
+                      setNotice(msg);
+                    } finally {
+                      setAiTesting(false);
+                    }
+                  }}
+                >
+                  {aiTesting ? '测试中…' : '测试连接'}
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={aiTesting || busy}
+                  onClick={async () => {
+                    await saveAiConfig(currentAi);
+                    setNotice('已保存模型配置');
+                  }}
+                >
+                  保存配置
+                </button>
+              </div>
+
+              {aiTestFeedback && (
+                <div
+                  className="setting-desc"
+                  style={{
+                    marginBottom: 12,
+                    color: aiTestFeedback.ok ? 'var(--accent-text)' : 'var(--danger, #b83232)',
+                  }}
+                >
+                  {aiTestFeedback.ok ? '✓ ' : '✕ '}
+                  {aiTestFeedback.text}
+                </div>
+              )}
+
               <div className="field">
                 <label>分析偏好（选填，追加到提示词末尾）</label>
                 <input
@@ -673,28 +800,11 @@ export function SettingsPage() {
 
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button
-                  className="btn-ghost"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await testAiConnection(currentAi);
-                      setNotice('模型连接正常');
-                    } catch (e) {
-                      setNotice(e instanceof Error ? e.message : '连接失败');
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  测试连接
-                </button>
-                <button
                   className="btn-primary"
-                  disabled={busy}
+                  disabled={aiTesting || busy}
                   onClick={async () => {
                     await saveAiConfig(currentAi);
-                    setNotice('已保存模型配置');
+                    setNotice('已保存提示词与模型配置');
                   }}
                 >
                   保存

@@ -820,8 +820,9 @@ impl AiAnalysisClient {
         let timeout_sec = cfg.normalized_timeout_sec();
         let body = json!({
             "model": model,
-            "max_tokens": 4,
+            "max_tokens": 16,
             "temperature": 0,
+            "stream": false,
             "messages": [{"role": "user", "content": "ok"}]
         });
         let payload = Self::post_json(&endpoint, &token, timeout_sec, &body)?;
@@ -840,16 +841,22 @@ impl AiAnalysisClient {
         Ok(())
     }
 
-    pub fn generate_insight(cfg: &AiClientConfig, digest_json: &str) -> Result<String, RemoteError> {
+    pub fn generate_insight(
+        cfg: &AiClientConfig,
+        digest_json: &str,
+        user_prompt_override: Option<&str>,
+    ) -> Result<String, RemoteError> {
         let (endpoint, model, token) = Self::resolve_endpoint_and_token(cfg)?;
         let timeout_sec = cfg.normalized_timeout_sec();
         let system_prompt = cfg.resolved_system_prompt();
-        let user_prompt = format!(
+        let default_user = format!(
             "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n{digest_json}"
         );
+        let user_prompt = user_prompt_override.unwrap_or(&default_user);
         let body = json!({
             "model": model,
             "temperature": 0.3,
+            "stream": false,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -878,6 +885,11 @@ impl AiAnalysisClient {
     where
         F: FnMut(&str, bool),
     {
+        if !cfg.stream_enabled {
+            let text = Self::generate_insight(cfg, digest_json, user_prompt_override)?;
+            on_progress(&text, false);
+            return Ok(text);
+        }
         use std::io::{BufRead, BufReader, Read};
 
         let (endpoint, model, token) = Self::resolve_endpoint_and_token(cfg)?;

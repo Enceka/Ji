@@ -141,6 +141,7 @@ class JiAppController(context: Context) {
             model = store.getMeta("ai_model") ?: "deepseek-chat",
             apiKey = prefs.getString("ai_api_key", "") ?: "",
             timeoutSec = (store.getMeta("ai_timeout_sec")?.toIntOrNull() ?: 120).coerceIn(10, 600),
+            streamEnabled = (store.getMeta("ai_stream_enabled") ?: "1") != "0",
             customPreference = store.getMeta("ai_custom_preference") ?: "",
             systemPrompt = store.getMeta("ai_system_prompt") ?: "",
         )
@@ -303,6 +304,21 @@ class JiAppController(context: Context) {
         reload()
     }
 
+    fun updateReminderRule(enabled: Boolean, strategy: String, triggerTimeHhmm: String): ReminderRule? {
+        val current = reminderRule ?: return null
+        val next = current.copy(
+            enabled = enabled,
+            strategy = strategy,
+            triggerTimeHhmm = triggerTimeHhmm,
+            updatedAt = System.currentTimeMillis(),
+            syncVersion = current.syncVersion + 1,
+        )
+        store.upsertReminderRule(next)
+        ReminderNotifier.schedule(appContext, next)
+        reload()
+        return next
+    }
+
     fun cycleReminderRule(): ReminderRule? {
         val current = reminderRule ?: return null
         val next = when {
@@ -449,18 +465,24 @@ class JiAppController(context: Context) {
         store.setMeta("ai_base_url", cfg.baseUrl.trim())
         store.setMeta("ai_model", cfg.model.trim())
         store.setMeta("ai_timeout_sec", clamped.toString())
+        store.setMeta("ai_stream_enabled", if (cfg.streamEnabled) "1" else "0")
         store.setMeta("ai_custom_preference", cfg.customPreference.trim())
         store.setMeta("ai_system_prompt", cfg.systemPrompt.trim())
         prefs.edit().putString("ai_api_key", cfg.apiKey.trim()).apply()
         reload()
     }
 
-    fun testAi(cfg: AiClientConfig, onDone: (String) -> Unit) {
+    fun testAi(cfg: AiClientConfig, onDone: (ok: Boolean, msg: String) -> Unit) {
         scope.launch {
-            val msg = withContext(Dispatchers.IO) {
-                runCatching { AiClient.testConnection(cfg); "模型连接正常" }.getOrElse { it.message ?: "连接失败" }
+            val t0 = System.currentTimeMillis()
+            val (ok, msg) = withContext(Dispatchers.IO) {
+                runCatching {
+                    AiClient.testConnection(cfg)
+                    val ms = System.currentTimeMillis() - t0
+                    true to "模型连接正常（$ms ms）"
+                }.getOrElse { false to (it.message ?: "连接失败") }
             }
-            onDone(msg)
+            onDone(ok, msg)
         }
     }
 

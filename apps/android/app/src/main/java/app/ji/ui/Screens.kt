@@ -827,6 +827,55 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
             }
             item {
                 JiCard(palette) {
+                    Text("各月分布", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    val maxQVal = maxOf(1, summary.months.maxOfOrNull { it.count } ?: 1)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        summary.months.forEach { m ->
+                            val barHeightDp = if (m.count > 0) maxOf(8f, (m.count.toFloat() / maxQVal) * 84f).dp else 3.dp
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = if (m.count > 0) "${m.count}" else "",
+                                    fontSize = 10.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.height(14.dp),
+                                )
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(84.dp),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.55f)
+                                            .height(barHeightDp)
+                                            .clip(RoundedCornerShape(topStart = if (m.count > 0) 6.dp else 2.dp, topEnd = if (m.count > 0) 6.dp else 2.dp))
+                                            .background(if (m.count > 0) palette.accent else palette.bgSubtle),
+                                    )
+                                }
+                                Text(
+                                    text = m.label,
+                                    fontSize = 11.sp,
+                                    color = palette.textTertiary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                JiCard(palette) {
                     Text("时段分布", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                     Spacer(Modifier.height(8.dp))
                     summary.timeOfDayBuckets.forEach { b ->
@@ -859,11 +908,45 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
                     Text("12 个月趋势", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                     Spacer(Modifier.height(10.dp))
                     val maxVal = maxOf(1, summary.monthlyCounts.maxOfOrNull { it.count } ?: 1)
-                    Row(modifier = Modifier.fillMaxWidth().height(90.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         summary.monthlyCounts.forEach { m ->
-                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(modifier = Modifier.fillMaxWidth().height((6 + (m.count.toFloat() / maxVal) * 66).dp).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(palette.accent))
-                                Text("${m.month}", fontSize = 10.sp, color = palette.textTertiary)
+                            val barHeightDp = if (m.count > 0) maxOf(8f, (m.count.toFloat() / maxVal) * 84f).dp else 3.dp
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = if (m.count > 0) "${m.count}" else "",
+                                    fontSize = 9.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.height(14.dp),
+                                )
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(84.dp),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(barHeightDp)
+                                            .clip(RoundedCornerShape(topStart = if (m.count > 0) 4.dp else 1.5.dp, topEnd = if (m.count > 0) 4.dp else 1.5.dp))
+                                            .background(if (m.count > 0) palette.accent else palette.bgSubtle),
+                                    )
+                                }
+                                Text(
+                                    text = "${m.month}",
+                                    fontSize = 10.sp,
+                                    color = palette.textTertiary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
@@ -1213,7 +1296,7 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            if (isThinking) "模型正在思考…" else "正在实时接收分析内容…",
+                            if (isThinking) "模型正在思考…" else if (controller.aiConfig.streamEnabled) "正在实时接收分析内容…" else "正在等待模型返回…",
                             fontSize = 11.sp,
                             color = palette.textTertiary,
                         )
@@ -1285,11 +1368,14 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
     var model by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.model) }
     var apiKey by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.apiKey) }
     var timeoutSecRaw by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.timeoutSec.toString()) }
+    var streamEnabled by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.streamEnabled) }
     var customPref by remember(controller.aiConfig) { mutableStateOf(controller.aiConfig.customPreference) }
     var systemPrompt by remember(controller.aiConfig) {
         mutableStateOf(controller.aiConfig.systemPrompt.ifBlank { AiClientConfig.DEFAULT_SYSTEM_PROMPT })
     }
     var promptExpanded by remember { mutableStateOf(false) }
+    var aiTesting by remember { mutableStateOf(false) }
+    var aiTestFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var davUrl by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.endpointUrl) }
     var davUser by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.username) }
     var davPass by remember(controller.webdavConfig) { mutableStateOf(controller.webdavConfig.password) }
@@ -1485,6 +1571,13 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
 
             when (subPage) {
                 "record" -> {
+                    val rule = controller.reminderRule
+                    val remMode = when {
+                        rule == null || !rule.enabled -> "off"
+                        rule.strategy == "same_day_evening" -> "same_day_evening"
+                        else -> "next_day_morning"
+                    }
+                    val remTime = rule?.triggerTimeHhmm?.takeIf { it.contains(":") } ?: "09:30"
                     item {
                         JiCard(palette) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1495,22 +1588,65 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                 OutlinedButton(onClick = { showManageTopics = true }) { Text("管理", fontSize = 12.sp) }
                             }
                             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("补记提醒", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
-                                    Text("未记录时温和提醒，可切换次日晨间、每晚或关闭", fontSize = 11.sp, color = palette.textTertiary)
+                            Text("补记提醒", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                            Spacer(Modifier.height(2.dp))
+                            Text("漏记时温和提醒，可自定义具体提醒时间", fontSize = 11.sp, color = palette.textTertiary)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "off" to "已关闭",
+                                    "next_day_morning" to "次日补记",
+                                    "same_day_evening" to "当晚提醒",
+                                ).forEach { (k, label) ->
+                                    PillChip(label, remMode == k, palette) {
+                                        if (k == "off") {
+                                            controller.updateReminderRule(false, "next_day_morning", remTime)
+                                            notice = "已关闭补记提醒"
+                                        } else {
+                                            val nextTime = when {
+                                                k == "same_day_evening" && remTime == "09:30" -> "21:00"
+                                                k == "next_day_morning" && remTime == "21:00" -> "09:30"
+                                                else -> remTime
+                                            }
+                                            controller.updateReminderRule(true, k, nextTime)
+                                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                            notice = if (k == "same_day_evening") "已设为每晚 $nextTime 提醒" else "已设为次日 $nextTime 提醒"
+                                        }
+                                    }
                                 }
-                                OutlinedButton(onClick = {
-                                    val updated = controller.cycleReminderRule()
-                                    if (updated?.enabled == true && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            if (remMode != "off") {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("提醒时间", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                        Text(
+                                            if (remMode == "same_day_evening") "每天固定时间提醒记录当日" else "次日固定时间提醒补记昨日",
+                                            fontSize = 11.sp,
+                                            color = palette.textTertiary,
+                                        )
                                     }
-                                    notice = when {
-                                        updated == null || !updated.enabled -> "已关闭补记提醒"
-                                        updated.strategy == "same_day_evening" -> "已设为每晚 ${updated.triggerTimeHhmm} 提醒"
-                                        else -> "已设为次日 ${updated.triggerTimeHhmm} 提醒"
+                                    OutlinedButton(onClick = {
+                                        val parts = remTime.split(":").mapNotNull { it.toIntOrNull() }
+                                        val initH = (parts.getOrNull(0) ?: 9).coerceIn(0, 23)
+                                        val initM = (parts.getOrNull(1) ?: 30).coerceIn(0, 59)
+                                        TimePickerDialog(
+                                            context,
+                                            { _, h, m ->
+                                                val hhmm = String.format("%02d:%02d", h, m)
+                                                controller.updateReminderRule(true, remMode, hhmm)
+                                                notice = if (remMode == "same_day_evening") "已设为每晚 $hhmm 提醒" else "已设为次日 $hhmm 提醒"
+                                            },
+                                            initH,
+                                            initM,
+                                            true,
+                                        ).show()
+                                    }) {
+                                        Text(remTime, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                }) { Text(reminderSummary, fontSize = 12.sp) }
+                                }
                             }
                         }
                     }
@@ -1766,10 +1902,52 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API 密钥（本地模型可留空）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = timeoutSecRaw, onValueChange = { timeoutSecRaw = it.filter(Char::isDigit) }, label = { Text("超时时长（秒，10–600）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("流式输出", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                                    Text("开启后实时显示生成内容，关闭则等待完整返回", fontSize = 11.sp, color = palette.textTertiary)
+                                }
+                                Switch(checked = streamEnabled, onCheckedChange = { streamEnabled = it })
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            val resolvedTimeout = (timeoutSecRaw.toIntOrNull() ?: 120).coerceIn(10, 600)
+                            val storedPrompt = if (systemPrompt.trim() == AiClientConfig.DEFAULT_SYSTEM_PROMPT.trim()) "" else systemPrompt.trim()
+                            val currentCfg = AiClientConfig(baseUrl, model, apiKey, resolvedTimeout, streamEnabled, customPref, storedPrompt)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    enabled = !aiTesting,
+                                    onClick = {
+                                        aiTesting = true
+                                        aiTestFeedback = null
+                                        controller.testAi(currentCfg) { ok, msg ->
+                                            aiTesting = false
+                                            aiTestFeedback = ok to msg
+                                            notice = msg
+                                        }
+                                    },
+                                ) { Text(if (aiTesting) "测试中…" else "测试连接") }
+                                Button(
+                                    enabled = !aiTesting,
+                                    onClick = {
+                                        controller.saveAi(currentCfg)
+                                        timeoutSecRaw = resolvedTimeout.toString()
+                                        notice = "已保存模型配置"
+                                    },
+                                ) { Text("保存配置") }
+                            }
+                            aiTestFeedback?.let { (ok, msg) ->
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    (if (ok) "✓ " else "✕ ") + msg,
+                                    fontSize = 12.sp,
+                                    color = if (ok) palette.accentText else palette.danger,
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.borderSubtle)
                             OutlinedTextField(
                                 value = customPref,
                                 onValueChange = { customPref = it },
@@ -1799,17 +1977,14 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
-                            val resolvedTimeout = (timeoutSecRaw.toIntOrNull() ?: 120).coerceIn(10, 600)
-                            val storedPrompt = if (systemPrompt.trim() == AiClientConfig.DEFAULT_SYSTEM_PROMPT.trim()) "" else systemPrompt.trim()
-                            val currentCfg = AiClientConfig(baseUrl, model, apiKey, resolvedTimeout, customPref, storedPrompt)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { controller.testAi(currentCfg) { notice = it } }) { Text("测试连接") }
-                                Button(onClick = {
+                            Button(
+                                enabled = !aiTesting,
+                                onClick = {
                                     controller.saveAi(currentCfg)
                                     timeoutSecRaw = resolvedTimeout.toString()
                                     notice = "已保存模型与提示词配置"
-                                }) { Text("保存") }
-                            }
+                                },
+                            ) { Text("保存提示词与配置") }
                         }
                     }
                 }

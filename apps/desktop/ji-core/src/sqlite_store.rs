@@ -766,6 +766,10 @@ impl SqliteStore {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(120)
             .clamp(10, 600);
+        let stream_enabled = self
+            .get_meta("ai_stream_enabled")?
+            .as_deref()
+            != Some("0");
         let custom_preference = self.get_meta("ai_custom_preference")?.unwrap_or_default();
         let system_prompt = self.get_meta("ai_system_prompt")?.unwrap_or_default();
         Ok(AiClientConfig {
@@ -773,6 +777,7 @@ impl SqliteStore {
             model,
             api_key,
             timeout_sec,
+            stream_enabled,
             custom_preference,
             system_prompt,
         })
@@ -783,6 +788,11 @@ impl SqliteStore {
         self.set_meta("ai_model", cfg.model.trim(), None)?;
         self.set_meta("ai_api_key", cfg.api_key.trim(), None)?;
         self.set_meta("ai_timeout_sec", &cfg.normalized_timeout_sec().to_string(), None)?;
+        self.set_meta(
+            "ai_stream_enabled",
+            if cfg.stream_enabled { "1" } else { "0" },
+            None,
+        )?;
         self.set_meta("ai_custom_preference", cfg.custom_preference.trim(), None)?;
         self.set_meta("ai_system_prompt", cfg.system_prompt.trim(), None)?;
         Ok(())

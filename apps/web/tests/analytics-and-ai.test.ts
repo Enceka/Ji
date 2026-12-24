@@ -372,5 +372,26 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
     expect(phases).toContain('streaming');
     expect(partials[0]).toBe('### 对比变化\n');
     expect(finalMd).toBe('### 对比变化\n12月较11月减少50%。');
+
+    // streamEnabled=false falls back to non-streaming request even when onProgress is passed
+    let capturedStreamFlag: boolean | undefined;
+    const nonStreamClient = new OpenAICompatibleClient(async (_url, init) => {
+      const reqBody = JSON.parse(init.body) as { stream?: boolean };
+      capturedStreamFlag = reqBody.stream;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { choices: [{ message: { content: '### 非流式结论\n- 运行正常。' } }] };
+        },
+      };
+    });
+    const nonStreamMd = await nonStreamClient.generateInsight(
+      { baseUrl: 'http://127.0.0.1:18081/v1', apiKey: '', model: 'local/test', streamEnabled: false },
+      cmp.current,
+      { onProgress: () => {} }
+    );
+    expect(capturedStreamFlag).toBe(false);
+    expect(nonStreamMd).toContain('非流式结论');
   });
 });

@@ -32,6 +32,7 @@ export interface AiClientConfig {
   apiKey: string;
   model: string;
   timeoutSec?: number;
+  streamEnabled?: boolean;
   customPreference?: string;
   systemPrompt?: string;
 }
@@ -173,8 +174,9 @@ export class OpenAICompatibleClient {
     const { model } = this.resolveRequestConfig(config);
     const payload = await this.postChat(config, {
       model,
-      max_tokens: 4,
+      max_tokens: 16,
       temperature: 0,
+      stream: false,
       messages: [{ role: 'user', content: 'ok' }],
     });
     const msg = payload.choices?.[0]?.message;
@@ -201,10 +203,11 @@ export class OpenAICompatibleClient {
     const userContent = options?.customUserPrompt ?? buildAnalysisUserPrompt(digest);
     const onProgress = options?.onProgress;
 
-    if (!onProgress) {
+    if (!onProgress || config.streamEnabled === false) {
       const payload = await this.postChat(config, {
         model,
         temperature: 0.3,
+        stream: false,
         messages: [
           { role: 'system', content: systemContent },
           { role: 'user', content: userContent },
@@ -215,6 +218,7 @@ export class OpenAICompatibleClient {
       if (!content) {
         throw new AiAnalysisError('模型未返回有效文本内容');
       }
+      onProgress?.(content, 'streaming');
       return content;
     }
 

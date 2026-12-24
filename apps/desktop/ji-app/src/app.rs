@@ -229,10 +229,12 @@ pub struct JiDesktopApp {
     pub ai_model_input: Entity<TextInput>,
     pub ai_key_input: Entity<TextInput>,
     pub ai_timeout_input: Entity<TextInput>,
+    pub ai_stream_enabled: bool,
     pub ai_pref_input: Entity<TextInput>,
     pub ai_prompt_input: Entity<TextInput>,
     pub show_full_prompt_editor: bool,
     pub is_ai_testing: bool,
+    pub ai_test_feedback: Option<(bool, String)>,
 
     // Settings: WebDAV sync state
     pub webdav_url_input: Entity<TextInput>,
@@ -528,10 +530,12 @@ impl JiDesktopApp {
             ai_model_input,
             ai_key_input,
             ai_timeout_input,
+            ai_stream_enabled: true,
             ai_pref_input,
             ai_prompt_input,
             show_full_prompt_editor: false,
             is_ai_testing: false,
+            ai_test_feedback: None,
             webdav_url_input,
             webdav_user_input,
             webdav_pass_input,
@@ -549,6 +553,7 @@ impl JiDesktopApp {
             import_path_input,
             status_message: None,
         };
+        app.ai_stream_enabled = app.ai_config.stream_enabled;
         app.reload_from_db();
         if let Some(ref rule) = app.reminder_rule {
             app.reminder_enabled = rule.enabled;
@@ -1655,9 +1660,15 @@ impl JiDesktopApp {
             model,
             api_key,
             timeout_sec,
+            stream_enabled: self.ai_stream_enabled,
             custom_preference,
             system_prompt,
         }
+    }
+
+    pub fn toggle_ai_stream_enabled(&mut self, cx: &mut Context<Self>) {
+        self.ai_stream_enabled = !self.ai_stream_enabled;
+        self.save_ai_config(cx);
     }
 
     pub fn save_ai_config(&mut self, cx: &mut Context<Self>) {
@@ -1691,19 +1702,29 @@ impl JiDesktopApp {
             let _ = store.save_ai_config(&cfg);
         }
         self.is_ai_testing = true;
+        self.ai_test_feedback = None;
         self.set_status("正在测试模型连接…", false, cx);
         cx.spawn(async move |this, cx| {
+            let t0 = std::time::Instant::now();
             let res = cx
                 .background_executor()
                 .spawn(async move {
                     AiAnalysisClient::test_connection(&cfg).map_err(|e| e.to_string())
                 })
                 .await;
+            let elapsed_ms = t0.elapsed().as_millis();
             let _ = this.update(cx, |view, cx| {
                 view.is_ai_testing = false;
                 match res {
-                    Ok(()) => view.set_status("连接测试成功，模型响应正常", false, cx),
-                    Err(e) => view.set_status(e, true, cx),
+                    Ok(()) => {
+                        let msg = format!("模型连接正常（{elapsed_ms} ms）");
+                        view.ai_test_feedback = Some((true, msg.clone()));
+                        view.set_status(msg, false, cx);
+                    }
+                    Err(e) => {
+                        view.ai_test_feedback = Some((false, e.clone()));
+                        view.set_status(e, true, cx);
+                    }
                 }
             });
         })

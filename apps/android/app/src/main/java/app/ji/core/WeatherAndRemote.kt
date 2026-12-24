@@ -37,6 +37,7 @@ data class AiClientConfig(
     val model: String = "deepseek-chat",
     val apiKey: String = "",
     val timeoutSec: Int = 120,
+    val streamEnabled: Boolean = true,
     val customPreference: String = "",
     val systemPrompt: String = "",
 ) {
@@ -590,15 +591,22 @@ object AiClient {
             throw IllegalStateException("请求超时（超过 $timeoutSec 秒），可在 AI 设置中调大超时时长", e)
         }
         if (resp.status == 401 || resp.status == 403) throw IllegalStateException("API 密钥无效或无权限")
-        if (resp.status !in 200..299) throw IllegalStateException("接口请求失败（状态码 ${resp.status}）")
+        if (resp.status == 429) throw IllegalStateException("接口请求过于频繁或额度不足，请稍后再试")
+        if (resp.status !in 200..299) {
+            val detail = runCatching {
+                JSONObject(resp.body).optJSONObject("error")?.optString("message")
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: ""
+            throw IllegalStateException("接口请求失败（状态码 ${resp.status}）$detail")
+        }
         return JSONObject(resp.body)
     }
 
     fun testConnection(config: AiClientConfig) {
         val body = JSONObject().apply {
             put("model", config.model.trim())
-            put("max_tokens", 4)
+            put("max_tokens", 16)
             put("temperature", 0)
+            put("stream", false)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
         }
         val root = postRaw(config, body)
@@ -610,14 +618,17 @@ object AiClient {
         if (!hasReply) throw IllegalStateException("连接已到达，但响应格式不兼容 OpenAI 协议")
     }
 
-    fun generateInsight(config: AiClientConfig, digestJson: String): String {
+    fun generateInsight(config: AiClientConfig, digestJson: String, userPromptOverride: String? = null): String {
         val sys = config.resolvedSystemPrompt()
+        val userPrompt = userPromptOverride
+            ?: "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n$digestJson"
         val body = JSONObject().apply {
             put("model", config.model.trim())
             put("temperature", 0.3)
+            put("stream", false)
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sys))
-                put(JSONObject().put("role", "user").put("content", "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n$digestJson"))
+                put(JSONObject().put("role", "user").put("content", userPrompt))
             })
         }
         val root = postRaw(config, body)
@@ -636,6 +647,11 @@ object AiClient {
         userPromptOverride: String? = null,
         onProgress: (partialText: String, isThinking: Boolean) -> Unit,
     ): String {
+        if (!config.streamEnabled) {
+            val text = generateInsight(config, digestJson, userPromptOverride)
+            onProgress(text, false)
+            return text
+        }
         val base = config.baseUrl.trim().trimEnd('/')
         val model = config.model.trim()
         val key = config.apiKey.trim()

@@ -210,17 +210,27 @@ struct ReviewView: View {
                 Text("各月分布").font(.footnote.weight(.semibold))
                 HStack(alignment: .bottom, spacing: 16) {
                     ForEach(summary.months) { m in
+                        let barH: CGFloat = m.count > 0 ? max(8, CGFloat(m.count) / CGFloat(maxCount) * 86) : 3
                         VStack(spacing: 4) {
-                            Text("\(m.count)").font(.caption2).foregroundStyle(JiTheme.textSecondary)
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(JiTheme.accent)
-                                .frame(height: max(8, CGFloat(m.count) / CGFloat(maxCount) * 86))
-                            Text(m.label).font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                            Text(m.count > 0 ? "\(m.count)" : " ")
+                                .font(.caption2)
+                                .foregroundStyle(JiTheme.textSecondary)
+                                .frame(height: 14)
+                            VStack {
+                                Spacer(minLength: 0)
+                                RoundedRectangle(cornerRadius: m.count > 0 ? 6 : 2, style: .continuous)
+                                    .fill(m.count > 0 ? JiTheme.accent : JiTheme.bgSubtle)
+                                    .frame(height: barH)
+                            }
+                            .frame(height: 86)
+                            Text(m.label)
+                                .font(.caption2)
+                                .foregroundStyle(JiTheme.textTertiary)
+                                .frame(height: 14)
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .frame(height: 120, alignment: .bottom)
             }
             .jiCard()
 
@@ -297,18 +307,32 @@ struct ReviewView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("12 个月趋势").font(.footnote.weight(.semibold))
-                HStack(alignment: .bottom, spacing: 5) {
+                HStack(alignment: .bottom, spacing: 4) {
                     ForEach(summary.monthlyCounts) { m in
+                        let barH: CGFloat = m.count > 0 ? max(8, CGFloat(m.count) / CGFloat(maxCount) * 84) : 3
                         VStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(JiTheme.accent)
-                                .frame(height: max(5, CGFloat(m.count) / CGFloat(maxCount) * 80))
-                            Text("\(m.month)").font(.caption2).foregroundStyle(JiTheme.textTertiary)
+                            Text(m.count > 0 ? "\(m.count)" : " ")
+                                .font(.system(size: 9))
+                                .foregroundStyle(JiTheme.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(height: 13)
+                            VStack {
+                                Spacer(minLength: 0)
+                                RoundedRectangle(cornerRadius: m.count > 0 ? 4 : 1.5, style: .continuous)
+                                    .fill(m.count > 0 ? JiTheme.accent : JiTheme.bgSubtle)
+                                    .frame(height: barH)
+                            }
+                            .frame(height: 84)
+                            Text("\(m.month)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(JiTheme.textTertiary)
+                                .lineLimit(1)
+                                .frame(height: 14)
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .frame(height: 100, alignment: .bottom)
             }
             .jiCard()
         }

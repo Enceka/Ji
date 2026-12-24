@@ -97,32 +97,114 @@ struct SettingsView: View {
     }
 }
 
+private enum ReminderModeOption: String, CaseIterable {
+    case off
+    case nextDayMorning
+    case sameDayEvening
+
+    var label: String {
+        switch self {
+        case .off: return "已关闭"
+        case .nextDayMorning: return "次日补记"
+        case .sameDayEvening: return "当晚提醒"
+        }
+    }
+}
+
 private struct RecordReminderSettingsView: View {
     @EnvironmentObject private var state: JiAppState
     @State private var manageTopicsPresented = false
+    @State private var mode: ReminderModeOption = .nextDayMorning
+    @State private var triggerDate: Date = Self.dateFromHhmm("09:30")
+    @State private var notice: String? = nil
 
-    private var reminderLabel: String {
-        guard let r = state.reminderRule, r.enabled else { return "已关闭" }
-        return r.strategy == .sameDayEvening ? "每晚 \(r.triggerTimeHhmm)" : "次日 \(r.triggerTimeHhmm)"
+    private static func dateFromHhmm(_ hhmm: String) -> Date {
+        let parts = hhmm.split(separator: ":").compactMap { Int($0) }
+        var dc = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        dc.hour = parts.first ?? 9
+        dc.minute = parts.count > 1 ? parts[1] : 30
+        return Calendar.current.date(from: dc) ?? Date()
+    }
+
+    private static func hhmmFromDate(_ date: Date) -> String {
+        let dc = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", dc.hour ?? 9, dc.minute ?? 30)
+    }
+
+    private func syncFromState() {
+        guard let r = state.reminderRule else {
+            mode = .off
+            triggerDate = Self.dateFromHhmm("09:30")
+            return
+        }
+        if !r.enabled {
+            mode = .off
+        } else if r.strategy == .sameDayEvening {
+            mode = .sameDayEvening
+        } else {
+            mode = .nextDayMorning
+        }
+        triggerDate = Self.dateFromHhmm(r.triggerTimeHhmm)
+    }
+
+    private func applyChange(newMode: ReminderModeOption, newDate: Date) {
+        let hhmm = Self.hhmmFromDate(newDate)
+        switch newMode {
+        case .off:
+            state.updateReminderRule(enabled: false, strategy: .nextDayMorning, triggerTimeHhmm: hhmm)
+            notice = "已关闭补记提醒"
+        case .nextDayMorning:
+            state.updateReminderRule(enabled: true, strategy: .nextDayMorning, triggerTimeHhmm: hhmm)
+            notice = "已设为次日 \(hhmm) 提醒"
+        case .sameDayEvening:
+            state.updateReminderRule(enabled: true, strategy: .sameDayEvening, triggerTimeHhmm: hhmm)
+            notice = "已设为每晚 \(hhmm) 提醒"
+        }
     }
 
     var body: some View {
         Form {
-            Section {
+            if let notice {
+                Section {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(JiTheme.accentText)
+                }
+            }
+
+            Section("常用事件") {
                 Button("管理常用事件") {
                     manageTopicsPresented = true
                 }
-                HStack {
-                    Text("补记提醒")
-                    Spacer()
-                    Button(reminderLabel) {
-                        state.cycleReminderRule()
+            }
+
+            Section("补记提醒") {
+                Picker("提醒方式", selection: $mode) {
+                    ForEach(ReminderModeOption.allCases, id: \.self) { opt in
+                        Text(opt.label).tag(opt)
                     }
+                }
+                .onChange(of: mode) { _, nextMode in
+                    let curHhmm = Self.hhmmFromDate(triggerDate)
+                    if nextMode == .sameDayEvening && curHhmm == "09:30" {
+                        triggerDate = Self.dateFromHhmm("21:00")
+                    } else if nextMode == .nextDayMorning && curHhmm == "21:00" {
+                        triggerDate = Self.dateFromHhmm("09:30")
+                    }
+                    applyChange(newMode: nextMode, newDate: triggerDate)
+                }
+
+                if mode != .off {
+                    DatePicker("提醒时间", selection: $triggerDate, displayedComponents: .hourAndMinute)
+                        .onChange(of: triggerDate) { _, nextDate in
+                            applyChange(newMode: mode, newDate: nextDate)
+                        }
                 }
             }
         }
         .navigationTitle("记录与提醒")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { syncFromState() }
         .sheet(isPresented: $manageTopicsPresented) {
             TopicManageSheet()
                 .environmentObject(state)
@@ -363,12 +445,12 @@ private struct AiSettingsView: View {
     @State private var model = ""
     @State private var apiKey = ""
     @State private var timeoutSecRaw = "120"
+    @State private var streamEnabled = true
     @State private var customPref = ""
     @State private var systemPrompt = AiClientConfig.defaultSystemPrompt
     @State private var promptExpanded = false
     @State private var busy = false
-    @State private var importingJson = false
-    @State private var scanningQr = false
+    @State private var testFeedback: (ok: Bool, text: String)? = nil
     @State private var notice: String? = nil
 
     var body: some View {
@@ -417,18 +499,34 @@ private struct AiSettingsView: View {
                         .frame(width: 80)
                 }
 
+                Toggle(isOn: $streamEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("流式输出")
+                        Text("开启后实时显示生成内容，关闭则等待完整返回")
+                            .font(.caption2)
+                            .foregroundStyle(JiTheme.textTertiary)
+                    }
+                }
+
                 HStack {
-                    Button("测试连接") {
+                    Button(busy ? "测试中…" : "测试连接") {
                         let t = Int(timeoutSecRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 120
                         let cfg = buildConfig(timeout: t)
                         busy = true
+                        testFeedback = nil
+                        let t0 = Date()
                         Task {
                             defer { busy = false }
                             do {
                                 try await state.testAiConnection(cfg)
-                                notice = "模型连接正常"
+                                let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                                let msg = "模型连接正常（\(ms) ms）"
+                                testFeedback = (true, msg)
+                                notice = msg
                             } catch {
-                                notice = error.localizedDescription
+                                let msg = error.localizedDescription
+                                testFeedback = (false, msg)
+                                notice = msg
                             }
                         }
                     }
@@ -441,6 +539,12 @@ private struct AiSettingsView: View {
                         notice = "已保存模型配置"
                     }
                     .fontWeight(.semibold)
+                }
+
+                if let fb = testFeedback {
+                    Text((fb.ok ? "✓ " : "✕ ") + fb.text)
+                        .font(.caption)
+                        .foregroundStyle(fb.ok ? JiTheme.accentText : JiTheme.danger)
                 }
             }
 
@@ -483,6 +587,7 @@ private struct AiSettingsView: View {
             model = state.aiConfig.model
             apiKey = state.aiConfig.apiKey
             timeoutSecRaw = String(state.aiConfig.timeoutSec)
+            streamEnabled = state.aiConfig.streamEnabled
             customPref = state.aiConfig.customPreference
             systemPrompt = state.aiConfig.systemPrompt.isEmpty ? AiClientConfig.defaultSystemPrompt : state.aiConfig.systemPrompt
         }
@@ -496,6 +601,7 @@ private struct AiSettingsView: View {
             model: model,
             apiKey: apiKey,
             timeoutSec: timeout,
+            streamEnabled: streamEnabled,
             customPreference: customPref,
             systemPrompt: storedPrompt
         )

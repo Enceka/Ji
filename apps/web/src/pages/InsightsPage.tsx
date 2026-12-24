@@ -29,6 +29,7 @@ export function InsightsPage() {
     weatherBaselines,
     baselineSyncing,
     reports,
+    aiConfig,
     syncWeatherBaseline,
     generateAiReport,
   } = useWebApp();
@@ -487,7 +488,11 @@ export function InsightsPage() {
         {generating ? (
           <div className="report-box">
             <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>
-              {thinking ? '模型正在思考…' : '正在实时接收分析内容…'}
+              {thinking
+                ? '模型正在思考…'
+                : aiConfig.streamEnabled === false
+                  ? '正在等待模型返回…'
+                  : '正在实时接收分析内容…'}
             </div>
             {streamingText || '等待模型输出…'}
           </div>
