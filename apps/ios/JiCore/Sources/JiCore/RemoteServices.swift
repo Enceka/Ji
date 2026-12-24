@@ -187,6 +187,100 @@ public final class AiAnalysisClient: @unchecked Sendable {
         }
         return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    public func generateInsightStreaming(
+        config: AiClientConfig,
+        digestJson: String,
+        userPromptOverride: String? = nil,
+        onProgress: @escaping @Sendable (String, Bool) -> Void
+    ) async throws -> String {
+        let timeoutSec = min(600, max(10, config.timeoutSec))
+        let systemPrompt = config.resolvedSystemPrompt()
+        let userPrompt = userPromptOverride
+            ?? "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n\(digestJson)"
+
+        var req = try makeRequest(config: config, body: [
+            "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "temperature": 0.3,
+            "stream": true,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt],
+            ],
+        ], timeout: TimeInterval(timeoutSec))
+        req.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+
+        let bytes: URLSession.AsyncBytes
+        let resp: URLResponse
+        do {
+            (bytes, resp) = try await session.bytes(for: req)
+        } catch let err as URLError where err.code == .timedOut {
+            throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        } catch {
+            throw RemoteServiceError.message("网络连接失败，请检查接口地址或网络状态")
+        }
+
+        let httpResp = resp as? HTTPURLResponse
+        let code = httpResp?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw RemoteServiceError.message("API 密钥无效或无权限")
+        }
+        if code == 429 {
+            throw RemoteServiceError.message("接口请求过于频繁或额度不足，请稍后再试")
+        }
+        guard (200..<300).contains(code) else {
+            throw RemoteServiceError.message("接口请求失败（状态码 \(code)）")
+        }
+
+        let contentType = (httpResp?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("application/json") {
+            var rawData = Data()
+            for try await b in bytes { rawData.append(b) }
+            if let json = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let content = (choices.first?["message"] as? [String: Any])?["content"] as? String,
+               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                onProgress(trimmed, false)
+                return trimmed
+            }
+            throw RemoteServiceError.message("模型未返回有效文本内容")
+        }
+
+        var accumulated = ""
+        var notifiedThinking = false
+        do {
+            for try await rawLine in bytes.lines {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let dataStr = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+                if dataStr.isEmpty || dataStr == "[DONE]" { continue }
+                guard let data = dataStr.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let choices = obj["choices"] as? [[String: Any]],
+                      let first = choices.first
+                else { continue }
+                let delta = first["delta"] as? [String: Any]
+                let msg = first["message"] as? [String: Any]
+                if let thinking = delta?["reasoning_content"] as? String, !thinking.isEmpty, accumulated.isEmpty, !notifiedThinking {
+                    notifiedThinking = true
+                    onProgress("", true)
+                }
+                if let piece = (delta?["content"] as? String) ?? (msg?["content"] as? String), !piece.isEmpty {
+                    accumulated += piece
+                    onProgress(accumulated, false)
+                }
+            }
+        } catch let err as URLError where err.code == .timedOut {
+            throw RemoteServiceError.message("请求超时（超过 \(timeoutSec) 秒），可在 AI 设置中调大超时时长")
+        }
+
+        let finalText = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !finalText.isEmpty else {
+            throw RemoteServiceError.message("模型未返回有效文本内容")
+        }
+        return finalText
+    }
 }
 
 public struct SyncRunSummary: Equatable, Sendable {

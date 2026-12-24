@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { TopicIcon } from '@/components/TopicIcon';
 import type { ReportPeriodType } from '@/db/types';
-import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
+import {
+  buildAnalysisDigest,
+  buildComparisonDigest,
+  resolvePeriodWindows,
+  type ComparisonMode,
+} from '@/domain/ai/digestBuilder';
 import { formatReportAsMarkdown } from '@/domain/ai/llmClient';
 import { analyzeLocalCorrelations, MIN_SAMPLE_FOR_INSIGHTS } from '@/domain/analytics/correlations';
 import { analyzeCrossTopicLinks } from '@/domain/analytics/crossTopic';
@@ -31,10 +36,13 @@ export function InsightsPage() {
   const now = useMemo(() => new Date(), []);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [periodType, setPeriodType] = useState<ReportPeriodType>('year');
+  const [compareMode, setCompareMode] = useState<ComparisonMode>('none');
   const [includeNotes, setIncludeNotes] = useState(true);
   const [showDigest, setShowDigest] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [streamingText, setStreamingText] = useState<string | null>(null);
+  const [thinking, setThinking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const activeTopic = useMemo(
@@ -42,32 +50,36 @@ export function InsightsPage() {
     [topics, selectedTopicId]
   );
 
-  const { periodKey, filteredEntries } = useMemo(() => {
-    const y = now.getFullYear();
-    const m = now.getMonth();
-    const q = Math.floor(m / 3) + 1;
-    let startMs = new Date(y, 0, 1).getTime();
-    let endMs = new Date(y, 11, 31, 23, 59, 59, 999).getTime();
-    let key = String(y);
-    if (periodType === 'month') {
-      startMs = new Date(y, m, 1).getTime();
-      endMs = new Date(y, m + 1, 0, 23, 59, 59, 999).getTime();
-      key = `${y}-${String(m + 1).padStart(2, '0')}`;
-    } else if (periodType === 'quarter') {
-      startMs = new Date(y, (q - 1) * 3, 1).getTime();
-      endMs = new Date(y, q * 3, 0, 23, 59, 59, 999).getTime();
-      key = `${y}-Q${q}`;
-    }
+  const effectiveCompareMode: ComparisonMode =
+    periodType === 'year' && compareMode === 'mom' ? 'yoy' : compareMode;
+
+  const { periodKey, filteredEntries, compareKey, compareLabel, compareEntries } = useMemo(() => {
+    const win = resolvePeriodWindows(periodType, effectiveCompareMode, now);
     const list = activeTopic
       ? allEntries.filter(
           (x) =>
             x.entry.topicId === activeTopic.id &&
-            x.entry.occurredAt >= startMs &&
-            x.entry.occurredAt <= endMs
+            x.entry.occurredAt >= win.current.startMs &&
+            x.entry.occurredAt <= win.current.endMs
         )
       : [];
-    return { periodKey: key, filteredEntries: list };
-  }, [activeTopic, allEntries, periodType, now]);
+    const prevList =
+      activeTopic && win.previous
+        ? allEntries.filter(
+            (x) =>
+              x.entry.topicId === activeTopic.id &&
+              x.entry.occurredAt >= win.previous!.startMs &&
+              x.entry.occurredAt <= win.previous!.endMs
+          )
+        : [];
+    return {
+      periodKey: win.current.periodKey,
+      filteredEntries: list,
+      compareKey: win.previous?.periodKey ?? null,
+      compareLabel: win.compareLabel,
+      compareEntries: prevList,
+    };
+  }, [activeTopic, allEntries, periodType, effectiveCompareMode, now]);
 
   const correlation = useMemo(
     () => analyzeLocalCorrelations(filteredEntries, weatherBaselines),
@@ -91,8 +103,39 @@ export function InsightsPage() {
     [filteredEntries]
   );
 
+  const comparisonDigest = useMemo(() => {
+    if (!activeTopic || !compareKey || !compareLabel) return null;
+    return buildComparisonDigest({
+      topicName: activeTopic.name,
+      periodType,
+      comparisonLabel: compareLabel,
+      currentPeriodKey: periodKey,
+      currentEntries: filteredEntries,
+      previousPeriodKey: compareKey,
+      previousEntries: compareEntries,
+      baselines: weatherBaselines,
+      crossTopicLinks: crossLinks,
+      includeNotes,
+      quantified: activeTopic.severityScale > 1,
+    });
+  }, [
+    activeTopic,
+    compareKey,
+    compareLabel,
+    periodType,
+    periodKey,
+    filteredEntries,
+    compareEntries,
+    weatherBaselines,
+    crossLinks,
+    includeNotes,
+  ]);
+
   const digestPreview = useMemo(() => {
     if (!activeTopic) return '';
+    if (comparisonDigest) {
+      return JSON.stringify(comparisonDigest, null, 2);
+    }
     return JSON.stringify(
       buildAnalysisDigest({
         topicName: activeTopic.name,
@@ -107,7 +150,16 @@ export function InsightsPage() {
       null,
       2
     );
-  }, [activeTopic, periodType, periodKey, filteredEntries, weatherBaselines, crossLinks, includeNotes]);
+  }, [
+    activeTopic,
+    comparisonDigest,
+    periodType,
+    periodKey,
+    filteredEntries,
+    weatherBaselines,
+    crossLinks,
+    includeNotes,
+  ]);
 
   const topicReports = useMemo(
     () => (activeTopic ? reports.filter((r) => r.topicId === activeTopic.id) : []),
@@ -132,6 +184,8 @@ export function InsightsPage() {
   const handleGenerateAi = async () => {
     if (!activeTopic || generating) return;
     setGenerating(true);
+    setThinking(false);
+    setStreamingText('');
     setNotice(null);
     try {
       const created = await generateAiReport({
@@ -144,13 +198,24 @@ export function InsightsPage() {
         crossTopicLinks: crossLinks,
         includeNotes,
         quantified: activeTopic.severityScale > 1,
+        comparisonDigest,
+        onProgress: (text, phase) => {
+          if (phase === 'thinking') {
+            setThinking(true);
+          } else {
+            setThinking(false);
+            setStreamingText(text);
+          }
+        },
       });
       setSelectedReportId(created.id);
-      setNotice('已生成并保存分析总结');
+      setNotice(comparisonDigest ? '已生成并保存双周期对比总结' : '已生成并保存分析总结');
     } catch (e) {
       setNotice(e instanceof Error ? e.message : '生成失败，请检查设置');
     } finally {
       setGenerating(false);
+      setThinking(false);
+      setStreamingText(null);
     }
   };
 
@@ -195,6 +260,83 @@ export function InsightsPage() {
           </button>
         ))}
       </div>
+
+      <div className="chip-row" style={{ marginBottom: 12 }}>
+        {(periodType === 'year'
+          ? ([
+              ['none', '单周期'],
+              ['yoy', '对比去年'],
+            ] as const)
+          : ([
+              ['none', '单周期'],
+              ['mom', '环比对比'],
+              ['yoy', '同比对比'],
+            ] as const)
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            className={`chip ${effectiveCompareMode === k ? 'active' : ''}`}
+            onClick={() => setCompareMode(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {comparisonDigest && (
+        <div className="card">
+          <div className="entry-top" style={{ marginBottom: 8 }}>
+            <strong>双周期对比</strong>
+            <span className="badge">{comparisonDigest.comparisonLabel}</span>
+          </div>
+          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 10 }}>
+            <div className="kpi-card">
+              <div className="kpi-label">本期次数</div>
+              <div className="kpi-value">{comparisonDigest.current.totalEntries}</div>
+              <div className="kpi-sub">{comparisonDigest.current.periodKey}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">对比期</div>
+              <div className="kpi-value">{comparisonDigest.previous.totalEntries}</div>
+              <div className="kpi-sub">{comparisonDigest.previous.periodKey}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">次数变化</div>
+              <div className="kpi-value">
+                {comparisonDigest.delta.entriesDiff >= 0
+                  ? `+${comparisonDigest.delta.entriesDiff}`
+                  : comparisonDigest.delta.entriesDiff}
+              </div>
+              <div className="kpi-sub">
+                {comparisonDigest.delta.entriesPct != null
+                  ? `${comparisonDigest.delta.entriesPct >= 0 ? '+' : ''}${comparisonDigest.delta.entriesPct}%`
+                  : '上期无记录'}
+              </div>
+            </div>
+          </div>
+          {comparisonDigest.delta.avgSeverityDiff != null && (
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+              平均程度：{comparisonDigest.current.avgSeverity} 级 vs {comparisonDigest.previous.avgSeverity}{' '}
+              级（{comparisonDigest.delta.avgSeverityDiff >= 0 ? '+' : ''}
+              {comparisonDigest.delta.avgSeverityDiff}）
+            </div>
+          )}
+          {comparisonDigest.factorChanges.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {comparisonDigest.factorChanges.slice(0, 3).map((fc) => (
+                <div key={fc.factor} className="lift-row">
+                  <span>{fc.factor}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {Math.round(fc.currentShare * 100)}% vs {Math.round(fc.previousShare * 100)}%（
+                    {fc.diffPctPoints >= 0 ? '+' : ''}
+                    {fc.diffPctPoints}%）
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="card">
         <div className="entry-top" style={{ marginBottom: 8 }}>
@@ -296,7 +438,7 @@ export function InsightsPage() {
               disabled={generating || !activeTopic}
               onClick={() => void handleGenerateAi()}
             >
-              {generating ? '生成中…' : '生成总结'}
+              {generating ? (thinking ? '思考中…' : '生成中…') : comparisonDigest ? '生成对比总结' : '生成总结'}
             </button>
           </div>
         </div>
@@ -342,7 +484,14 @@ export function InsightsPage() {
           </div>
         )}
 
-        {activeReport ? (
+        {generating ? (
+          <div className="report-box">
+            <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>
+              {thinking ? '模型正在思考…' : '正在实时接收分析内容…'}
+            </div>
+            {streamingText || '等待模型输出…'}
+          </div>
+        ) : activeReport ? (
           <div className="report-box">
             <div className="entry-top" style={{ marginBottom: 8 }}>
               <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>

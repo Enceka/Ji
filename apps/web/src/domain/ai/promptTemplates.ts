@@ -1,4 +1,4 @@
-import type { AnalysisDigest } from './digestBuilder';
+import type { AnalysisDigest, PeriodComparisonDigest } from './digestBuilder';
 
 export const ANALYSIS_SYSTEM_PROMPT = `你是一位严谨、克制的个人生活与健康记录数据分析助手。
 请只根据用户提供的结构化统计摘要（包含时间、标签、天气环境以及用户备注样本 notableSamples），用简洁自然的中文输出规律观察，严禁编造摘要中不存在的数字或因果结论。
@@ -36,6 +36,15 @@ export function buildAnalysisUserPrompt(digest: AnalysisDigest): string {
     `请分析我在「${periodLabel}」关于「${digest.topic}」的统计摘要与备注样本，寻找可能的时间、环境或生活习惯规律：`,
     '```json',
     JSON.stringify(digest, null, 2),
+    '```',
+  ].join('\n');
+}
+
+export function buildComparisonUserPrompt(comparison: PeriodComparisonDigest): string {
+  return [
+    `请对比分析我在「${comparison.comparisonLabel}」关于「${comparison.topic}」的两个周期变化（发生频次、程度、环境因素占比与备注线索的异同），并指出可能原因与下阶段可验证项：`,
+    '```json',
+    JSON.stringify(comparison, null, 2),
     '```',
   ].join('\n');
 }

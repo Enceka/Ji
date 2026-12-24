@@ -172,8 +172,19 @@ class JiAppController(context: Context) {
         if (autoWeatherEnabled || healthSyncEnabled) triggerEnrichment(entry.id, overrideCityKey)
     }
 
-    fun updateEntry(entry: EventEntry, severity: Int, tags: List<String>, note: String) {
+    fun updateEntry(
+        entry: EventEntry,
+        occurredAt: Long,
+        severity: Int,
+        tags: List<String>,
+        note: String,
+        refetchWeather: Boolean = false,
+    ) {
+        val zone = ZoneId.systemDefault()
+        val oldDay = DateKeyUtils.formatLocalDateKey(entry.occurredAt, zone)
+        val newDay = DateKeyUtils.formatLocalDateKey(occurredAt, zone)
         store.upsertEntry(entry.copy(
+            occurredAt = occurredAt,
             severity = severity,
             tags = tags,
             note = note.trim(),
@@ -181,6 +192,9 @@ class JiAppController(context: Context) {
             syncVersion = entry.syncVersion + 1,
         ))
         reload()
+        if ((refetchWeather || oldDay != newDay) && (autoWeatherEnabled || healthSyncEnabled)) {
+            triggerEnrichment(entry.id)
+        }
     }
 
     fun deleteEntry(entryId: String) {
@@ -501,9 +515,13 @@ class JiAppController(context: Context) {
         entries: List<EntryWithContext>,
         crossLinks: List<CrossTopicLink>,
         includeNotes: Boolean = true,
+        comparisonJson: String? = null,
+        comparisonLabel: String? = null,
+        comparisonPeriodKey: String? = null,
+        onProgress: ((partialText: String, isThinking: Boolean) -> Unit)? = null,
         onDone: (String) -> Unit,
     ) {
-        val digest = JiAnalytics.buildDigestJson(
+        val digest = comparisonJson ?: JiAnalytics.buildDigestJson(
             topic.name,
             periodType,
             periodKey,
@@ -513,10 +531,19 @@ class JiAppController(context: Context) {
             includeNotes = includeNotes,
             quantified = topic.severityScale > 1,
         )
+        val userPromptOverride = comparisonLabel?.let { label ->
+            "请对比分析我在「$label」关于「${topic.name}」的两个周期变化（发生频次、程度、环境因素占比与备注线索的异同），并指出可能原因与下阶段可验证项：\n\n$digest"
+        }
         val cfg = aiConfig
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { AiClient.generateInsight(cfg, digest) }
+                runCatching {
+                    AiClient.generateInsightStream(cfg, digest, userPromptOverride) { partial, thinking ->
+                        if (onProgress != null) {
+                            scope.launch { onProgress(partial, thinking) }
+                        }
+                    }
+                }
             }
             res.onSuccess { md ->
                 val now = System.currentTimeMillis()
@@ -524,7 +551,7 @@ class JiAppController(context: Context) {
                     id = UUIDv7.generate(now),
                     topicId = topic.id,
                     periodType = periodType,
-                    periodKey = periodKey,
+                    periodKey = comparisonPeriodKey ?: periodKey,
                     modelName = cfg.model,
                     summaryJson = digest,
                     markdownContent = md,
@@ -533,7 +560,7 @@ class JiAppController(context: Context) {
                     deviceId = store.getDeviceId(),
                 ))
                 reload()
-                onDone("已生成并保存分析总结")
+                onDone(if (comparisonJson != null) "已生成并保存双周期对比总结" else "已生成并保存分析总结")
             }.onFailure {
                 onDone(it.message ?: "生成失败")
             }

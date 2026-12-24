@@ -855,6 +855,135 @@ public enum JiAnalytics {
         return str
     }
 
+    public struct PeriodComparisonSummary: Equatable, Sendable {
+        public var comparisonLabel: String
+        public var currentPeriodKey: String
+        public var previousPeriodKey: String
+        public var currentCount: Int
+        public var previousCount: Int
+        public var entriesDiff: Int
+        public var entriesPct: Int?
+        public var currentAvgSeverity: Double?
+        public var previousAvgSeverity: Double?
+        public var avgSeverityDiff: Double?
+        public var factorChanges: [(label: String, currentShare: Double, previousShare: Double, diffPctPoints: Int)]
+
+        public static func == (lhs: PeriodComparisonSummary, rhs: PeriodComparisonSummary) -> Bool {
+            lhs.comparisonLabel == rhs.comparisonLabel
+                && lhs.currentPeriodKey == rhs.currentPeriodKey
+                && lhs.previousPeriodKey == rhs.previousPeriodKey
+                && lhs.currentCount == rhs.currentCount
+                && lhs.previousCount == rhs.previousCount
+                && lhs.entriesDiff == rhs.entriesDiff
+                && lhs.entriesPct == rhs.entriesPct
+                && lhs.currentAvgSeverity == rhs.currentAvgSeverity
+                && lhs.previousAvgSeverity == rhs.previousAvgSeverity
+                && lhs.avgSeverityDiff == rhs.avgSeverityDiff
+        }
+    }
+
+    public static func buildComparisonDigest(
+        topicName: String,
+        periodType: ReportPeriodType,
+        comparisonLabel: String,
+        currentPeriodKey: String,
+        currentEntries: [EntryWithContext],
+        previousPeriodKey: String,
+        previousEntries: [EntryWithContext],
+        baselines: [DailyWeatherBaseline] = [],
+        crossTopicLinks: [CrossTopicLink] = [],
+        includeNotes: Bool = true,
+        quantified: Bool = true
+    ) -> (summary: PeriodComparisonSummary, json: String) {
+        let curJson = buildAnalysisDigestJson(
+            topicName: topicName,
+            periodType: periodType,
+            periodKey: currentPeriodKey,
+            entries: currentEntries,
+            baselines: baselines,
+            crossTopicLinks: crossTopicLinks,
+            includeNotes: includeNotes,
+            quantified: quantified
+        )
+        let prevJson = buildAnalysisDigestJson(
+            topicName: topicName,
+            periodType: periodType,
+            periodKey: previousPeriodKey,
+            entries: previousEntries,
+            baselines: baselines,
+            crossTopicLinks: [],
+            includeNotes: includeNotes,
+            quantified: quantified
+        )
+        let curCorr = analyzeLocalCorrelations(entries: currentEntries, baselines: baselines)
+        let prevCorr = analyzeLocalCorrelations(entries: previousEntries, baselines: baselines)
+
+        let diff = currentEntries.count - previousEntries.count
+        let pct: Int? = previousEntries.isEmpty
+            ? nil
+            : Int(((Double(diff) / Double(previousEntries.count)) * 100.0).rounded())
+        let curAvg = quantified ? average(currentEntries.map { Double($0.entry.severity) }) : nil
+        let prevAvg = quantified ? average(previousEntries.map { Double($0.entry.severity) }) : nil
+        let sevDiff: Double? = (curAvg != nil && prevAvg != nil) ? round1(curAvg! - prevAvg!) : nil
+
+        let prevMap = Dictionary(uniqueKeysWithValues: prevCorr.factors.filter { $0.eligibleCount > 0 }.map { ($0.label, $0.share) })
+        let factorChanges = curCorr.factors
+            .filter { $0.eligibleCount > 0 && prevMap[$0.label] != nil }
+            .map { f -> (label: String, currentShare: Double, previousShare: Double, diffPctPoints: Int) in
+                let pShare = prevMap[f.label] ?? 0
+                return (f.label, f.share, pShare, Int(((f.share - pShare) * 100.0).rounded()))
+            }
+            .sorted { abs($0.diffPctPoints) > abs($1.diffPctPoints) }
+            .prefix(5)
+            .map { $0 }
+
+        let summary = PeriodComparisonSummary(
+            comparisonLabel: comparisonLabel,
+            currentPeriodKey: currentPeriodKey,
+            previousPeriodKey: previousPeriodKey,
+            currentCount: currentEntries.count,
+            previousCount: previousEntries.count,
+            entriesDiff: diff,
+            entriesPct: pct,
+            currentAvgSeverity: curAvg,
+            previousAvgSeverity: prevAvg,
+            avgSeverityDiff: sevDiff,
+            factorChanges: Array(factorChanges)
+        )
+
+        let curObj = (try? JSONSerialization.jsonObject(with: Data(curJson.utf8))) ?? [:]
+        let prevObj = (try? JSONSerialization.jsonObject(with: Data(prevJson.utf8))) ?? [:]
+        var deltaObj: [String: Any] = ["entriesDiff": diff]
+        if let pct { deltaObj["entriesPct"] = pct }
+        if let sevDiff { deltaObj["avgSeverityDiff"] = sevDiff }
+
+        let dict: [String: Any] = [
+            "mode": "period_comparison",
+            "topic": topicName,
+            "periodType": periodType.rawValue,
+            "comparisonLabel": comparisonLabel,
+            "current": curObj,
+            "previous": prevObj,
+            "delta": deltaObj,
+            "factorChanges": factorChanges.map {
+                [
+                    "factor": $0.label,
+                    "currentShare": $0.currentShare,
+                    "previousShare": $0.previousShare,
+                    "diffPctPoints": $0.diffPctPoints,
+                ]
+            },
+        ]
+        let outJson: String
+        if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
+           let str = String(data: data, encoding: .utf8) {
+            outJson = str
+        } else {
+            outJson = "{}"
+        }
+        return (summary, outJson)
+    }
+
     public static func exportEntriesToCsv(_ entries: [EntryWithContext]) -> String {
         var lines = ["日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,睡眠(h),步数,静息心率"]
         let df = DateFormatter()

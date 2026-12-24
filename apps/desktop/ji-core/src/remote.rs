@@ -869,6 +869,155 @@ impl AiAnalysisClient {
         content.ok_or_else(|| RemoteError::Message("模型未返回有效文本内容".into()))
     }
 
+    pub fn generate_insight_stream<F>(
+        cfg: &AiClientConfig,
+        digest_json: &str,
+        user_prompt_override: Option<&str>,
+        mut on_progress: F,
+    ) -> Result<String, RemoteError>
+    where
+        F: FnMut(&str, bool),
+    {
+        use std::io::{BufRead, BufReader, Read};
+
+        let (endpoint, model, token) = Self::resolve_endpoint_and_token(cfg)?;
+        let timeout_sec = cfg.normalized_timeout_sec();
+        let system_prompt = cfg.resolved_system_prompt();
+        let default_user = format!(
+            "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n{digest_json}"
+        );
+        let user_prompt = user_prompt_override.unwrap_or(&default_user);
+
+        let body = json!({
+            "model": model,
+            "temperature": 0.3,
+            "stream": true,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+        });
+
+        let agent = make_agent(timeout_sec);
+        let resp = agent
+            .post(&endpoint)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream, application/json")
+            .header("Authorization", &format!("Bearer {token}"))
+            .send_json(&body)
+            .map_err(|err| {
+                let msg = err.to_string().to_lowercase();
+                if msg.contains("timeout") || msg.contains("timed out") {
+                    RemoteError::Message(format!(
+                        "请求超时（超过 {timeout_sec} 秒），可在 AI 设置中调大超时时长"
+                    ))
+                } else {
+                    RemoteError::Message("网络连接失败，请检查接口地址或网络状态".into())
+                }
+            })?;
+
+        let status = resp.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(RemoteError::Message("API 密钥无效或无权限，请检查设置".into()));
+        }
+        if status == 429 {
+            return Err(RemoteError::Message("接口请求过于频繁或额度不足，请稍后再试".into()));
+        }
+        if !(200..300).contains(&status) {
+            return Err(RemoteError::Message(format!("接口请求失败（{status}）")));
+        }
+
+        let content_type = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
+
+        if content_type.contains("application/json") {
+            let mut raw = String::new();
+            resp.into_body()
+                .into_reader()
+                .read_to_string(&mut raw)
+                .map_err(|_| RemoteError::Message("读取接口响应失败".into()))?;
+            let payload: Value = serde_json::from_str(&raw)
+                .map_err(|_| RemoteError::Message(format!("接口返回了无法解析的内容（状态码 {status}）")))?;
+            let text = payload
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|a| a.first())
+                .and_then(|f| f.get("message"))
+                .and_then(|m| m.get("content"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| RemoteError::Message("模型未返回有效文本内容".into()))?;
+            on_progress(&text, false);
+            return Ok(text);
+        }
+
+        let reader = BufReader::new(resp.into_body().into_reader());
+        let mut accumulated = String::new();
+        let mut notified_thinking = false;
+
+        for line_res in reader.lines() {
+            let raw_line = match line_res {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            let line = raw_line.trim();
+            let Some(rest) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data_str = rest.trim();
+            if data_str.is_empty() || data_str == "[DONE]" {
+                continue;
+            }
+            let Ok(obj) = serde_json::from_str::<Value>(data_str) else {
+                continue;
+            };
+            let Some(first) = obj
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|a| a.first())
+            else {
+                continue;
+            };
+            let delta = first.get("delta");
+            let msg = first.get("message");
+            if let Some(thinking) = delta
+                .and_then(|d| d.get("reasoning_content"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                let _ = thinking;
+                if accumulated.is_empty() && !notified_thinking {
+                    notified_thinking = true;
+                    on_progress("", true);
+                }
+            }
+            let piece = delta
+                .and_then(|d| d.get("content"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    msg.and_then(|m| m.get("content"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                });
+            if let Some(p) = piece {
+                accumulated.push_str(p);
+                on_progress(&accumulated, false);
+            }
+        }
+
+        let final_text = accumulated.trim().to_string();
+        if final_text.is_empty() {
+            return Err(RemoteError::Message("模型未返回有效文本内容".into()));
+        }
+        Ok(final_text)
+    }
+
     fn post_json(
         endpoint: &str,
         token: &str,

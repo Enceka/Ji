@@ -595,9 +595,13 @@ public final class JiAppState: ObservableObject {
         periodKey: String,
         entries: [EntryWithContext],
         crossTopicLinks: [CrossTopicLink],
-        includeNotes: Bool = true
+        includeNotes: Bool = true,
+        comparisonJson: String? = nil,
+        comparisonLabel: String? = nil,
+        comparisonPeriodKey: String? = nil,
+        onProgress: (@MainActor (String, Bool) -> Void)? = nil
     ) async throws -> AnalysisReport {
-        let digest = JiAnalytics.buildAnalysisDigestJson(
+        let digest = comparisonJson ?? JiAnalytics.buildAnalysisDigestJson(
             topicName: topic.name,
             periodType: periodType,
             periodKey: periodKey,
@@ -607,14 +611,27 @@ public final class JiAppState: ObservableObject {
             includeNotes: includeNotes,
             quantified: topic.severityScale > 1
         )
-        let markdown = try await aiClient.generateInsight(config: aiConfig, digestJson: digest)
+        let userPromptOverride: String? = comparisonLabel.map { label in
+            "请对比分析我在「\(label)」关于「\(topic.name)」的两个周期变化（发生频次、程度、环境因素占比与备注线索的异同），并指出可能原因与下阶段可验证项：\n\n\(digest)"
+        }
+        let markdown = try await aiClient.generateInsightStreaming(
+            config: aiConfig,
+            digestJson: digest,
+            userPromptOverride: userPromptOverride
+        ) { partial, isThinking in
+            if let onProgress {
+                Task { @MainActor in
+                    onProgress(partial, isThinking)
+                }
+            }
+        }
         let nowMs = DateKeyFormatter.nowMs()
         let devId = (try? store.getDeviceId()) ?? "dev-ios"
         let report = AnalysisReport(
             id: UUIDv7.generate(nowMs: nowMs),
             topicId: topic.id,
             periodType: periodType,
-            periodKey: periodKey,
+            periodKey: comparisonPeriodKey ?? periodKey,
             engineType: "ai",
             modelName: aiConfig.model,
             summaryJson: digest,

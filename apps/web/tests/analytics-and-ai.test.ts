@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SqliteStore } from '@/db/sqliteStore';
 import type { ContextSnapshot, EntryWithContext, EventEntry, EventTopic } from '@/db/types';
 import { uuidv7 } from '@/db/uuidv7';
-import { buildAnalysisDigest } from '@/domain/ai/digestBuilder';
+import { buildAnalysisDigest, buildComparisonDigest } from '@/domain/ai/digestBuilder';
 import {
   AiAnalysisError,
   AnalysisService,
@@ -309,5 +309,68 @@ describe('Analytics Aggregators, Correlations & BYOK AI Engine', () => {
         buildAnalysisDigest({ topicName: '鼻炎鼻塞', periodType: 'year', periodKey: '2026', entries })
       )
     ).rejects.toThrow('无法解析');
+  });
+
+  it('streams SSE chunks (including thinking phase) and builds dual-period comparison digest', async () => {
+    const entries = makeSimulatedYearEntries();
+    const novEntries = entries.filter((e) => new Date(e.entry.occurredAt).getMonth() === 10);
+    const decEntries = entries.filter((e) => new Date(e.entry.occurredAt).getMonth() === 11);
+
+    const cmp = buildComparisonDigest({
+      topicName: '鼻炎鼻塞',
+      periodType: 'month',
+      comparisonLabel: '环比（2026-12 vs 2026-11）',
+      currentPeriodKey: '2026-12',
+      currentEntries: decEntries,
+      previousPeriodKey: '2026-11',
+      previousEntries: novEntries,
+    });
+    expect(cmp.delta.entriesDiff).toBe(-6);
+    expect(cmp.delta.entriesPct).toBe(-50);
+    expect(cmp.delta.avgSeverityDiff).toBe(-1);
+
+    const ssePayload = [
+      'data: {"choices":[{"delta":{"reasoning_content":"分析两月差异..."}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"### 对比变化\\n"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"12月较11月减少50%。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const encoder = new TextEncoder();
+    const sseClient = new OpenAICompatibleClient(async (_url, init) => {
+      const reqBody = JSON.parse(init.body) as { stream?: boolean };
+      expect(reqBody.stream).toBe(true);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of ssePayload) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: stream,
+        async json() {
+          throw new Error('should not call json on SSE stream');
+        },
+      };
+    });
+
+    const phases: string[] = [];
+    const partials: string[] = [];
+    const finalMd = await sseClient.generateInsight(
+      { baseUrl: 'http://127.0.0.1:18081/v1', apiKey: '', model: 'local/test' },
+      cmp.current,
+      {
+        onProgress: (text, phase) => {
+          phases.push(phase);
+          if (text) partials.push(text);
+        },
+      }
+    );
+    expect(phases).toContain('thinking');
+    expect(phases).toContain('streaming');
+    expect(partials[0]).toBe('### 对比变化\n');
+    expect(finalMd).toBe('### 对比变化\n12月较11月减少50%。');
   });
 });

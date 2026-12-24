@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{Datelike, Local};
@@ -11,13 +12,14 @@ use gpui::{
     PathPromptOptions, Window, actions,
 };
 use ji_core::{
-    AiAnalysisClient, AiClientConfig, AnalysisReport, DEFAULT_SYSTEM_PROMPT, DailyWeatherBaseline,
-    EnrichmentStatus, EntryWithContext, EventEntry, EventTopic, GeocodingConfig,
-    GeocodingProvider, PresetCity, QWeatherConfig, ReminderRule, ReminderStrategy,
-    ReportPeriodType, SqliteStore, SyncEnvelope, WeatherService, WebDavConfig, WebDavSyncClient,
-    analyze_cross_topic_links, build_analysis_digest_json, decrypt_envelope,
-    default_severity_labels, export_entries_to_csv, format_local_date_key, generate_uuidv7,
-    is_encrypted_payload, now_ms, parse_local_date_key, resolve_severity_labels,
+    AiAnalysisClient, AiClientConfig, AnalysisReport, ComparisonMode, DEFAULT_SYSTEM_PROMPT,
+    DailyWeatherBaseline, EnrichmentStatus, EntryWithContext, EventEntry, EventTopic,
+    GeocodingConfig, GeocodingProvider, PresetCity, QWeatherConfig, ReminderRule,
+    ReminderStrategy, ReportPeriodType, SqliteStore, SyncEnvelope, WeatherService, WebDavConfig,
+    WebDavSyncClient, analyze_cross_topic_links, build_analysis_digest_json,
+    build_comparison_digest, decrypt_envelope, default_severity_labels, export_entries_to_csv,
+    format_local_date_key, generate_uuidv7, is_encrypted_payload, now_ms, parse_local_date_key,
+    resolve_severity_labels, slice_entries_for_period,
 };
 
 use crate::text_input::TextInput;
@@ -111,9 +113,12 @@ pub struct JiDesktopApp {
 
     // Insights tab state
     pub insight_period: ReportPeriodType,
+    pub insight_compare_mode: ComparisonMode,
     pub insight_include_notes: bool,
     pub selected_report_id: Option<String>,
     pub is_ai_loading: bool,
+    pub ai_thinking: bool,
+    pub ai_streaming_text: Option<String>,
     pub is_baseline_loading: bool,
 
     // Settings: Reminder state
@@ -387,9 +392,12 @@ impl JiDesktopApp {
             review_month,
             review_quarter,
             insight_period: ReportPeriodType::Year,
+            insight_compare_mode: ComparisonMode::None,
             insight_include_notes: true,
             selected_report_id: None,
             is_ai_loading: false,
+            ai_thinking: false,
+            ai_streaming_text: None,
             is_baseline_loading: false,
             reminder_enabled: true,
             reminder_strategy: ReminderStrategy::NextDayMorning,
@@ -929,37 +937,60 @@ impl JiDesktopApp {
         let Some(topic) = self.current_topic().cloned() else {
             return;
         };
-        let entries = self.entries_for_current_topic();
-        if entries.is_empty() {
+        let all_topic_entries = self.entries_for_current_topic();
+        if all_topic_entries.is_empty() {
             self.set_status("当前事件暂无记录，请先记几笔再分析", true, cx);
             return;
         }
 
-        let now_dt = Local::now();
         let period_type = self.insight_period;
-        let period_key = match period_type {
-            ReportPeriodType::Month => format!("{}-{:02}", now_dt.year(), now_dt.month()),
-            ReportPeriodType::Quarter => {
-                format!("{}-Q{}", now_dt.year(), ((now_dt.month() - 1) / 3) + 1)
-            }
-            ReportPeriodType::Year => format!("{}", now_dt.year()),
-        };
-
+        let slice = slice_entries_for_period(&all_topic_entries, period_type, self.insight_compare_mode);
         let cross = analyze_cross_topic_links(&topic.id, &self.topics, &self.entries);
-        let digest = build_analysis_digest_json(
-            &topic.name,
-            period_type,
-            &period_key,
-            &entries,
-            &self.baselines,
-            &cross,
-            self.insight_include_notes,
-            topic.severity_scale > 1,
-        );
+
+        let (period_key, digest, user_prompt_override, is_comparison) =
+            if let (Some(prev_key), Some(cmp_label)) = (slice.previous_key.as_ref(), slice.comparison_label.as_ref()) {
+                let (_sum, cmp_json) = build_comparison_digest(
+                    &topic.name,
+                    period_type,
+                    cmp_label,
+                    &slice.current_key,
+                    &slice.current_entries,
+                    prev_key,
+                    &slice.previous_entries,
+                    &self.baselines,
+                    &cross,
+                    self.insight_include_notes,
+                    topic.severity_scale > 1,
+                );
+                let prompt = format!(
+                    "请对比分析我在「{cmp_label}」关于「{}」的两个周期变化（发生频次、程度、环境因素占比与备注线索的异同），并指出可能原因与下阶段可验证项：\n\n{cmp_json}",
+                    topic.name
+                );
+                (
+                    format!("{} vs {prev_key}", slice.current_key),
+                    cmp_json,
+                    Some(prompt),
+                    true,
+                )
+            } else {
+                let d = build_analysis_digest_json(
+                    &topic.name,
+                    period_type,
+                    &slice.current_key,
+                    &slice.current_entries,
+                    &self.baselines,
+                    &cross,
+                    self.insight_include_notes,
+                    topic.severity_scale > 1,
+                );
+                (slice.current_key, d, None, false)
+            };
 
         self.is_ai_loading = true;
+        self.ai_thinking = false;
+        self.ai_streaming_text = Some(String::new());
         self.set_status(
-            format!("正在调用 {} 生成规律总结…", self.ai_config.model),
+            format!("正在调用 {} 实时生成分析…", self.ai_config.model),
             false,
             cx,
         );
@@ -968,42 +999,107 @@ impl JiDesktopApp {
         let db_path = self.db_path.clone();
         let topic_id = topic.id.clone();
 
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let md = AiAnalysisClient::generate_insight(&cfg, &digest)
-                        .map_err(|e| e.to_string())?;
-                    let store = SqliteStore::open(&db_path).map_err(|e| e.to_string())?;
-                    let now = now_ms();
-                    let dev = store.get_device_id().unwrap_or_else(|_| "dev-desktop".into());
-                    let report = AnalysisReport {
-                        id: generate_uuidv7(Some(now)),
-                        topic_id,
-                        period_type,
-                        period_key,
-                        engine_type: "ai".into(),
-                        model_name: Some(cfg.model.trim().to_string()),
-                        summary_json: digest,
-                        markdown_content: md,
-                        created_at: now,
-                        updated_at: now,
-                        deleted_at: None,
-                        device_id: dev,
-                        sync_version: 1,
-                    };
-                    store.upsert_report(&report).map_err(|e| e.to_string())?;
-                    Ok::<(), String>(())
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.is_ai_loading = false;
-                view.reload_from_db();
-                match res {
-                    Ok(()) => view.set_status("AI 规律总结已生成并保存", false, cx),
-                    Err(e) => view.set_status(e, true, cx),
-                }
+        #[derive(Default)]
+        struct StreamBuf {
+            text: String,
+            thinking: bool,
+            done: bool,
+            result: Option<Result<String, String>>,
+        }
+        let shared = Arc::new(Mutex::new(StreamBuf::default()));
+        let shared_worker = shared.clone();
+
+        std::thread::spawn(move || {
+            let stream_res = AiAnalysisClient::generate_insight_stream(
+                &cfg,
+                &digest,
+                user_prompt_override.as_deref(),
+                |partial, thinking| {
+                    if let Ok(mut g) = shared_worker.lock() {
+                        g.thinking = thinking;
+                        if !partial.is_empty() {
+                            g.text = partial.to_string();
+                        }
+                    }
+                },
+            )
+            .map_err(|e| e.to_string())
+            .and_then(|md| {
+                let store = SqliteStore::open(&db_path).map_err(|e| e.to_string())?;
+                let now = now_ms();
+                let dev = store.get_device_id().unwrap_or_else(|_| "dev-desktop".into());
+                let rep_id = generate_uuidv7(Some(now));
+                let report = AnalysisReport {
+                    id: rep_id.clone(),
+                    topic_id,
+                    period_type,
+                    period_key,
+                    engine_type: "ai".into(),
+                    model_name: Some(cfg.model.trim().to_string()),
+                    summary_json: digest,
+                    markdown_content: md,
+                    created_at: now,
+                    updated_at: now,
+                    deleted_at: None,
+                    device_id: dev,
+                    sync_version: 1,
+                };
+                store.upsert_report(&report).map_err(|e| e.to_string())?;
+                Ok(rep_id)
             });
+
+            if let Ok(mut g) = shared_worker.lock() {
+                g.result = Some(stream_res);
+                g.done = true;
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let (text_snap, thinking_snap, finished) = {
+                    let mut g = shared.lock().unwrap();
+                    let fin = if g.done { g.result.take() } else { None };
+                    (g.text.clone(), g.thinking, fin)
+                };
+                if let Some(res) = finished {
+                    let _ = this.update(cx, |view, cx| {
+                        view.is_ai_loading = false;
+                        view.ai_thinking = false;
+                        view.ai_streaming_text = None;
+                        view.reload_from_db();
+                        match res {
+                            Ok(rep_id) => {
+                                view.selected_report_id = Some(rep_id);
+                                view.set_status(
+                                    if is_comparison {
+                                        "双周期对比总结已生成并保存"
+                                    } else {
+                                        "AI 规律总结已生成并保存"
+                                    },
+                                    false,
+                                    cx,
+                                );
+                            }
+                            Err(e) => view.set_status(e, true, cx),
+                        }
+                    });
+                    break;
+                } else {
+                    let alive = this
+                        .update(cx, |view, cx| {
+                            view.ai_thinking = thinking_snap;
+                            view.ai_streaming_text = Some(text_snap);
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+            }
         })
         .detach();
     }

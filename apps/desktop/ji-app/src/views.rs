@@ -3,10 +3,11 @@ use gpui::{
     px, rgb,
 };
 use ji_core::{
-    AiProviderPreset, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS, MergedWeatherView, PresetCity,
-    ReminderStrategy, ReportPeriodType, analyze_cross_topic_links, analyze_local_correlations,
-    build_month_summary, build_quarter_summary, build_year_summary, format_local_date_key,
-    format_local_time_hm,
+    AiProviderPreset, ComparisonMode, GeocodingProvider, MIN_SAMPLE_FOR_INSIGHTS,
+    MergedWeatherView, PresetCity, ReminderStrategy, ReportPeriodType, analyze_cross_topic_links,
+    analyze_local_correlations, build_comparison_digest, build_month_summary,
+    build_quarter_summary, build_year_summary, format_local_date_key, format_local_time_hm,
+    slice_entries_for_period,
 };
 
 use crate::app::{JiDesktopApp, MainTab, ReviewPeriod, SettingsSubPage};
@@ -1288,12 +1289,38 @@ impl JiDesktopApp {
     // ==================== TAB 3: INSIGHTS ====================
 
     fn render_insights_tab(&self, t: JiTheme, cx: &mut Context<Self>) -> AnyElement {
-        let entries = self.entries_for_current_topic();
-        let corr = analyze_local_correlations(&entries, &self.baselines);
+        let all_topic_entries = self.entries_for_current_topic();
+        let eff_compare_mode = if self.insight_period == ReportPeriodType::Year
+            && self.insight_compare_mode == ComparisonMode::Mom
+        {
+            ComparisonMode::Yoy
+        } else {
+            self.insight_compare_mode
+        };
+        let slice = slice_entries_for_period(&all_topic_entries, self.insight_period, eff_compare_mode);
+        let entries = &slice.current_entries;
+        let corr = analyze_local_correlations(entries, &self.baselines);
         let cross = self
             .current_topic()
             .map(|tp| analyze_cross_topic_links(&tp.id, &self.topics, &self.entries))
             .unwrap_or_default();
+        let comparison = self.current_topic().and_then(|tp| {
+            let prev_key = slice.previous_key.as_ref()?;
+            let cmp_label = slice.comparison_label.as_ref()?;
+            Some(build_comparison_digest(
+                &tp.name,
+                self.insight_period,
+                cmp_label,
+                &slice.current_key,
+                &slice.current_entries,
+                prev_key,
+                &slice.previous_entries,
+                &self.baselines,
+                &cross,
+                self.insight_include_notes,
+                tp.severity_scale > 1,
+            ))
+        });
 
         let topic_reports: Vec<&ji_core::AnalysisReport> = self
             .current_topic()
@@ -1377,6 +1404,115 @@ impl JiDesktopApp {
                 ),
         );
 
+        // Comparison mode bar + optional dual-period comparison card
+        let mut cmp_bar = div().flex().flex_row().gap(px(6.0));
+        let cmp_opts: &[(&str, ComparisonMode, &str)] = if self.insight_period == ReportPeriodType::Year {
+            &[("cmp-none", ComparisonMode::None, "单周期"), ("cmp-yoy", ComparisonMode::Yoy, "对比去年")]
+        } else {
+            &[
+                ("cmp-none", ComparisonMode::None, "单周期"),
+                ("cmp-mom", ComparisonMode::Mom, "环比对比"),
+                ("cmp-yoy", ComparisonMode::Yoy, "同比对比"),
+            ]
+        };
+        for (id, mode, label) in cmp_opts {
+            let m = *mode;
+            cmp_bar = cmp_bar.child(self.pill_btn(
+                *id,
+                *label,
+                eff_compare_mode == m,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.insight_compare_mode = m;
+                    cx.notify();
+                }),
+            ));
+        }
+        ai_card = ai_card.child(cmp_bar);
+
+        if let Some((ref cmp_sum, _)) = comparison {
+            let diff_str = if cmp_sum.entries_diff >= 0 {
+                format!("+{}", cmp_sum.entries_diff)
+            } else {
+                format!("{}", cmp_sum.entries_diff)
+            };
+            let pct_str = cmp_sum
+                .entries_pct
+                .map(|p| if p >= 0 { format!("+{p}%") } else { format!("{p}%") })
+                .unwrap_or_else(|| "上期无记录".into());
+            let mut cmp_box = div()
+                .p(px(12.0))
+                .rounded(px(12.0))
+                .bg(t.bg_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("双周期对比"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.accent_text)
+                                .child(cmp_sum.comparison_label.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(10.0))
+                        .child(self.kpi_card(
+                            t,
+                            "本期次数",
+                            format!("{}", cmp_sum.current_count),
+                            cmp_sum.current_period_key.clone(),
+                        ))
+                        .child(self.kpi_card(
+                            t,
+                            "对比期",
+                            format!("{}", cmp_sum.previous_count),
+                            cmp_sum.previous_period_key.clone(),
+                        ))
+                        .child(self.kpi_card(t, "次数变化", diff_str, pct_str)),
+                );
+            if let (Some(c_avg), Some(p_avg), Some(s_diff)) = (
+                cmp_sum.current_avg_severity,
+                cmp_sum.previous_avg_severity,
+                cmp_sum.avg_severity_diff,
+            ) {
+                cmp_box = cmp_box.child(
+                    div().text_xs().text_color(t.text_secondary).child(format!(
+                        "平均程度：{c_avg:.1} 级 vs {p_avg:.1} 级（{}{s_diff:.1}）",
+                        if s_diff >= 0.0 { "+" } else { "" }
+                    )),
+                );
+            }
+            for fc in cmp_sum.factor_changes.iter().take(3) {
+                cmp_box = cmp_box.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_xs()
+                        .child(div().text_color(t.text_secondary).child(fc.label.clone()))
+                        .child(div().text_color(t.text_tertiary).child(format!(
+                            "{:.0}% vs {:.0}%（{}{}%）",
+                            fc.current_share * 100.0,
+                            fc.previous_share * 100.0,
+                            if fc.diff_pct_points >= 0 { "+" } else { "" },
+                            fc.diff_pct_points
+                        ))),
+                );
+            }
+            ai_card = ai_card.child(cmp_box);
+        }
+
         ai_card = ai_card.child(
             div()
                 .flex()
@@ -1400,7 +1536,13 @@ impl JiDesktopApp {
                 .child(self.primary_btn(
                     "run-ai-insight",
                     if self.is_ai_loading {
-                        "分析中…"
+                        if self.ai_thinking {
+                            "思考中…"
+                        } else {
+                            "生成中…"
+                        }
+                    } else if comparison.is_some() {
+                        "生成对比总结"
                     } else {
                         "生成 AI 总结"
                     },
@@ -1436,7 +1578,47 @@ impl JiDesktopApp {
             ai_card = ai_card.child(hist_row);
         }
 
-        if let Some(latest) = active_report {
+        if self.is_ai_loading {
+            let mut stream_box = div()
+                .p(px(14.0))
+                .rounded(px(12.0))
+                .bg(t.bg_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_tertiary)
+                        .child(if self.ai_thinking {
+                            "模型正在思考…"
+                        } else {
+                            "正在实时接收分析内容…"
+                        }),
+                );
+            let live = self.ai_streaming_text.as_deref().unwrap_or("");
+            if live.is_empty() {
+                stream_box = stream_box.child(
+                    div()
+                        .text_sm()
+                        .text_color(t.text_tertiary)
+                        .child("等待模型输出…"),
+                );
+            } else {
+                for line in live.lines() {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    stream_box = stream_box.child(
+                        div()
+                            .text_sm()
+                            .text_color(t.text_primary)
+                            .child(line.replace("**", "")),
+                    );
+                }
+            }
+            ai_card = ai_card.child(stream_box);
+        } else if let Some(latest) = active_report {
             let latest_clone = latest.clone();
             let mut report_box = div()
                 .p(px(14.0))

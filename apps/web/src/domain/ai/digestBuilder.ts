@@ -244,3 +244,209 @@ export function buildAnalysisDigest(params: {
 
   return digest;
 }
+
+export type ComparisonMode = 'none' | 'mom' | 'yoy';
+
+export interface PeriodWindow {
+  periodKey: string;
+  startMs: number;
+  endMs: number;
+}
+
+export function resolvePeriodWindows(
+  periodType: ReportPeriodType,
+  mode: ComparisonMode,
+  now: Date = new Date()
+): { current: PeriodWindow; previous: PeriodWindow | null; compareLabel: string | null } {
+  const y = now.getFullYear();
+  const m = now.getMonth(); // 0..11
+  const q = Math.floor(m / 3) + 1;
+
+  let current: PeriodWindow;
+  if (periodType === 'month') {
+    current = {
+      periodKey: `${y}-${String(m + 1).padStart(2, '0')}`,
+      startMs: new Date(y, m, 1).getTime(),
+      endMs: new Date(y, m + 1, 0, 23, 59, 59, 999).getTime(),
+    };
+  } else if (periodType === 'quarter') {
+    current = {
+      periodKey: `${y}-Q${q}`,
+      startMs: new Date(y, (q - 1) * 3, 1).getTime(),
+      endMs: new Date(y, q * 3, 0, 23, 59, 59, 999).getTime(),
+    };
+  } else {
+    current = {
+      periodKey: String(y),
+      startMs: new Date(y, 0, 1).getTime(),
+      endMs: new Date(y, 11, 31, 23, 59, 59, 999).getTime(),
+    };
+  }
+
+  if (mode === 'none') {
+    return { current, previous: null, compareLabel: null };
+  }
+
+  if (periodType === 'month') {
+    if (mode === 'mom') {
+      const prevDate = new Date(y, m - 1, 1);
+      const py = prevDate.getFullYear();
+      const pm = prevDate.getMonth();
+      const prevKey = `${py}-${String(pm + 1).padStart(2, '0')}`;
+      return {
+        current,
+        previous: {
+          periodKey: prevKey,
+          startMs: new Date(py, pm, 1).getTime(),
+          endMs: new Date(py, pm + 1, 0, 23, 59, 59, 999).getTime(),
+        },
+        compareLabel: `环比（${current.periodKey} vs ${prevKey}）`,
+      };
+    }
+    const prevKey = `${y - 1}-${String(m + 1).padStart(2, '0')}`;
+    return {
+      current,
+      previous: {
+        periodKey: prevKey,
+        startMs: new Date(y - 1, m, 1).getTime(),
+        endMs: new Date(y - 1, m + 1, 0, 23, 59, 59, 999).getTime(),
+      },
+      compareLabel: `同比（${current.periodKey} vs ${prevKey}）`,
+    };
+  }
+
+  if (periodType === 'quarter') {
+    if (mode === 'mom') {
+      const py = q === 1 ? y - 1 : y;
+      const pq = q === 1 ? 4 : q - 1;
+      const prevKey = `${py}-Q${pq}`;
+      return {
+        current,
+        previous: {
+          periodKey: prevKey,
+          startMs: new Date(py, (pq - 1) * 3, 1).getTime(),
+          endMs: new Date(py, pq * 3, 0, 23, 59, 59, 999).getTime(),
+        },
+        compareLabel: `环比（${current.periodKey} vs ${prevKey}）`,
+      };
+    }
+    const prevKey = `${y - 1}-Q${q}`;
+    return {
+      current,
+      previous: {
+        periodKey: prevKey,
+        startMs: new Date(y - 1, (q - 1) * 3, 1).getTime(),
+        endMs: new Date(y - 1, q * 3, 0, 23, 59, 59, 999).getTime(),
+      },
+      compareLabel: `同比（${current.periodKey} vs ${prevKey}）`,
+    };
+  }
+
+  const prevKey = String(y - 1);
+  return {
+    current,
+    previous: {
+      periodKey: prevKey,
+      startMs: new Date(y - 1, 0, 1).getTime(),
+      endMs: new Date(y - 1, 11, 31, 23, 59, 59, 999).getTime(),
+    },
+    compareLabel: `同比（${current.periodKey} vs ${prevKey}）`,
+  };
+}
+
+export interface PeriodComparisonDigest {
+  mode: 'period_comparison';
+  topic: string;
+  periodType: ReportPeriodType;
+  comparisonLabel: string;
+  current: AnalysisDigest;
+  previous: AnalysisDigest;
+  delta: {
+    entriesDiff: number;
+    entriesPct: number | null;
+    avgSeverityDiff: number | null;
+  };
+  factorChanges: Array<{
+    factor: string;
+    currentShare: number;
+    previousShare: number;
+    diffPctPoints: number;
+  }>;
+}
+
+export function buildComparisonDigest(params: {
+  topicName: string;
+  periodType: ReportPeriodType;
+  comparisonLabel: string;
+  currentPeriodKey: string;
+  currentEntries: EntryWithContext[];
+  previousPeriodKey: string;
+  previousEntries: EntryWithContext[];
+  baselines?: DailyWeatherBaseline[];
+  crossTopicLinks?: CrossTopicLink[];
+  includeNotes?: boolean;
+  quantified?: boolean;
+  nowMs?: number;
+}): PeriodComparisonDigest {
+  const current = buildAnalysisDigest({
+    topicName: params.topicName,
+    periodType: params.periodType,
+    periodKey: params.currentPeriodKey,
+    entries: params.currentEntries,
+    baselines: params.baselines,
+    crossTopicLinks: params.crossTopicLinks,
+    includeNotes: params.includeNotes,
+    quantified: params.quantified,
+    nowMs: params.nowMs,
+  });
+  const previous = buildAnalysisDigest({
+    topicName: params.topicName,
+    periodType: params.periodType,
+    periodKey: params.previousPeriodKey,
+    entries: params.previousEntries,
+    baselines: params.baselines,
+    includeNotes: params.includeNotes,
+    quantified: params.quantified,
+    nowMs: params.nowMs,
+  });
+
+  const entriesDiff = current.totalEntries - previous.totalEntries;
+  const entriesPct =
+    previous.totalEntries > 0
+      ? Math.round((entriesDiff / previous.totalEntries) * 100)
+      : null;
+  const avgSeverityDiff =
+    current.avgSeverity != null && previous.avgSeverity != null
+      ? Math.round((current.avgSeverity - previous.avgSeverity) * 100) / 100
+      : null;
+
+  const prevFactorMap = new Map(previous.environmentFactors.map((f) => [f.factor, f.share]));
+  const factorChanges = current.environmentFactors
+    .filter((f) => prevFactorMap.has(f.factor))
+    .map((f) => {
+      const prevShare = prevFactorMap.get(f.factor) ?? 0;
+      return {
+        factor: f.factor,
+        currentShare: f.share,
+        previousShare: prevShare,
+        diffPctPoints: Math.round((f.share - prevShare) * 100),
+      };
+    })
+    .sort((a, b) => Math.abs(b.diffPctPoints) - Math.abs(a.diffPctPoints))
+    .slice(0, 5);
+
+  return {
+    mode: 'period_comparison',
+    topic: params.topicName,
+    periodType: params.periodType,
+    comparisonLabel: params.comparisonLabel,
+    current,
+    previous,
+    delta: {
+      entriesDiff,
+      entriesPct,
+      avgSeverityDiff,
+    },
+    factorChanges,
+  };
+}

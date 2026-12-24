@@ -11,12 +11,14 @@ import type {
   ReportPeriodType,
   SyncEnvelope,
 } from '@/db/types';
+import type { PeriodComparisonDigest } from '@/domain/ai/digestBuilder';
 import {
   AnalysisService,
   DEFAULT_AI_TIMEOUT_SEC,
   normalizeTimeoutSec,
   OpenAICompatibleClient,
   type AiClientConfig,
+  type AiStreamProgress,
 } from '@/domain/ai/llmClient';
 import type { CrossTopicLink } from '@/domain/analytics/crossTopic';
 import { WeatherBaselineService } from '@/domain/context/baselineService';
@@ -185,6 +187,8 @@ interface WebAppContextValue {
     crossTopicLinks?: CrossTopicLink[];
     includeNotes?: boolean;
     quantified?: boolean;
+    comparisonDigest?: PeriodComparisonDigest | null;
+    onProgress?: AiStreamProgress;
   }) => Promise<AnalysisReport>;
   exportBackupEnvelope: () => Promise<SyncEnvelope>;
   importBackupJson: (jsonText: string) => Promise<MergeResult>;
@@ -741,6 +745,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       crossTopicLinks?: CrossTopicLink[];
       includeNotes?: boolean;
       quantified?: boolean;
+      comparisonDigest?: PeriodComparisonDigest | null;
+      onProgress?: AiStreamProgress;
     }) => {
       const anaSvc = analysisRef.current;
       if (!anaSvc) throw new Error('分析服务尚未就绪');

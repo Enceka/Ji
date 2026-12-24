@@ -1,6 +1,8 @@
 package app.ji.ui
 
 import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -305,7 +307,10 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
 
     editingEntry?.let { item ->
         EntryDetailDialog(item, palette, onDismiss = { editingEntry = null },
-            onSave = { sev, tags, note -> controller.updateEntry(item.entry, sev, tags, note); editingEntry = null },
+            onSave = { occurredAt, sev, tags, note, refetch ->
+                controller.updateEntry(item.entry, occurredAt, sev, tags, note, refetch)
+                editingEntry = null
+            },
             onRefetch = { controller.triggerEnrichment(item.entry.id) },
             onDelete = { controller.deleteEntry(item.entry.id); editingEntry = null },
         )
@@ -325,7 +330,12 @@ private fun QuickRecordDialog(
     onDismiss: () -> Unit,
     onSave: (Long, Boolean, Int, List<String>, String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
     var preset by remember { mutableStateOf(if (initialBackfill) "yesterday" else "now") }
+    var customDate by remember { mutableStateOf(LocalDate.now(zone).minusDays(1)) }
+    var customHour by remember { mutableStateOf(9) }
+    var customMinute by remember { mutableStateOf(0) }
     var severity by remember { mutableStateOf(if (topic.severityScale <= 1) 1 else (topic.severityScale + 1) / 2) }
     var tags by remember { mutableStateOf(setOf<String>()) }
     var customTagInput by remember { mutableStateOf("") }
@@ -343,9 +353,42 @@ private fun QuickRecordDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("now" to "刚刚", "morning" to "今早", "yesterday" to "昨天").forEach { (k, label) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf("now" to "刚刚", "morning" to "今早", "yesterday" to "昨天", "custom" to "指定日期").forEach { (k, label) ->
                         PillChip(label, preset == k, palette) { preset = k }
+                    }
+                }
+                if (preset == "custom") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = {
+                                DatePickerDialog(
+                                    context,
+                                    { _, y, m, d -> customDate = LocalDate.of(y, m + 1, d) },
+                                    customDate.year,
+                                    customDate.monthValue - 1,
+                                    customDate.dayOfMonth,
+                                ).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) { Text(customDate.toString(), fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, h, min -> customHour = h; customMinute = min },
+                                    customHour,
+                                    customMinute,
+                                    true,
+                                ).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                "${customHour.toString().padStart(2, '0')}:${customMinute.toString().padStart(2, '0')}",
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
                 if (topic.severityScale > 1) {
@@ -390,14 +433,15 @@ private fun QuickRecordDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val zone = ZoneId.systemDefault()
                     val now = System.currentTimeMillis()
                     val ms = when (preset) {
                         "morning" -> LocalDate.now(zone).atTime(8, 30).atZone(zone).toInstant().toEpochMilli()
                         "yesterday" -> LocalDate.now(zone).minusDays(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+                        "custom" -> customDate.atTime(customHour, customMinute).atZone(zone).toInstant().toEpochMilli()
                         else -> now
                     }
-                    onSave(ms, preset == "yesterday", if (topic.severityScale <= 1) 1 else severity, tags.toList(), note)
+                    val isBf = preset == "yesterday" || preset == "custom"
+                    onSave(ms, isBf, if (topic.severityScale <= 1) 1 else severity, tags.toList(), note)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
             ) { Text("保存") }
@@ -411,25 +455,75 @@ private fun EntryDetailDialog(
     item: EntryWithContext,
     palette: JiPalette,
     onDismiss: () -> Unit,
-    onSave: (Int, List<String>, String) -> Unit,
+    onSave: (Long, Int, List<String>, String, Boolean) -> Unit,
     onRefetch: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
+    val initZdt = remember(item.entry.occurredAt) { Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone) }
+    var editDate by remember(item.entry.id) { mutableStateOf(initZdt.toLocalDate()) }
+    var editHour by remember(item.entry.id) { mutableStateOf(initZdt.hour) }
+    var editMinute by remember(item.entry.id) { mutableStateOf(initZdt.minute) }
     var severity by remember { mutableStateOf(item.entry.severity) }
     var tags by remember { mutableStateOf(item.entry.tags.toSet()) }
     var note by remember { mutableStateOf(item.entry.note) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val allTags = remember(item.topic, item.entry.tags) {
+        ((item.topic?.quickTags ?: emptyList()) + item.entry.tags).distinct()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.bgSurface,
         title = { Text("编辑记录", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text("发生时间", fontSize = 12.sp, color = palette.textTertiary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = {
+                            DatePickerDialog(
+                                context,
+                                { _, y, m, d -> editDate = LocalDate.of(y, m + 1, d) },
+                                editDate.year,
+                                editDate.monthValue - 1,
+                                editDate.dayOfMonth,
+                            ).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) { Text(editDate.toString(), fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            TimePickerDialog(
+                                context,
+                                { _, h, min -> editHour = h; editMinute = min },
+                                editHour,
+                                editMinute,
+                                true,
+                            ).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            "${editHour.toString().padStart(2, '0')}:${editMinute.toString().padStart(2, '0')}",
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
                 val scale = maxOf(1, item.topic?.severityScale ?: 5)
                 if (scale > 1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         (1..scale).forEach { lv -> PillChip("${lv}级", severity == lv, palette) { severity = lv } }
+                    }
+                }
+                if (allTags.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        allTags.forEach { tg ->
+                            PillChip(tg, tags.contains(tg), palette) {
+                                tags = if (tags.contains(tg)) tags - tg else tags + tg
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("备注") }, modifier = Modifier.fillMaxWidth())
@@ -442,7 +536,13 @@ private fun EntryDetailDialog(
                 }
             }
         },
-        confirmButton = { Button(onClick = { onSave(severity, tags.toList(), note) }) { Text("保存") } },
+        confirmButton = {
+            Button(onClick = {
+                val newMs = editDate.atTime(editHour, editMinute).atZone(zone).toInstant().toEpochMilli()
+                val dateChanged = editDate != initZdt.toLocalDate()
+                onSave(newMs, severity, tags.toList(), note, dateChanged)
+            }) { Text("保存") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
@@ -788,27 +888,118 @@ private fun KpiMini(palette: JiPalette, title: String, value: String, sub: Strin
 @Composable
 fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
     val context = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
     var selectedTopicId by remember { mutableStateOf<String?>(null) }
     var selectedReportId by remember { mutableStateOf<String?>(null) }
     var periodType by remember { mutableStateOf("year") }
+    var compareMode by remember { mutableStateOf("none") } // none | mom | yoy
     var includeNotes by remember { mutableStateOf(true) }
     var showDigest by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var generating by remember { mutableStateOf(false) }
+    var streamingText by remember { mutableStateOf("") }
+    var isThinking by remember { mutableStateOf(false) }
 
     val activeTopic = controller.topics.firstOrNull { it.id == selectedTopicId } ?: controller.topics.firstOrNull()
-    val today = remember { LocalDate.now() }
-    val periodKey = when (periodType) {
-        "month" -> "${today.year}-${today.monthValue.toString().padStart(2, '0')}"
-        "quarter" -> "${today.year}-Q${((today.monthValue - 1) / 3) + 1}"
-        else -> "${today.year}"
+    val today = remember { LocalDate.now(zone) }
+    val effectiveCompareMode = if (periodType == "year" && compareMode == "mom") "yoy" else compareMode
+
+    data class PeriodSlice(
+        val periodKey: String,
+        val entries: List<EntryWithContext>,
+        val prevKey: String?,
+        val compareLabel: String?,
+        val prevEntries: List<EntryWithContext>,
+    )
+
+    val slice = remember(controller.allEntries, activeTopic, periodType, effectiveCompareMode) {
+        fun filterRange(start: LocalDate, endExcl: LocalDate): List<EntryWithContext> {
+            val sMs = start.atStartOfDay(zone).toInstant().toEpochMilli()
+            val eMs = endExcl.atStartOfDay(zone).toInstant().toEpochMilli() - 1
+            return activeTopic?.let { t ->
+                controller.allEntries.filter { it.entry.topicId == t.id && it.entry.occurredAt in sMs..eMs }
+            } ?: emptyList()
+        }
+        val y = today.year
+        val m = today.monthValue
+        val q = ((m - 1) / 3) + 1
+        val (curKey, curStart, curEndExcl) = when (periodType) {
+            "month" -> {
+                val s = LocalDate.of(y, m, 1)
+                Triple("${y}-${m.toString().padStart(2, '0')}", s, s.plusMonths(1))
+            }
+            "quarter" -> {
+                val s = LocalDate.of(y, (q - 1) * 3 + 1, 1)
+                Triple("${y}-Q${q}", s, s.plusMonths(3))
+            }
+            else -> {
+                val s = LocalDate.of(y, 1, 1)
+                Triple("$y", s, s.plusYears(1))
+            }
+        }
+        val curEntries = filterRange(curStart, curEndExcl)
+        if (effectiveCompareMode == "none") {
+            PeriodSlice(curKey, curEntries, null, null, emptyList())
+        } else {
+            val (prevKey, prevStart, prevEndExcl, label) = when (periodType) {
+                "month" -> if (effectiveCompareMode == "mom") {
+                    val ps = curStart.minusMonths(1)
+                    val pk = "${ps.year}-${ps.monthValue.toString().padStart(2, '0')}"
+                    listOf(pk, ps, curStart, "环比（$curKey vs $pk）")
+                } else {
+                    val ps = curStart.minusYears(1)
+                    val pk = "${ps.year}-${ps.monthValue.toString().padStart(2, '0')}"
+                    listOf(pk, ps, ps.plusMonths(1), "同比（$curKey vs $pk）")
+                }
+                "quarter" -> if (effectiveCompareMode == "mom") {
+                    val ps = curStart.minusMonths(3)
+                    val pq = ((ps.monthValue - 1) / 3) + 1
+                    val pk = "${ps.year}-Q${pq}"
+                    listOf(pk, ps, curStart, "环比（$curKey vs $pk）")
+                } else {
+                    val ps = curStart.minusYears(1)
+                    val pk = "${ps.year}-Q${q}"
+                    listOf(pk, ps, ps.plusMonths(3), "同比（$curKey vs $pk）")
+                }
+                else -> {
+                    val ps = curStart.minusYears(1)
+                    val pk = "${ps.year}"
+                    listOf(pk, ps, curStart, "同比（$curKey vs $pk）")
+                }
+            }
+            PeriodSlice(
+                curKey,
+                curEntries,
+                prevKey as String,
+                label as String,
+                filterRange(prevStart as LocalDate, prevEndExcl as LocalDate),
+            )
+        }
     }
-    val topicEntries = remember(controller.allEntries, activeTopic) {
-        activeTopic?.let { t -> controller.allEntries.filter { it.entry.topicId == t.id } } ?: emptyList()
-    }
+
+    val periodKey = slice.periodKey
+    val topicEntries = slice.entries
     val corr = remember(topicEntries, controller.baselines) { JiAnalytics.analyzeLocalCorrelations(topicEntries, controller.baselines) }
     val crossLinks = remember(activeTopic, controller.topics, controller.allEntries) {
         activeTopic?.let { JiAnalytics.analyzeCrossTopicLinks(it.id, controller.topics, controller.allEntries) } ?: emptyList()
+    }
+    val comparison = remember(activeTopic, slice, controller.baselines, crossLinks, includeNotes) {
+        val t = activeTopic ?: return@remember null
+        val pk = slice.prevKey ?: return@remember null
+        val lbl = slice.compareLabel ?: return@remember null
+        JiAnalytics.buildComparisonDigest(
+            topicName = t.name,
+            periodType = periodType,
+            comparisonLabel = lbl,
+            currentPeriodKey = slice.periodKey,
+            currentEntries = slice.entries,
+            previousPeriodKey = pk,
+            previousEntries = slice.prevEntries,
+            baselines = controller.baselines,
+            crossLinks = crossLinks,
+            includeNotes = includeNotes,
+            quantified = t.severityScale > 1,
+        )
     }
     val topicReports = activeTopic?.let { t -> controller.reports.filter { it.topicId == t.id } } ?: emptyList()
     val activeReport = topicReports.firstOrNull { it.id == selectedReportId } ?: topicReports.firstOrNull()
@@ -829,6 +1020,66 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 controller.topics.forEach { t -> PillChip("${t.icon} ${t.name}", activeTopic?.id == t.id, palette) { selectedTopicId = t.id } }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("month" to "本月", "quarter" to "本季", "year" to "全年").forEach { (k, label) ->
+                    PillChip(label, periodType == k, palette) { periodType = k }
+                }
+            }
+        }
+
+        item {
+            val modes = if (periodType == "year") {
+                listOf("none" to "单周期", "yoy" to "对比去年")
+            } else {
+                listOf("none" to "单周期", "mom" to "环比对比", "yoy" to "同比对比")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                modes.forEach { (k, label) ->
+                    PillChip(label, effectiveCompareMode == k, palette) { compareMode = k }
+                }
+            }
+        }
+
+        comparison?.let { (cmpSummary, _) ->
+            item {
+                JiCard(palette) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("双周期对比", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = palette.textPrimary)
+                        Text(cmpSummary.comparisonLabel, fontSize = 11.sp, color = palette.accentText)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        KpiMini(palette, "本期次数", "${cmpSummary.currentCount}", cmpSummary.currentPeriodKey, Modifier.weight(1f))
+                        KpiMini(palette, "对比期", "${cmpSummary.previousCount}", cmpSummary.previousPeriodKey, Modifier.weight(1f))
+                        val diffText = if (cmpSummary.entriesDiff >= 0) "+${cmpSummary.entriesDiff}" else "${cmpSummary.entriesDiff}"
+                        val pctText = cmpSummary.entriesPct?.let { if (it >= 0) "+$it%" else "$it%" } ?: "上期无记录"
+                        KpiMini(palette, "变化", diffText, pctText, Modifier.weight(1f))
+                    }
+                    if (cmpSummary.currentAvgSeverity != null && cmpSummary.previousAvgSeverity != null && cmpSummary.avgSeverityDiff != null) {
+                        Spacer(Modifier.height(6.dp))
+                        val d = cmpSummary.avgSeverityDiff
+                        Text(
+                            "平均程度：${cmpSummary.currentAvgSeverity} 级 vs ${cmpSummary.previousAvgSeverity} 级（${if (d >= 0) "+" else ""}$d）",
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    cmpSummary.factorChanges.take(3).forEach { fc ->
+                        Spacer(Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(fc.label, fontSize = 12.sp, color = palette.textSecondary)
+                            Text(
+                                "${(fc.currentShare * 100).roundToInt()}% vs ${(fc.previousShare * 100).roundToInt()}%（${if (fc.diffPctPoints >= 0) "+" else ""}${fc.diffPctPoints}%）",
+                                fontSize = 11.sp,
+                                color = palette.textTertiary,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -888,14 +1139,39 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                             onClick = {
                                 val t = activeTopic ?: return@Button
                                 generating = true
-                                controller.generateAiReport(t, periodType, periodKey, topicEntries, crossLinks, includeNotes) {
+                                streamingText = ""
+                                isThinking = false
+                                notice = null
+                                val cmpPair = comparison
+                                controller.generateAiReport(
+                                    topic = t,
+                                    periodType = periodType,
+                                    periodKey = periodKey,
+                                    entries = topicEntries,
+                                    crossLinks = crossLinks,
+                                    includeNotes = includeNotes,
+                                    comparisonJson = cmpPair?.second,
+                                    comparisonLabel = cmpPair?.first?.comparisonLabel,
+                                    comparisonPeriodKey = cmpPair?.first?.let { "${it.currentPeriodKey} vs ${it.previousPeriodKey}" },
+                                    onProgress = { partial, thinking ->
+                                        isThinking = thinking
+                                        if (partial.isNotEmpty()) streamingText = partial
+                                    },
+                                ) {
                                     generating = false
+                                    isThinking = false
+                                    streamingText = ""
                                     notice = it
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                             shape = RoundedCornerShape(999.dp),
-                        ) { Text(if (generating) "生成中…" else "生成总结", fontSize = 12.sp) }
+                        ) {
+                            Text(
+                                if (generating) (if (isThinking) "思考中…" else "生成中…") else if (comparison != null) "生成对比总结" else "生成总结",
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -913,7 +1189,7 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                 if (showDigest && activeTopic != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        JiAnalytics.buildDigestJson(activeTopic.name, periodType, periodKey, topicEntries, controller.baselines, crossLinks, includeNotes, activeTopic.severityScale > 1),
+                        comparison?.second ?: JiAnalytics.buildDigestJson(activeTopic.name, periodType, periodKey, topicEntries, controller.baselines, crossLinks, includeNotes, activeTopic.severityScale > 1),
                         fontSize = 10.sp,
                         color = palette.textSecondary,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bgApp).padding(8.dp),
@@ -930,25 +1206,43 @@ fun InsightsScreen(controller: JiAppController, palette: JiPalette) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                if (activeReport != null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${activeReport.periodKey} · ${activeReport.modelName ?: "AI"}", fontSize = 11.sp, color = palette.textTertiary)
-                        TextButton(onClick = {
-                            val md = "# ${activeTopic?.name ?: "事件"} · ${activeReport.periodKey} 总结\n\n- 模型：${activeReport.modelName ?: "AI"}\n\n${activeReport.markdownContent}\n"
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "${activeTopic?.name ?: "记"} · ${activeReport.periodKey} 总结")
-                                putExtra(Intent.EXTRA_TEXT, md)
-                            }
-                            context.startActivity(Intent.createChooser(intent, "导出 Markdown"))
-                        }) { Text("导出 Markdown", fontSize = 11.sp) }
+                if (generating) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.bgSubtle).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            if (isThinking) "模型正在思考…" else "正在实时接收分析内容…",
+                            fontSize = 11.sp,
+                            color = palette.textTertiary,
+                        )
+                        Text(
+                            streamingText.ifEmpty { "等待模型输出…" },
+                            fontSize = 13.sp,
+                            color = palette.textPrimary,
+                        )
                     }
+                } else {
+                    if (activeReport != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${activeReport.periodKey} · ${activeReport.modelName ?: "AI"}", fontSize = 11.sp, color = palette.textTertiary)
+                            TextButton(onClick = {
+                                val md = "# ${activeTopic?.name ?: "事件"} · ${activeReport.periodKey} 总结\n\n- 模型：${activeReport.modelName ?: "AI"}\n\n${activeReport.markdownContent}\n"
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${activeTopic?.name ?: "记"} · ${activeReport.periodKey} 总结")
+                                    putExtra(Intent.EXTRA_TEXT, md)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "导出 Markdown"))
+                            }) { Text("导出 Markdown", fontSize = 11.sp) }
+                        }
+                    }
+                    Text(
+                        activeReport?.markdownContent ?: "点击「生成总结」获取当前周期的 AI 规律解读",
+                        fontSize = 13.sp,
+                        color = if (activeReport != null) palette.textPrimary else palette.textTertiary,
+                    )
                 }
-                Text(
-                    activeReport?.markdownContent ?: "点击「生成总结」获取当前周期的 AI 规律解读",
-                    fontSize = 13.sp,
-                    color = if (activeReport != null) palette.textPrimary else palette.textTertiary,
-                )
             }
         }
     }

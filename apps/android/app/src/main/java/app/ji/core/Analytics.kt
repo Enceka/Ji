@@ -693,6 +693,104 @@ object JiAnalytics {
         }.toString(2)
     }
 
+    data class FactorChangeStat(
+        val label: String,
+        val currentShare: Double,
+        val previousShare: Double,
+        val diffPctPoints: Int,
+    )
+
+    data class PeriodComparisonSummary(
+        val comparisonLabel: String,
+        val currentPeriodKey: String,
+        val previousPeriodKey: String,
+        val currentCount: Int,
+        val previousCount: Int,
+        val entriesDiff: Int,
+        val entriesPct: Int?,
+        val currentAvgSeverity: Double?,
+        val previousAvgSeverity: Double?,
+        val avgSeverityDiff: Double?,
+        val factorChanges: List<FactorChangeStat>,
+    )
+
+    fun buildComparisonDigest(
+        topicName: String,
+        periodType: String,
+        comparisonLabel: String,
+        currentPeriodKey: String,
+        currentEntries: List<EntryWithContext>,
+        previousPeriodKey: String,
+        previousEntries: List<EntryWithContext>,
+        baselines: List<DailyWeatherBaseline>,
+        crossLinks: List<CrossTopicLink>,
+        includeNotes: Boolean = true,
+        quantified: Boolean = true,
+    ): Pair<PeriodComparisonSummary, String> {
+        val curJson = buildDigestJson(
+            topicName, periodType, currentPeriodKey, currentEntries, baselines, crossLinks, includeNotes, quantified
+        )
+        val prevJson = buildDigestJson(
+            topicName, periodType, previousPeriodKey, previousEntries, baselines, emptyList(), includeNotes, quantified
+        )
+        val curCorr = analyzeLocalCorrelations(currentEntries, baselines)
+        val prevCorr = analyzeLocalCorrelations(previousEntries, baselines)
+
+        val diff = currentEntries.size - previousEntries.size
+        val pct = if (previousEntries.isEmpty()) null else round((diff.toDouble() / previousEntries.size) * 100.0).toInt()
+        val curAvg = if (quantified) avg(currentEntries.map { it.entry.severity.toDouble() }) else null
+        val prevAvg = if (quantified) avg(previousEntries.map { it.entry.severity.toDouble() }) else null
+        val sevDiff = if (curAvg != null && prevAvg != null) round1(curAvg - prevAvg) else null
+
+        val prevMap = prevCorr.factors.filter { it.eligibleCount > 0 }.associate { it.label to it.share }
+        val factorChanges = curCorr.factors
+            .filter { it.eligibleCount > 0 && prevMap.containsKey(it.label) }
+            .map { f ->
+                val pShare = prevMap[f.label] ?: 0.0
+                FactorChangeStat(f.label, f.share, pShare, round((f.share - pShare) * 100.0).toInt())
+            }
+            .sortedByDescending { kotlin.math.abs(it.diffPctPoints) }
+            .take(5)
+
+        val summary = PeriodComparisonSummary(
+            comparisonLabel = comparisonLabel,
+            currentPeriodKey = currentPeriodKey,
+            previousPeriodKey = previousPeriodKey,
+            currentCount = currentEntries.size,
+            previousCount = previousEntries.size,
+            entriesDiff = diff,
+            entriesPct = pct,
+            currentAvgSeverity = curAvg,
+            previousAvgSeverity = prevAvg,
+            avgSeverityDiff = sevDiff,
+            factorChanges = factorChanges,
+        )
+
+        val outJson = JSONObject().apply {
+            put("mode", "period_comparison")
+            put("topic", topicName)
+            put("periodType", periodType)
+            put("comparisonLabel", comparisonLabel)
+            put("current", JSONObject(curJson))
+            put("previous", JSONObject(prevJson))
+            put("delta", JSONObject().apply {
+                put("entriesDiff", diff)
+                if (pct != null) put("entriesPct", pct)
+                if (sevDiff != null) put("avgSeverityDiff", sevDiff)
+            })
+            put("factorChanges", JSONArray(factorChanges.map {
+                JSONObject().apply {
+                    put("factor", it.label)
+                    put("currentShare", it.currentShare)
+                    put("previousShare", it.previousShare)
+                    put("diffPctPoints", it.diffPctPoints)
+                }
+            }))
+        }.toString(2)
+
+        return summary to outJson
+    }
+
     fun exportEntriesToCsv(entries: List<EntryWithContext>, zone: ZoneId = ZoneId.systemDefault()): String {
         val df = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         val tf = DateTimeFormatter.ofPattern("HH:mm")

@@ -629,6 +629,106 @@ object AiClient {
         if (content.isNullOrEmpty()) throw IllegalStateException("模型未返回有效文本内容")
         return content
     }
+
+    fun generateInsightStream(
+        config: AiClientConfig,
+        digestJson: String,
+        userPromptOverride: String? = null,
+        onProgress: (partialText: String, isThinking: Boolean) -> Unit,
+    ): String {
+        val base = config.baseUrl.trim().trimEnd('/')
+        val model = config.model.trim()
+        val key = config.apiKey.trim()
+        val timeoutSec = config.timeoutSec.coerceIn(10, 600)
+        require(base.isNotEmpty()) { "请先填写模型接口地址" }
+        require(model.isNotEmpty()) { "请先填写模型名称" }
+        require(key.isNotEmpty() || isLocal(base)) { "请先在设置中填写 API 密钥" }
+
+        val endpoint = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val sys = config.resolvedSystemPrompt()
+        val userPrompt = userPromptOverride
+            ?: "以下是本周期的脱敏统计摘要与备注样本 JSON，请据此生成规律总结：\n\n$digestJson"
+        val body = JSONObject().apply {
+            put("model", model)
+            put("temperature", 0.3)
+            put("stream", true)
+            put("messages", JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", sys))
+                put(JSONObject().put("role", "user").put("content", userPrompt))
+            })
+        }
+
+        val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = timeoutSec * 1000
+            doInput = true
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "text/event-stream, application/json")
+            setRequestProperty("Authorization", "Bearer ${key.ifEmpty { "local-ollama" }}")
+        }
+
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status == 401 || status == 403) throw IllegalStateException("API 密钥无效或无权限")
+            if (status == 429) throw IllegalStateException("接口请求过于频繁或额度不足，请稍后再试")
+            if (status !in 200..299) throw IllegalStateException("接口请求失败（状态码 $status）")
+
+            val contentType = (conn.contentType ?: "").lowercase()
+            if (contentType.contains("application/json")) {
+                val raw = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                val root = JSONObject(raw)
+                val text = root.optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content")
+                    ?.trim()
+                if (text.isNullOrEmpty()) throw IllegalStateException("模型未返回有效文本内容")
+                onProgress(text, false)
+                return text
+            }
+
+            val acc = StringBuilder()
+            var notifiedThinking = false
+            conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                while (true) {
+                    val rawLine = reader.readLine() ?: break
+                    val line = rawLine.trim()
+                    if (!line.startsWith("data:")) continue
+                    val dataStr = line.removePrefix("data:").trim()
+                    if (dataStr.isEmpty() || dataStr == "[DONE]") continue
+                    runCatching {
+                        val obj = JSONObject(dataStr)
+                        val first = obj.optJSONArray("choices")?.optJSONObject(0) ?: return@runCatching
+                        val delta = first.optJSONObject("delta")
+                        val msg = first.optJSONObject("message")
+                        val thinking = delta?.optString("reasoning_content", "") ?: ""
+                        if (thinking.isNotEmpty() && acc.isEmpty() && !notifiedThinking) {
+                            notifiedThinking = true
+                            onProgress("", true)
+                        }
+                        val piece = delta?.takeIf { it.has("content") && !it.isNull("content") }?.optString("content", "")
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: msg?.takeIf { it.has("content") && !it.isNull("content") }?.optString("content", "")
+                            ?: ""
+                        if (piece.isNotEmpty()) {
+                            acc.append(piece)
+                            onProgress(acc.toString(), false)
+                        }
+                    }
+                }
+            }
+            val finalText = acc.toString().trim()
+            if (finalText.isEmpty()) throw IllegalStateException("模型未返回有效文本内容")
+            return finalText
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IllegalStateException("请求超时（超过 $timeoutSec 秒），可在 AI 设置中调大超时时长", e)
+        } finally {
+            conn.disconnect()
+        }
+    }
 }
 
 object WebDavClient {

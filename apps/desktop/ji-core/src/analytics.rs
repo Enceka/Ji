@@ -1131,6 +1131,315 @@ pub fn build_analysis_digest_json(
     serde_json::to_string_pretty(&digest).unwrap_or_else(|_| "{}".to_string())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComparisonMode {
+    None,
+    Mom,
+    Yoy,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FactorChangeStat {
+    pub label: String,
+    pub current_share: f64,
+    pub previous_share: f64,
+    pub diff_pct_points: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeriodComparisonSummary {
+    pub comparison_label: String,
+    pub current_period_key: String,
+    pub previous_period_key: String,
+    pub current_count: usize,
+    pub previous_count: usize,
+    pub entries_diff: i32,
+    pub entries_pct: Option<i32>,
+    pub current_avg_severity: Option<f64>,
+    pub previous_avg_severity: Option<f64>,
+    pub avg_severity_diff: Option<f64>,
+    pub factor_changes: Vec<FactorChangeStat>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PeriodSlice {
+    pub current_key: String,
+    pub current_entries: Vec<EntryWithContext>,
+    pub previous_key: Option<String>,
+    pub comparison_label: Option<String>,
+    pub previous_entries: Vec<EntryWithContext>,
+}
+
+pub fn slice_entries_for_period(
+    entries: &[EntryWithContext],
+    period_type: ReportPeriodType,
+    mode: ComparisonMode,
+) -> PeriodSlice {
+    let now = Local::now();
+    let y = now.year();
+    let m = now.month();
+    let q = ((m - 1) / 3) + 1;
+    let eff_mode = if period_type == ReportPeriodType::Year && mode == ComparisonMode::Mom {
+        ComparisonMode::Yoy
+    } else {
+        mode
+    };
+
+    let filter_ym = |start: NaiveDate, end_excl: NaiveDate| -> Vec<EntryWithContext> {
+        entries
+            .iter()
+            .filter(|item| {
+                Local
+                    .timestamp_millis_opt(item.entry.occurred_at)
+                    .single()
+                    .map(|dt| {
+                        let d = dt.date_naive();
+                        d >= start && d < end_excl
+                    })
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect()
+    };
+
+    let next_month = |yr: i32, mo: u32| -> NaiveDate {
+        if mo == 12 {
+            NaiveDate::from_ymd_opt(yr + 1, 1, 1).unwrap()
+        } else {
+            NaiveDate::from_ymd_opt(yr, mo + 1, 1).unwrap()
+        }
+    };
+    let add_months = |yr: i32, mo: u32, delta: i32| -> (i32, u32) {
+        let total = (yr * 12 + (mo as i32 - 1)) + delta;
+        let ny = total.div_euclid(12);
+        let nm = (total.rem_euclid(12) + 1) as u32;
+        (ny, nm)
+    };
+
+    let (cur_key, cur_start, cur_end) = match period_type {
+        ReportPeriodType::Month => (
+            format!("{y}-{m:02}"),
+            NaiveDate::from_ymd_opt(y, m, 1).unwrap(),
+            next_month(y, m),
+        ),
+        ReportPeriodType::Quarter => {
+            let sm = (q - 1) * 3 + 1;
+            let (ey, em) = add_months(y, sm, 3);
+            (
+                format!("{y}-Q{q}"),
+                NaiveDate::from_ymd_opt(y, sm, 1).unwrap(),
+                NaiveDate::from_ymd_opt(ey, em, 1).unwrap(),
+            )
+        }
+        ReportPeriodType::Year => (
+            format!("{y}"),
+            NaiveDate::from_ymd_opt(y, 1, 1).unwrap(),
+            NaiveDate::from_ymd_opt(y + 1, 1, 1).unwrap(),
+        ),
+    };
+    let current_entries = filter_ym(cur_start, cur_end);
+
+    if eff_mode == ComparisonMode::None {
+        return PeriodSlice {
+            current_key: cur_key,
+            current_entries,
+            previous_key: None,
+            comparison_label: None,
+            previous_entries: Vec::new(),
+        };
+    }
+
+    let (prev_key, prev_start, prev_end, label) = match period_type {
+        ReportPeriodType::Month => match eff_mode {
+            ComparisonMode::Mom => {
+                let (py, pm) = add_months(y, m, -1);
+                let pk = format!("{py}-{pm:02}");
+                (
+                    pk.clone(),
+                    NaiveDate::from_ymd_opt(py, pm, 1).unwrap(),
+                    cur_start,
+                    format!("环比（{cur_key} vs {pk}）"),
+                )
+            }
+            _ => {
+                let pk = format!("{}-{m:02}", y - 1);
+                (
+                    pk.clone(),
+                    NaiveDate::from_ymd_opt(y - 1, m, 1).unwrap(),
+                    next_month(y - 1, m),
+                    format!("同比（{cur_key} vs {pk}）"),
+                )
+            }
+        },
+        ReportPeriodType::Quarter => match eff_mode {
+            ComparisonMode::Mom => {
+                let (py, pq) = if q == 1 { (y - 1, 4) } else { (y, q - 1) };
+                let psm = (pq - 1) * 3 + 1;
+                let pk = format!("{py}-Q{pq}");
+                (
+                    pk.clone(),
+                    NaiveDate::from_ymd_opt(py, psm, 1).unwrap(),
+                    cur_start,
+                    format!("环比（{cur_key} vs {pk}）"),
+                )
+            }
+            _ => {
+                let sm = (q - 1) * 3 + 1;
+                let (ey, em) = add_months(y - 1, sm, 3);
+                let pk = format!("{}-Q{q}", y - 1);
+                (
+                    pk.clone(),
+                    NaiveDate::from_ymd_opt(y - 1, sm, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(ey, em, 1).unwrap(),
+                    format!("同比（{cur_key} vs {pk}）"),
+                )
+            }
+        },
+        ReportPeriodType::Year => {
+            let pk = format!("{}", y - 1);
+            (
+                pk.clone(),
+                NaiveDate::from_ymd_opt(y - 1, 1, 1).unwrap(),
+                cur_start,
+                format!("同比（{cur_key} vs {pk}）"),
+            )
+        }
+    };
+
+    let previous_entries = filter_ym(prev_start, prev_end);
+    PeriodSlice {
+        current_key: cur_key,
+        current_entries,
+        previous_key: Some(prev_key),
+        comparison_label: Some(label),
+        previous_entries,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_comparison_digest(
+    topic_name: &str,
+    period_type: ReportPeriodType,
+    comparison_label: &str,
+    current_period_key: &str,
+    current_entries: &[EntryWithContext],
+    previous_period_key: &str,
+    previous_entries: &[EntryWithContext],
+    baselines: &[DailyWeatherBaseline],
+    cross_topic_links: &[CrossTopicLink],
+    include_notes: bool,
+    quantified: bool,
+) -> (PeriodComparisonSummary, String) {
+    let cur_json = build_analysis_digest_json(
+        topic_name,
+        period_type,
+        current_period_key,
+        current_entries,
+        baselines,
+        cross_topic_links,
+        include_notes,
+        quantified,
+    );
+    let prev_json = build_analysis_digest_json(
+        topic_name,
+        period_type,
+        previous_period_key,
+        previous_entries,
+        baselines,
+        &[],
+        include_notes,
+        quantified,
+    );
+    let cur_corr = analyze_local_correlations(current_entries, baselines);
+    let prev_corr = analyze_local_correlations(previous_entries, baselines);
+
+    let diff = current_entries.len() as i32 - previous_entries.len() as i32;
+    let pct = if previous_entries.is_empty() {
+        None
+    } else {
+        Some(((diff as f64 / previous_entries.len() as f64) * 100.0).round() as i32)
+    };
+    let cur_avg = if quantified {
+        let vals: Vec<f64> = current_entries.iter().map(|e| e.entry.severity as f64).collect();
+        average(&vals)
+    } else {
+        None
+    };
+    let prev_avg = if quantified {
+        let vals: Vec<f64> = previous_entries.iter().map(|e| e.entry.severity as f64).collect();
+        average(&vals)
+    } else {
+        None
+    };
+    let sev_diff = match (cur_avg, prev_avg) {
+        (Some(c), Some(p)) => Some(round1(c - p)),
+        _ => None,
+    };
+
+    let prev_map: HashMap<String, f64> = prev_corr
+        .factors
+        .iter()
+        .filter(|f| f.eligible_count > 0)
+        .map(|f| (f.label.clone(), f.share))
+        .collect();
+    let mut factor_changes: Vec<FactorChangeStat> = cur_corr
+        .factors
+        .iter()
+        .filter_map(|f| {
+            if f.eligible_count == 0 {
+                return None;
+            }
+            let p_share = *prev_map.get(&f.label)?;
+            Some(FactorChangeStat {
+                label: f.label.clone(),
+                current_share: f.share,
+                previous_share: p_share,
+                diff_pct_points: ((f.share - p_share) * 100.0).round() as i32,
+            })
+        })
+        .collect();
+    factor_changes.sort_by(|a, b| b.diff_pct_points.abs().cmp(&a.diff_pct_points.abs()));
+    factor_changes.truncate(5);
+
+    let summary = PeriodComparisonSummary {
+        comparison_label: comparison_label.to_string(),
+        current_period_key: current_period_key.to_string(),
+        previous_period_key: previous_period_key.to_string(),
+        current_count: current_entries.len(),
+        previous_count: previous_entries.len(),
+        entries_diff: diff,
+        entries_pct: pct,
+        current_avg_severity: cur_avg,
+        previous_avg_severity: prev_avg,
+        avg_severity_diff: sev_diff,
+        factor_changes: factor_changes.clone(),
+    };
+
+    let cur_val: serde_json::Value = serde_json::from_str(&cur_json).unwrap_or_else(|_| json!({}));
+    let prev_val: serde_json::Value = serde_json::from_str(&prev_json).unwrap_or_else(|_| json!({}));
+    let out = json!({
+        "mode": "period_comparison",
+        "topic": topic_name,
+        "periodType": period_type.as_str(),
+        "comparisonLabel": comparison_label,
+        "current": cur_val,
+        "previous": prev_val,
+        "delta": {
+            "entriesDiff": diff,
+            "entriesPct": pct,
+            "avgSeverityDiff": sev_diff,
+        },
+        "factorChanges": factor_changes.iter().map(|fc| json!({
+            "factor": fc.label,
+            "currentShare": fc.current_share,
+            "previousShare": fc.previous_share,
+            "diffPctPoints": fc.diff_pct_points,
+        })).collect::<Vec<_>>(),
+    });
+    let out_json = serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".to_string());
+    (summary, out_json)
+}
+
 pub fn export_entries_to_csv(entries: &[EntryWithContext]) -> String {
     let mut lines = vec![
         "\u{FEFF}日期,时间,事件,程度,补记,标签,备注,地点,天气,气温C,湿度%,24h温差C,PM2.5,PM10,扬沙,臭氧,24h气压变化hPa,露点C,紫外线,过敏指数,睡眠(h),步数,静息心率".to_string(),
