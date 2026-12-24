@@ -150,6 +150,11 @@ pub struct JiDesktopApp {
     pub theme: JiTheme,
     pub active_tab: MainTab,
     pub settings_page: SettingsSubPage,
+    pub needs_onboarding: bool,
+    pub onboarding_name_input: Entity<TextInput>,
+    pub onboarding_tags_input: Entity<TextInput>,
+    pub onboarding_icon: String,
+    pub onboarding_quantified: bool,
 
     // Persisted domain snapshots
     pub topics: Vec<EventTopic>,
@@ -276,9 +281,6 @@ impl JiDesktopApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let db_path = Self::default_db_path();
         let store = SqliteStore::open(&db_path).expect("failed to open local database");
-        let default_topic = store
-            .ensure_default_topic()
-            .expect("failed to seed default topic");
 
         let is_dark = store
             .get_meta("theme_mode")
@@ -293,11 +295,19 @@ impl JiDesktopApp {
         };
 
         let topics = store.list_topics(true).unwrap_or_default();
+        let onboarding_done = store
+            .get_meta("onboarding_completed")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("1");
+        let needs_onboarding = !onboarding_done && topics.is_empty();
         let active_topic_id = topics
             .iter()
             .find(|t| !t.is_archived)
+            .or_else(|| topics.first())
             .map(|t| t.id.clone())
-            .unwrap_or(default_topic.id);
+            .unwrap_or_default();
         let entries = store.list_entries_with_context(None).unwrap_or_default();
         let default_city = store.load_default_city().unwrap_or_else(|_| PresetCity::lookup(None));
         let baselines = store
@@ -343,7 +353,7 @@ impl JiDesktopApp {
         let edit_date_input = make_input(cx, "YYYY-MM-DD", "", false, false);
         let edit_note_input = make_input(cx, "修改备注内容", "", false, false);
         let reminder_time_input = make_input(cx, "HH:mm，如 09:30", "09:30", false, false);
-        let topic_name_input = make_input(cx, "例如：鼻炎鼻塞、偏头痛、噩梦", "", false, false);
+        let topic_name_input = make_input(cx, "输入事件名称", "", false, false);
         let topic_icon_input = make_input(cx, "输入图标或简称，如 🌙", "📝", false, false);
         let defaults5 = default_severity_labels(5);
         let topic_sev_inputs = [
@@ -455,6 +465,8 @@ impl JiDesktopApp {
             true,
             false,
         );
+        let onboarding_name_input = make_input(cx, "输入事件名称", "", false, false);
+        let onboarding_tags_input = make_input(cx, "输入常用标签，用空格分隔", "", false, false);
         let import_path_input = make_input(
             cx,
             "输入备份 JSON 文件的完整路径",
@@ -469,6 +481,11 @@ impl JiDesktopApp {
             theme,
             active_tab: MainTab::Record,
             settings_page: SettingsSubPage::Root,
+            needs_onboarding,
+            onboarding_name_input,
+            onboarding_tags_input,
+            onboarding_icon: "📝".to_string(),
+            onboarding_quantified: false,
             topics,
             active_topic_id,
             entries,
@@ -641,10 +658,13 @@ impl JiDesktopApp {
     pub fn reload_from_db(&mut self) {
         if let Ok(store) = SqliteStore::open(&self.db_path) {
             self.topics = store.list_topics(true).unwrap_or_default();
-            if self.topics.is_empty() {
-                let _ = store.ensure_default_topic();
-                self.topics = store.list_topics(true).unwrap_or_default();
-            }
+            let onboarding_done = store
+                .get_meta("onboarding_completed")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1");
+            self.needs_onboarding = !onboarding_done && self.topics.is_empty();
             if !self.topics.iter().any(|t| t.id == self.active_topic_id) {
                 self.active_topic_id = self
                     .topics
@@ -1474,6 +1494,63 @@ impl JiDesktopApp {
         self.reload_from_db();
         self.start_new_topic_form(cx);
         self.set_status("事件配置已保存", false, cx);
+    }
+
+    pub fn complete_onboarding(&mut self, cx: &mut Context<Self>) {
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let _ = store.set_meta("onboarding_completed", "1", None);
+        }
+        self.needs_onboarding = false;
+        cx.notify();
+    }
+
+    pub fn submit_onboarding_topic(&mut self, cx: &mut Context<Self>) {
+        let name = self.onboarding_name_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.set_status("请先填写事件名称", true, cx);
+            return;
+        }
+        let tags_raw = self.onboarding_tags_input.read(cx).value().to_string();
+        let quick_tags: Vec<String> = tags_raw
+            .split(|c: char| c == ',' || c == '，' || c == '、' || c.is_whitespace())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(8)
+            .collect();
+        let scale = if self.onboarding_quantified { 5 } else { 1 };
+        let icon = if self.onboarding_icon.trim().is_empty() {
+            "📝".to_string()
+        } else {
+            self.onboarding_icon.clone()
+        };
+        if let Ok(store) = SqliteStore::open(&self.db_path) {
+            let now = now_ms();
+            let dev = store.get_device_id().unwrap_or_else(|_| "dev-desktop".into());
+            let topic = EventTopic {
+                id: generate_uuidv7(Some(now)),
+                name,
+                icon,
+                color_token: "accent".into(),
+                severity_scale: scale,
+                quick_tags,
+                enabled_providers: vec!["open_meteo_weather".into(), "open_meteo_aqi".into()],
+                is_archived: false,
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+                device_id: dev,
+                sync_version: 1,
+            };
+            if let Err(e) = store.upsert_topic(&topic) {
+                self.set_status(format!("创建事件失败：{e}"), true, cx);
+                return;
+            }
+            let _ = store.set_meta("onboarding_completed", "1", None);
+            self.active_topic_id = topic.id;
+        }
+        self.needs_onboarding = false;
+        self.reload_from_db();
+        self.set_status("已创建第一个事件，现在可以开始记录了", false, cx);
     }
 
     pub fn toggle_archive_topic(&mut self, topic_id: String, cx: &mut Context<Self>) {

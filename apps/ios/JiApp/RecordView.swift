@@ -98,43 +98,69 @@ struct RecordView: View {
                     .foregroundStyle(JiTheme.accentText)
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(Array(state.topics.enumerated()), id: \.element.id) { idx, topic in
+                if state.topics.isEmpty {
+                    VStack(spacing: 10) {
+                        Text("还没有常用事件")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JiTheme.textPrimary)
+                        Text("创建你关心的事件，即可一键记录并追踪规律")
+                            .font(.caption)
+                            .foregroundStyle(JiTheme.textTertiary)
                         Button {
-                            quickPreset = .now
-                            quickTopic = topic
+                            manageTopicsPresented = true
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    TopicIconView(icon: topic.icon, size: 18)
-                                        .frame(width: 28, height: 28)
-                                        .background(JiTheme.bgSubtle)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    Spacer()
-                                    Text("＋")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(JiTheme.accentText)
-                                        .frame(width: 22, height: 22)
-                                        .background(JiTheme.accentSoft)
-                                        .clipShape(Circle())
-                                }
-                                Text(topic.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(JiTheme.textPrimary)
-                                Text("本月 \(state.monthCounts[topic.id] ?? 0) 次")
-                                    .font(.caption2)
-                                    .foregroundStyle(JiTheme.textTertiary)
-                            }
-                            .padding(13)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(JiTheme.bgSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(idx == 0 ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1)
-                            )
+                            Text("＋ 新建第一个事件")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(JiTheme.accent)
+                                .clipShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .jiCard()
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(Array(state.topics.enumerated()), id: \.element.id) { idx, topic in
+                            Button {
+                                quickPreset = .now
+                                quickTopic = topic
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        TopicIconView(icon: topic.icon, size: 18)
+                                            .frame(width: 28, height: 28)
+                                            .background(JiTheme.bgSubtle)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        Spacer()
+                                        Text("＋")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(JiTheme.accentText)
+                                            .frame(width: 22, height: 22)
+                                            .background(JiTheme.accentSoft)
+                                            .clipShape(Circle())
+                                    }
+                                    Text(topic.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(JiTheme.textPrimary)
+                                    Text("本月 \(state.monthCounts[topic.id] ?? 0) 次")
+                                        .font(.caption2)
+                                        .foregroundStyle(JiTheme.textTertiary)
+                                }
+                                .padding(13)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(JiTheme.bgSurface)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(idx == 0 ? JiTheme.accent : JiTheme.borderSubtle, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 

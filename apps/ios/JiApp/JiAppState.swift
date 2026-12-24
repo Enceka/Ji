@@ -122,6 +122,7 @@ private final class OneShotLocationFetcher: NSObject, CLLocationManagerDelegate 
 
 @MainActor
 public final class JiAppState: ObservableObject {
+    @Published public var needsOnboarding: Bool = false
     @Published public var topics: [EventTopic] = []
     @Published public var allTopics: [EventTopic] = []
     @Published public var topicSeverityLabels: [String: [String]] = [:]
@@ -168,8 +169,12 @@ public final class JiAppState: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         let dbPath = docs.appendingPathComponent("ji.sqlite3").path
         self.store = (try? SQLiteStore(path: dbPath)) ?? (try! SQLiteStore(path: ":memory:"))
-        try? self.store.ensureDefaultTopics()
         reload()
+    }
+
+    public func completeOnboarding() {
+        try? store.setMeta("onboarding_completed", value: "1")
+        needsOnboarding = false
     }
 
     public func reload() {
@@ -197,6 +202,7 @@ public final class JiAppState: ObservableObject {
             }
         }
 
+        let savedOnboarding = (try? store.getMeta("onboarding_completed")) ?? "0"
         let cityKey = (try? store.getMeta("default_city_key")) ?? PresetCity.defaultKey
         let cityJson = try? store.getMeta("default_city_json")
         let resolvedCity = PresetCity.parseStored(json: cityJson, fallbackKey: cityKey)
@@ -253,6 +259,7 @@ public final class JiAppState: ObservableObject {
 
         self.allTopics = everyTopic
         self.topics = activeTopics
+        self.needsOnboarding = savedOnboarding != "1" && everyTopic.isEmpty
         self.topicSeverityLabels = sevLabelsMap
         self.monthCounts = counts
         self.allEntries = entries

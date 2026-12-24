@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { OnboardingView } from '@/components/OnboardingView';
 import { InsightsPage } from '@/pages/InsightsPage';
 import { RecordPage } from '@/pages/RecordPage';
 import { ReviewPage } from '@/pages/ReviewPage';
@@ -15,8 +16,12 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: string }> = [
 ];
 
 function Shell() {
-  const { ready, allEntries } = useWebApp();
+  const { ready, needsOnboarding, allEntries } = useWebApp();
   const [tab, setTab] = useState<TabKey>('record');
+
+  if (ready && needsOnboarding) {
+    return <OnboardingView />;
+  }
 
   return (
     <div className="shell">

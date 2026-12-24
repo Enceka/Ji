@@ -158,35 +158,54 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                controller.topics.chunked(2).forEachIndexed { rowIdx, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        row.forEachIndexed { colIdx, topic ->
-                            val isPrimary = rowIdx == 0 && colIdx == 0
-                            Surface(
-                                modifier = Modifier.weight(1f).clickable { quickBackfill = false; quickTopic = topic },
-                                shape = RoundedCornerShape(16.dp),
-                                color = palette.bgSurface,
-                                border = BorderStroke(1.dp, if (isPrimary) palette.accent else palette.borderSubtle),
-                            ) {
-                                Column(modifier = Modifier.padding(13.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Box(
-                                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(palette.bgSubtle),
-                                            contentAlignment = Alignment.Center,
-                                        ) { TopicIconView(topic.icon, 18.dp) }
-                                        Box(
-                                            modifier = Modifier.size(22.dp).clip(CircleShape).background(palette.accentSoft),
-                                            contentAlignment = Alignment.Center,
-                                        ) { Text("＋", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentText) }
+            if (controller.topics.isEmpty()) {
+                JiCard(palette) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("还没有常用事件", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        Text("创建你关心的事件，即可一键记录并追踪规律", fontSize = 12.sp, color = palette.textTertiary)
+                        Button(
+                            onClick = { showManage = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        ) {
+                            Text("＋ 新建第一个事件", fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    controller.topics.chunked(2).forEachIndexed { rowIdx, row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            row.forEachIndexed { colIdx, topic ->
+                                val isPrimary = rowIdx == 0 && colIdx == 0
+                                Surface(
+                                    modifier = Modifier.weight(1f).clickable { quickBackfill = false; quickTopic = topic },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = palette.bgSurface,
+                                    border = BorderStroke(1.dp, if (isPrimary) palette.accent else palette.borderSubtle),
+                                ) {
+                                    Column(modifier = Modifier.padding(13.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Box(
+                                                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(palette.bgSubtle),
+                                                contentAlignment = Alignment.Center,
+                                            ) { TopicIconView(topic.icon, 18.dp) }
+                                            Box(
+                                                modifier = Modifier.size(22.dp).clip(CircleShape).background(palette.accentSoft),
+                                                contentAlignment = Alignment.Center,
+                                            ) { Text("＋", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentText) }
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(topic.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                        Text("本月 ${controller.monthCounts[topic.id] ?: 0} 次", fontSize = 11.sp, color = palette.textTertiary)
                                     }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(topic.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                                    Text("本月 ${controller.monthCounts[topic.id] ?: 0} 次", fontSize = 11.sp, color = palette.textTertiary)
                                 }
                             }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

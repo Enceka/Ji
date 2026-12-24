@@ -6,10 +6,16 @@ struct JiApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootTabView()
-                .environmentObject(state)
-                .preferredColorScheme(state.themePreference.colorScheme)
-                .tint(JiTheme.accent)
+            Group {
+                if state.needsOnboarding {
+                    OnboardingView()
+                } else {
+                    RootTabView()
+                }
+            }
+            .environmentObject(state)
+            .preferredColorScheme(state.themePreference.colorScheme)
+            .tint(JiTheme.accent)
         }
     }
 }

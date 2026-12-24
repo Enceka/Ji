@@ -109,24 +109,36 @@ export function RecordPage() {
         </button>
       </div>
 
-      <div className="topic-grid">
-        {topics.map((t, idx) => (
-          <button
-            key={t.id}
-            className={`topic-card ${idx === 0 ? 'primary' : ''}`}
-            onClick={() => openQuick(t, 'now')}
-          >
-            <div className="topic-head">
-              <span className="topic-icon">
-                <TopicIcon icon={t.icon} size={18} />
-              </span>
-              <span className="topic-plus">＋</span>
-            </div>
-            <div className="topic-name">{t.name}</div>
-            <div className="topic-meta">本月 {monthCounts[t.id] ?? 0} 次</div>
+      {topics.length === 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: '24px 16px' }}>
+          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>还没有常用事件</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 14 }}>
+            创建你关心的事件，即可一键记录并追踪规律
+          </div>
+          <button className="btn-primary" onClick={() => setManageOpen(true)}>
+            ＋ 新建第一个事件
           </button>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="topic-grid">
+          {topics.map((t, idx) => (
+            <button
+              key={t.id}
+              className={`topic-card ${idx === 0 ? 'primary' : ''}`}
+              onClick={() => openQuick(t, 'now')}
+            >
+              <div className="topic-head">
+                <span className="topic-icon">
+                  <TopicIcon icon={t.icon} size={18} />
+                </span>
+                <span className="topic-plus">＋</span>
+              </div>
+              <div className="topic-name">{t.name}</div>
+              <div className="topic-meta">本月 {monthCounts[t.id] ?? 0} 次</div>
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="section-row">
         <span>最近记录</span>

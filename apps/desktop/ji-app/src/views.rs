@@ -18,6 +18,9 @@ const EMOJI_PRESETS: &[&str] = &["🌬️", "🌙", "🤕", "🍽️", "🏃", "
 impl Render for JiDesktopApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        if self.needs_onboarding {
+            return self.render_onboarding(t, cx);
+        }
         let active_tab = self.active_tab;
 
         let sidebar = self.render_sidebar(t, active_tab, cx);
@@ -96,6 +99,175 @@ impl Render for JiDesktopApp {
 }
 
 impl JiDesktopApp {
+    fn render_onboarding(&self, t: JiTheme, cx: &mut Context<Self>) -> Div {
+        let icon_choices = ["📝", "✦", "☀️", "🌙", "☕", "🌿", "🏃", "⭐"];
+        let mut icon_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
+        for em in icon_choices {
+            let em_str = em.to_string();
+            let active = self.onboarding_icon == em;
+            icon_row = icon_row.child(self.pill_btn(
+                format!("ob-icon-{em}"),
+                em,
+                active,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.onboarding_icon = em_str.clone();
+                    cx.notify();
+                }),
+            ));
+        }
+
+        let mode_row = div()
+            .flex()
+            .flex_row()
+            .gap(px(8.0))
+            .child(self.pill_btn(
+                "ob-mode-count",
+                "仅记次数",
+                !self.onboarding_quantified,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.onboarding_quantified = false;
+                    cx.notify();
+                }),
+            ))
+            .child(self.pill_btn(
+                "ob-mode-scale",
+                "1–5 级程度",
+                self.onboarding_quantified,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.onboarding_quantified = true;
+                    cx.notify();
+                }),
+            ));
+
+        let highlight = |sym: &'static str, title: &'static str, desc: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.accent)
+                        .child(sym),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_secondary)
+                        .child(format!("· {desc}")),
+                )
+        };
+
+        div()
+            .size_full()
+            .bg(t.bg_app)
+            .text_color(t.text_primary)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_quit))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(28.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(460.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w(px(48.0))
+                                    .h(px(48.0))
+                                    .rounded(px(14.0))
+                                    .bg(t.accent)
+                                    .text_color(rgb(0xFFFFFF))
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child("记"),
+                            )
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.text_primary)
+                                    .child("欢迎使用「记」"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.text_tertiary)
+                                    .child("随手记下生活里的点滴，慢慢看见规律"),
+                            ),
+                    )
+                    .child(
+                        self.card(t)
+                            .gap(px(8.0))
+                            .child(highlight("✦", "自由定义事件", "记录任何你想追踪的事"))
+                            .child(highlight("☁", "自动补充气象", "记录时附带温湿度与空气质量"))
+                            .child(highlight("◈", "按期复盘规律", "支持月度、季度、年度与对比")),
+                    )
+                    .child(
+                        self.card(t)
+                            .gap(px(10.0))
+                            .child(self.section_heading(t, "创建第一个事件"))
+                            .child(self.field_label(t, "事件名称"))
+                            .child(self.onboarding_name_input.clone())
+                            .child(self.field_label(t, "图标"))
+                            .child(icon_row)
+                            .child(self.field_label(t, "记录方式"))
+                            .child(mode_row)
+                            .child(self.field_label(t, "常用标签（选填，空格或逗号分隔）"))
+                            .child(self.onboarding_tags_input.clone())
+                            .child(
+                                div()
+                                    .pt(px(4.0))
+                                    .flex()
+                                    .flex_row()
+                                    .justify_end()
+                                    .gap(px(10.0))
+                                    .child(self.secondary_btn(
+                                        "ob-skip-btn",
+                                        "先逛逛",
+                                        t,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.complete_onboarding(cx);
+                                        }),
+                                    ))
+                                    .child(self.primary_btn(
+                                        "ob-create-btn",
+                                        "创建并开始",
+                                        t,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.submit_onboarding_topic(cx);
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+    }
+
     fn render_sidebar(
         &self,
         t: JiTheme,
@@ -518,6 +690,37 @@ impl JiDesktopApp {
             );
 
             page = page.child(card);
+        } else {
+            page = page.child(
+                self.card(t)
+                    .gap(px(10.0))
+                    .items_center()
+                    .py(px(28.0))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child("还没有常用事件"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_tertiary)
+                            .child("创建你关心的事件，即可一键记录并追踪规律"),
+                    )
+                    .child(self.primary_btn(
+                        "empty-create-first-topic",
+                        "＋ 新建第一个事件",
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.active_tab = MainTab::Settings;
+                            this.settings_page = SettingsSubPage::Topics;
+                            this.start_new_topic_form(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
         }
 
         // Recent entries timeline

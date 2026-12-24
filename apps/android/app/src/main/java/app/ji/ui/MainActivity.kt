@@ -17,44 +17,48 @@ class MainActivity : ComponentActivity() {
         val controller = JiAppController(applicationContext)
         setContent {
             JiTheme(controller.themePref) { palette ->
-                var tab by remember { mutableStateOf(0) }
-                BackHandler(enabled = tab != 0) {
-                    tab = 0
-                }
-                val tabs = listOf(
-                    "记录" to "✦",
-                    "回顾" to "◫",
-                    "规律" to "◈",
-                    "设置" to "⚙",
-                )
-                Scaffold(
-                    containerColor = palette.bgApp,
-                    bottomBar = {
-                        NavigationBar(containerColor = palette.bgSurface) {
-                            tabs.forEachIndexed { idx, (label, icon) ->
-                                NavigationBarItem(
-                                    selected = tab == idx,
-                                    onClick = { tab = idx },
-                                    icon = { Text(icon, fontSize = 18.sp) },
-                                    label = { Text(label, fontSize = 11.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = palette.accent,
-                                        selectedTextColor = palette.accent,
-                                        indicatorColor = palette.accentSoft,
-                                        unselectedIconColor = palette.textTertiary,
-                                        unselectedTextColor = palette.textTertiary,
-                                    ),
-                                )
+                if (controller.needsOnboarding) {
+                    OnboardingScreen(controller, palette)
+                } else {
+                    var tab by remember { mutableStateOf(0) }
+                    BackHandler(enabled = tab != 0) {
+                        tab = 0
+                    }
+                    val tabs = listOf(
+                        "记录" to "✦",
+                        "回顾" to "◫",
+                        "规律" to "◈",
+                        "设置" to "⚙",
+                    )
+                    Scaffold(
+                        containerColor = palette.bgApp,
+                        bottomBar = {
+                            NavigationBar(containerColor = palette.bgSurface) {
+                                tabs.forEachIndexed { idx, (label, icon) ->
+                                    NavigationBarItem(
+                                        selected = tab == idx,
+                                        onClick = { tab = idx },
+                                        icon = { Text(icon, fontSize = 18.sp) },
+                                        label = { Text(label, fontSize = 11.sp) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = palette.accent,
+                                            selectedTextColor = palette.accent,
+                                            indicatorColor = palette.accentSoft,
+                                            unselectedIconColor = palette.textTertiary,
+                                            unselectedTextColor = palette.textTertiary,
+                                        ),
+                                    )
+                                }
                             }
-                        }
-                    },
-                ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        when (tab) {
-                            0 -> RecordScreen(controller, palette)
-                            1 -> ReviewScreen(controller, palette)
-                            2 -> InsightsScreen(controller, palette)
-                            else -> SettingsScreen(controller, palette)
+                        },
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            when (tab) {
+                                0 -> RecordScreen(controller, palette)
+                                1 -> ReviewScreen(controller, palette)
+                                2 -> InsightsScreen(controller, palette)
+                                else -> SettingsScreen(controller, palette)
+                            }
                         }
                     }
                 }

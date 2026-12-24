@@ -126,6 +126,8 @@ function applyDocumentTheme(pref: ThemePreference) {
 
 interface WebAppContextValue {
   ready: boolean;
+  needsOnboarding: boolean;
+  completeOnboarding: () => Promise<void>;
   topics: EventTopic[];
   allTopics: EventTopic[];
   topicSeverityLabels: Record<string, string[]>;
@@ -212,6 +214,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
   const qweatherRef = useRef<QWeatherConfig>(DEFAULT_QWEATHER_CONFIG);
 
   const [ready, setReady] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [topics, setTopics] = useState<EventTopic[]>([]);
   const [allTopics, setAllTopics] = useState<EventTopic[]>([]);
   const [topicSeverityLabels, setTopicSeverityLabels] = useState<Record<string, string[]>>({});
@@ -287,6 +290,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const [
+      savedOnboarding,
       savedCity,
       savedCityJson,
       savedGeoProvider,
@@ -308,6 +312,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       savedDavPhrase,
       savedLastSyncAt,
     ] = await Promise.all([
+      store.getMeta('onboarding_completed'),
       store.getMeta('default_city_key'),
       store.getMeta('default_city_json'),
       store.getMeta('geocoding_provider'),
@@ -346,6 +351,7 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
 
     setAllTopics(everyTopic);
     setTopics(activeTopics);
+    setNeedsOnboarding(savedOnboarding !== '1' && everyTopic.length === 0);
     setTopicSeverityLabels(sevLabelMap);
     setMonthCounts(counts);
     setAllEntries(entries);
@@ -414,7 +420,6 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       const s = await getSharedStore();
       const recSvc = new RecordingService(s);
-      await recSvc.ensureDefaultTopics();
 
       const locResolver = createPlatformLocationResolver(
         createStoredCityReader((k) => s.getMeta(k))
@@ -469,6 +474,14 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
       }
     };
   }, [loadSnapshot]);
+
+  const completeOnboarding = useCallback(async () => {
+    const store = storeRef.current;
+    if (store) {
+      await store.setMeta('onboarding_completed', '1');
+    }
+    setNeedsOnboarding(false);
+  }, []);
 
   const recordEvent = useCallback(
     async (input: RecordEventInput & { overrideCityKey?: string | null; overrideCity?: PresetCity | null }) => {
@@ -845,6 +858,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
     <WebAppContext.Provider
       value={{
         ready,
+        needsOnboarding,
+        completeOnboarding,
         topics,
         allTopics,
         topicSeverityLabels,

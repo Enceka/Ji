@@ -31,6 +31,7 @@ class JiAppController(context: Context) {
     private val prefs = appContext.getSharedPreferences("ji_secrets", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    var needsOnboarding by mutableStateOf(false)
     var topics by mutableStateOf<List<EventTopic>>(emptyList())
     var allTopics by mutableStateOf<List<EventTopic>>(emptyList())
     var topicSeverityLabels by mutableStateOf<Map<String, List<String>>>(emptyMap())
@@ -62,8 +63,12 @@ class JiAppController(context: Context) {
     private var peerScanner: PeerDiscoveryScanner? = null
 
     init {
-        store.ensureDefaultTopics()
         reload()
+    }
+
+    fun completeOnboarding() {
+        store.setMeta("onboarding_completed", "1")
+        needsOnboarding = false
     }
 
     fun reload() {
@@ -117,8 +122,10 @@ class JiAppController(context: Context) {
             if (primaryRule.enabled && !dismissed && !logged) prompt = YesterdayPrompt(primary, yKey)
         }
 
+        val savedOnboarding = store.getMeta("onboarding_completed") ?: "0"
         allTopics = every
         topics = active
+        needsOnboarding = savedOnboarding != "1" && every.isEmpty()
         topicSeverityLabels = sevMap
         monthCounts = counts
         allEntries = entries
