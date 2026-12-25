@@ -147,7 +147,10 @@ impl JiDesktopApp {
 
         div()
             .size_full()
-            .bg(t.bg_app)
+            .when(t.window_appearance() == WindowBackgroundAppearance::Opaque, |root| {
+                root.bg(t.bg_app)
+            })
+            .when_some(t.page_gradient, |root, gradient| root.bg(gradient))
             .text_color(t.text_primary)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_quit))
@@ -267,8 +270,24 @@ impl JiDesktopApp {
                     .cursor_pointer()
                     .bg(if active { t.accent_soft } else { t.bg_surface })
                     .when(t.style_id == "glass", |item| {
-                        item.rounded_full()
-                            .bg(if active { t.accent_soft.opacity(0.86) } else { rgba(0) })
+                        let pill = item.rounded_full();
+                        if active {
+                            let top = if t.is_dark {
+                                t.accent_soft.blend(rgba(0xFFFFFF26)).opacity(0.84)
+                            } else {
+                                rgba(0xFFFFFFD9)
+                            };
+                            pill.bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(t.accent_soft.opacity(0.72), 1.0),
+                            ))
+                            .border_1()
+                            .border_color(t.glass_rim)
+                            .shadow_sm()
+                        } else {
+                            pill.bg(rgba(0))
+                        }
                     })
                     .hover(move |s| {
                         if active {
@@ -306,9 +325,11 @@ impl JiDesktopApp {
             .w(px(206.0))
             .h_full()
             .bg(t.bg_surface)
-            .when(t.style_id == "glass", |bar| bar.bg(t.bg_surface.opacity(0.84)))
             .border_r_1()
             .border_color(t.border_subtle)
+            .when_some(t.glass_sidebar_bg, |bar, bg| {
+                bar.bg(bg).border_color(t.glass_rim)
+            })
             .px(px(16.0))
             .py(px(24.0))
             .flex()
@@ -493,21 +514,30 @@ impl JiDesktopApp {
             };
             let mut icon = self.render_topic_icon(&topic.icon, size);
             if layout == "deck" {
-                let shine = if t.is_dark { rgba(0xffffff52) } else { rgba(0xffffffed) };
+                let top_shine = if t.is_dark {
+                    rgba(0xFFFFFF66)
+                } else {
+                    rgba(0xFFFFFFF5)
+                };
+                let body_tint = if selected {
+                    t.accent_soft.opacity(if t.is_dark { 0.68 } else { 0.72 })
+                } else {
+                    t.bg_surface.opacity(if t.is_dark { 0.34 } else { 0.38 })
+                };
                 icon = div()
-                    .size(px(56.0))
+                    .size(px(58.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(linear_gradient(
-                        150.0,
-                        linear_color_stop(shine, 0.0),
-                        linear_color_stop(t.bg_surface.opacity(0.25), 1.0),
+                        145.0,
+                        linear_color_stop(top_shine, 0.0),
+                        linear_color_stop(body_tint, 1.0),
                     ))
                     .border_2()
-                    .border_color(if selected { t.accent } else { shine })
-                    .shadow_sm()
+                    .border_color(if selected { t.accent } else { t.glass_rim })
+                    .shadow_md()
                     .child(icon)
                     .into_any_element();
             }
@@ -3393,8 +3423,10 @@ impl JiDesktopApp {
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .when_some(t.glass_card_bg, |el, bg| {
+                el.bg(bg).border_color(t.glass_rim).shadow_md()
+            })
             .when(t.style_id == "material1", |el| el.shadow_md())
-            .when(t.style_id == "glass", |el| el.shadow_sm())
             .flex()
             .flex_col()
     }
@@ -3413,8 +3445,10 @@ impl JiDesktopApp {
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .when_some(t.glass_card_bg, |el, bg| {
+                el.bg(bg).border_color(t.glass_rim).shadow_md()
+            })
             .when(t.style_id == "material1", |el| el.shadow_md())
-            .when(t.style_id == "glass", |el| el.shadow_sm())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -3442,20 +3476,36 @@ impl JiDesktopApp {
         t: JiTheme,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement {
+        let is_glass = t.style_id == "glass";
         div()
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
             .py(px(6.0))
             .rounded(px(t.control_radius))
             .cursor_pointer()
-            .bg(if active { t.accent_soft } else { t.bg_surface })
+            .bg(if active {
+                if is_glass {
+                    t.accent_soft.opacity(0.80)
+                } else {
+                    t.accent_soft
+                }
+            } else {
+                t.bg_surface
+            })
             .border_1()
-            .border_color(if active { t.accent } else { t.border_subtle })
+            .border_color(if active {
+                t.accent
+            } else if is_glass {
+                t.glass_rim
+            } else {
+                t.border_subtle
+            })
+            .when(is_glass && active, |el| el.shadow_sm())
             .hover(move |s| {
                 if active {
                     s.bg(t.accent_soft)
                 } else {
-                    s.bg(t.bg_subtle).border_color(t.border_strong)
+                    s.bg(t.bg_subtle).border_color(if is_glass { t.glass_rim } else { t.border_strong })
                 }
             })
             .text_xs()
@@ -3493,6 +3543,7 @@ impl JiDesktopApp {
         t: JiTheme,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement {
+        let is_glass = t.style_id == "glass";
         div()
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
@@ -3501,8 +3552,11 @@ impl JiDesktopApp {
             .cursor_pointer()
             .bg(t.bg_surface)
             .border_1()
-            .border_color(t.border_subtle)
-            .hover(move |s| s.bg(t.bg_subtle).border_color(t.border_strong))
+            .border_color(if is_glass { t.glass_rim } else { t.border_subtle })
+            .hover(move |s| {
+                s.bg(t.bg_subtle)
+                    .border_color(if is_glass { t.glass_rim } else { t.border_strong })
+            })
             .text_xs()
             .text_color(t.text_primary)
             .child(label.into())

@@ -179,10 +179,8 @@ struct InsightsView: View {
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(active ? palette.accentSoft : palette.bgSurface)
                                 .foregroundStyle(active ? palette.accentText : palette.textSecondary)
-                                .clipShape(palette.controlShape)
-                                .overlay(palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1))
+                                .jiPillSurface(active: active)
                             }
                         }
                     }
@@ -207,10 +205,8 @@ struct InsightsView: View {
                         .font(.caption.weight(active ? .semibold : .regular))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
-                        .background(active ? palette.accentSoft : palette.bgSurface)
                         .foregroundStyle(active ? palette.accentText : palette.textSecondary)
-                        .clipShape(palette.controlShape)
-                        .overlay(palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1))
+                        .jiPillSurface(active: active)
                     }
                     Spacer()
                 }
@@ -532,6 +528,6 @@ struct InsightsView: View {
             }
             .padding(16)
         }
-        .background(palette.pageBackground)
+        .jiPageBackground()
     }
 }

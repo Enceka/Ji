@@ -38,6 +38,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .jiFormSection()
 
                 Section {
                     NavigationLink {
@@ -100,9 +101,10 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .jiFormSection()
             }
             .scrollContentBackground(.hidden)
-            .background(palette.pageBackground)
+            .jiPageBackground()
             .navigationTitle("设置")
         }
     }
@@ -176,7 +178,8 @@ private struct RecordReminderSettingsView: View {
 
     var body: some View {
         Form {
-            if let notice {
+            Group {
+                if let notice {
                 Section {
                     Text(notice)
                         .font(.caption)
@@ -214,6 +217,10 @@ private struct RecordReminderSettingsView: View {
                 }
             }
         }
+            .jiFormSection()
+        }
+        .scrollContentBackground(.hidden)
+        .jiPageBackground()
         .navigationTitle("记录与提醒")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { syncFromState() }
@@ -238,7 +245,8 @@ private struct WeatherLocationSettingsView: View {
 
     var body: some View {
         Form {
-            if let notice {
+            Group {
+                if let notice {
                 Section {
                     Text(notice)
                         .font(.caption)
@@ -346,6 +354,10 @@ private struct WeatherLocationSettingsView: View {
                 }
             }
         }
+            .jiFormSection()
+        }
+        .scrollContentBackground(.hidden)
+        .jiPageBackground()
         .navigationTitle("天气与定位")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -375,7 +387,8 @@ private struct HealthSettingsView: View {
 
     var body: some View {
         Form {
-            if let notice {
+            Group {
+                if let notice {
                 Section {
                     Text(notice)
                         .font(.caption)
@@ -448,6 +461,10 @@ private struct HealthSettingsView: View {
                     .foregroundStyle(palette.textTertiary)
             }
         }
+            .jiFormSection()
+        }
+        .scrollContentBackground(.hidden)
+        .jiPageBackground()
         .navigationTitle("健康数据")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -470,7 +487,8 @@ private struct AiSettingsView: View {
 
     var body: some View {
         Form {
-            if let notice {
+            Group {
+                if let notice {
                 Section {
                     Text(notice)
                         .font(.caption)
@@ -595,6 +613,10 @@ private struct AiSettingsView: View {
                 .fontWeight(.semibold)
             }
         }
+            .jiFormSection()
+        }
+        .scrollContentBackground(.hidden)
+        .jiPageBackground()
         .navigationTitle("AI 分析")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -640,7 +662,8 @@ private struct SyncSettingsView: View {
 
     var body: some View {
         Form {
-            if let notice {
+            Group {
+                if let notice {
                 Section {
                     Text(notice)
                         .font(.caption)
@@ -832,6 +855,10 @@ private struct SyncSettingsView: View {
                 }
             }
         }
+            .jiFormSection()
+        }
+        .scrollContentBackground(.hidden)
+        .jiPageBackground()
         .navigationTitle("数据与同步")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

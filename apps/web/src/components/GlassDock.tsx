@@ -16,13 +16,14 @@ function displacementMap(width: number, height: number) {
   if (!ctx) return;
   const map = ctx.createImageData(width, height);
   const radius = height / 2;
+  const bevel = Math.min(18, radius * 0.68);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const dx = x + 0.5 - Math.max(radius, Math.min(width - radius, x + 0.5));
       const dy = y + 0.5 - radius;
       const distance = Math.hypot(dx, dy);
-      const t = Math.max(0, Math.min(1, 1 - (radius - distance) / 13));
-      const slope = t ** 3 / Math.hypot((1 - t ** 4) ** 0.75, t ** 3);
+      const t = Math.max(0, Math.min(1, 1 - (radius - distance) / bevel));
+      const slope = t ** 2.6 / Math.hypot((1 - t ** 3.6) ** 0.72, t ** 2.6);
       const gain = 127 * slope / Math.max(distance, 0.001);
       const i = 4 * (y * width + x);
       map.data[i] = 128 - dx * gain;
@@ -93,7 +94,11 @@ export function GlassDock({ labels, current, select }: DockProps) {
         <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
           <filter id="dock-lens" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
             <feImage href={map} width="100%" height="100%" preserveAspectRatio="none" result="map" />
-            <feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" scale="18" />
+            <feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" scale="26" result="dispR" />
+            <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rChan" />
+            <feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" scale="20" result="dispGB" />
+            <feColorMatrix in="dispGB" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" result="gbChan" />
+            <feBlend in="rChan" in2="gbChan" mode="screen" />
           </filter>
         </svg>
       )}
@@ -101,6 +106,7 @@ export function GlassDock({ labels, current, select }: DockProps) {
         className="bottom-nav glass-dock"
         ref={dock}
         data-dragging={drag !== undefined}
+        data-lens={map ? 'true' : undefined}
         style={{ '--position': position, '--lens': map ? 'url(#dock-lens)' : 'blur(0)' } as React.CSSProperties}
         onPointerDown={(event) => {
           if (event.isPrimary && event.button === 0) {

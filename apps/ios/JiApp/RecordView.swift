@@ -180,7 +180,7 @@ struct RecordView: View {
             }
             .padding(16)
         }
-        .background(palette.pageBackground)
+        .jiPageBackground()
         .sheet(item: $quickTopic) { topic in
             QuickRecordSheet(topic: topic, initialPreset: quickPreset)
                 .environmentObject(state)

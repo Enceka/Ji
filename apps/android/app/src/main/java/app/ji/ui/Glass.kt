@@ -34,16 +34,16 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,16 +77,94 @@ internal fun GlassBackground(palette: JiPalette) {
             }
             // Supply an opaque base for the shader even between glows.
             drawRect(palette.bgApp)
-            glow(sky, 0.82f, 0.18f, 0.72f)
-            glow(lagoon, 0.02f, 0.37f, 0.65f)
-            glow(twilight, 0.94f, 0.82f, 0.78f)
+            glow(sky, 0.84f, 0.14f, 0.84f)
+            glow(lagoon, 0.05f, 0.38f, 0.78f)
+            glow(twilight, 0.92f, 0.84f, 0.88f)
+            glow(sky.copy(alpha = 0.52f), 0.44f, 0.70f, 0.66f)
         }
         val viewport = IntSize(size.width.toInt(), size.height.toInt())
         onDrawBehind { drawImage(image, dstSize = viewport) }
     })
 }
 
-// Small controls use a cached curved rim and a local reflection at the point of contact.
+internal fun Modifier.glassSurface(
+    palette: JiPalette,
+    radius: Dp = palette.style.cardRadius,
+    active: Boolean = false,
+): Modifier = drawWithCache {
+    val r = radius.toPx().coerceAtMost(size.minDimension / 2f)
+    val corner = CornerRadius(r)
+    val rect = RoundRect(Rect(Offset.Zero, size), corner)
+    val mask = Path().apply { addRoundRect(rect) }
+    val step = 1.4.dp.toPx()
+    val shadowOffset = Offset(0f, 3.dp.toPx())
+    val shadowAlpha = if (palette.isDark) 0.045f else 0.014f
+
+    val topFill = when {
+        active && palette.isDark -> palette.accentSoft.copy(alpha = 0.78f)
+        active -> Color.White.copy(alpha = 0.76f)
+        palette.isDark -> palette.bgSurface.copy(alpha = 0.72f)
+        else -> Color.White.copy(alpha = 0.72f)
+    }
+    val bottomFill = when {
+        active -> palette.accentSoft.copy(alpha = if (palette.isDark) 0.52f else 0.64f)
+        palette.isDark -> palette.bgSurface.copy(alpha = 0.46f)
+        else -> palette.bgSurface.copy(alpha = 0.44f)
+    }
+    val fill = Brush.linearGradient(
+        colors = listOf(topFill, bottomFill),
+        start = Offset.Zero,
+        end = Offset(size.width, size.height),
+    )
+    val rim = Brush.linearGradient(
+        colors = if (active) {
+            listOf(
+                Color.White.copy(alpha = if (palette.isDark) 0.58f else 0.96f),
+                palette.accent.copy(alpha = 0.55f),
+                palette.accent.copy(alpha = 0.72f),
+            )
+        } else if (palette.isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.36f),
+                Color.White.copy(alpha = 0.08f),
+                Color(0xFF8CC4FF).copy(alpha = 0.20f),
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color.White.copy(alpha = 0.28f),
+                Color.White.copy(alpha = 0.62f),
+            )
+        },
+        start = Offset.Zero,
+        end = Offset(size.width, size.height),
+    )
+    val strokeWidth = 1.dp.toPx()
+
+    onDrawBehind {
+        clipPath(mask, ClipOp.Difference) {
+            for (i in 1..4) {
+                val spread = step * i
+                drawRoundRect(
+                    Color(0xFF0E2A47).copy(alpha = shadowAlpha),
+                    shadowOffset - Offset(spread, spread),
+                    Size(size.width + 2 * spread, size.height + 2 * spread),
+                    CornerRadius(r + spread),
+                )
+            }
+        }
+        drawRoundRect(fill, cornerRadius = corner)
+        drawRoundRect(
+            rim,
+            topLeft = Offset(strokeWidth * 0.5f, strokeWidth * 0.5f),
+            size = Size((size.width - strokeWidth).coerceAtLeast(0f), (size.height - strokeWidth).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius((r - strokeWidth * 0.5f).coerceAtLeast(0f)),
+            style = Stroke(width = strokeWidth),
+        )
+    }
+}
+
+// Small controls use a cached curved rim, ambient droplet shadow, and local reflection at contact.
 @Composable
 internal fun GlassButton(
     palette: JiPalette,
@@ -112,46 +191,81 @@ internal fun GlassButton(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val tint = palette.bgSurface
-        val edge = Brush.linearGradient(listOf(
-            Color.White.copy(alpha = 0.98f), Color.White.copy(alpha = 0.08f),
-            Color.Black.copy(alpha = 0.08f), Color.White.copy(alpha = 0.65f),
-        ))
+        val edge = Brush.linearGradient(
+            if (palette.isDark) {
+                listOf(
+                    Color.White.copy(alpha = 0.62f),
+                    Color.White.copy(alpha = 0.10f),
+                    Color.Black.copy(alpha = 0.22f),
+                    Color(0xFF90C8FF).copy(alpha = 0.36f),
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.98f),
+                    Color.White.copy(alpha = 0.22f),
+                    Color(0xFF0E2A47).copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.76f),
+                )
+            }
+        )
         Box(
-            Modifier.size(56.dp).graphicsLayer {
+            Modifier.size(58.dp).graphicsLayer {
                 scaleX = 1f + pressure * 0.06f
                 scaleY = 1f - pressure * 0.04f
-            }.clip(CircleShape).drawWithCache {
+            }.drawWithCache {
+                val radius = size.minDimension / 2f
+                val mask = Path().apply { addOval(Rect(Offset.Zero, size)) }
+                val step = 1.4.dp.toPx()
+                val dropOffset = Offset(0f, 3.5.dp.toPx())
+                val shadowTone = Color(0xFF0E2A47).copy(alpha = if (palette.isDark) 0.065f else 0.022f)
+
                 val bowl = Brush.radialGradient(
-                    0f to tint.copy(alpha = 0.10f),
-                    0.76f to tint.copy(alpha = 0.16f),
-                    0.90f to Color.Black.copy(alpha = 0.045f),
-                    1f to Color.White.copy(alpha = 0.26f),
-                    radius = size.minDimension / 2,
+                    0f to tint.copy(alpha = if (palette.isDark) 0.18f else 0.24f),
+                    0.68f to tint.copy(alpha = if (palette.isDark) 0.38f else 0.48f),
+                    0.88f to Color(0xFF0E2A47).copy(alpha = if (palette.isDark) 0.16f else 0.045f),
+                    1f to Color.White.copy(alpha = if (palette.isDark) 0.34f else 0.74f),
+                    radius = radius,
                 )
                 val shine = Brush.radialGradient(
-                    listOf(Color.White.copy(alpha = if (palette.isDark) 0.32f else 0.7f), Color.Transparent),
-                    center = Offset(size.width * 0.30f, 0f), radius = size.width * 0.6f,
+                    listOf(Color.White.copy(alpha = if (palette.isDark) 0.44f else 0.88f), Color.Transparent),
+                    center = Offset(size.width * 0.30f, size.height * 0.14f),
+                    radius = size.width * 0.56f,
                 )
-                val reflection = Brush.radialGradient(
-                    0.65f to Color.Transparent,
-                    0.88f to Color.White.copy(alpha = if (palette.isDark) 0.11f else 0.46f),
-                    1f to Color.Transparent,
-                    center = Offset(size.width * 0.39f, size.height * 0.31f),
-                    radius = size.width * 0.71f,
+                val caustic = Brush.radialGradient(
+                    listOf(
+                        if (palette.isDark) palette.accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.52f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.70f, size.height * 0.82f),
+                    radius = size.width * 0.50f,
                 )
                 onDrawBehind {
-                    drawRect(bowl)
-                    drawRect(shine)
-                    drawRect(reflection)
-                    touch?.let { point ->
-                        val localX = if (point.isSpecified) point.x - (controlWidth - size.width) / 2 else size.width / 2
-                        val localY = if (point.isSpecified) point.y else size.height / 2
-                        val center = Offset(localX.coerceIn(0f, size.width), localY.coerceIn(0f, size.height))
-                        drawRect(Brush.radialGradient(listOf(Color.White, Color.Transparent), center, size.width),
-                            alpha = pressure * 0.4f)
+                    clipPath(mask, ClipOp.Difference) {
+                        for (i in 1..5) {
+                            val spread = step * i
+                            drawOval(
+                                shadowTone,
+                                topLeft = dropOffset - Offset(spread, spread),
+                                size = Size(size.width + 2 * spread, size.height + 2 * spread),
+                            )
+                        }
+                    }
+                    clipPath(mask) {
+                        drawRect(bowl)
+                        drawRect(shine)
+                        drawRect(caustic)
+                        touch?.let { point ->
+                            val localX = if (point.isSpecified) point.x - (controlWidth - size.width) / 2 else size.width / 2
+                            val localY = if (point.isSpecified) point.y else size.height / 2
+                            val center = Offset(localX.coerceIn(0f, size.width), localY.coerceIn(0f, size.height))
+                            drawRect(
+                                Brush.radialGradient(listOf(Color.White, Color.Transparent), center, size.width * 0.9f),
+                                alpha = pressure * 0.46f,
+                            )
+                        }
                     }
                 }
-            }.border(1.dp, edge, CircleShape),
+            }.clip(CircleShape).border(1.1.dp, edge, CircleShape),
             contentAlignment = Alignment.Center,
             content = content,
         )
@@ -188,17 +302,18 @@ internal fun Modifier.captureGlass(source: GraphicsLayer?): Modifier {
 }
 
 // Clip the shadow out of the transparent surface, including on older Android renderers.
-private fun Modifier.dockShadow() = drawWithCache {
+private fun Modifier.dockShadow(isDark: Boolean) = drawWithCache {
     val capsule = RoundRect(Rect(Offset.Zero, size), CornerRadius(size.height / 2))
     val mask = Path().apply { addRoundRect(capsule) }
-    val step = 1.5.dp.toPx()
-    val offset = Offset(0f, 4.dp.toPx())
+    val step = 1.6.dp.toPx()
+    val offset = Offset(0f, 5.dp.toPx())
+    val tone = Color(0xFF0C243E).copy(alpha = if (isDark) 0.055f else 0.020f)
     onDrawBehind {
         clipPath(mask, ClipOp.Difference) {
-            for (i in 1..6) {
+            for (i in 1..7) {
                 val spread = step * i
                 drawRoundRect(
-                    Color.Black.copy(alpha = 0.011f), offset - Offset(spread, spread),
+                    tone, offset - Offset(spread, spread),
                     Size(size.width + 2 * spread, size.height + 2 * spread),
                     CornerRadius(size.height / 2 + spread),
                 )
@@ -223,23 +338,75 @@ internal fun GlassDock(
     val pressure by animateFloatAsState(if (drag == null) 0f else 1f, spring(0.7f, 680f), label = "drag")
     val lens = if (backdrop != null && Build.VERSION.SDK_INT >= 31) {
         Modifier.dockLens(backdrop, palette, { position.coerceIn(0f, last) }, { pressure })
-    } else Modifier.background(palette.bgSurface.copy(alpha = 0.96f))
+    } else Modifier.background(palette.bgSurface.copy(alpha = 0.94f))
+    val outerRim = Brush.linearGradient(
+        if (palette.isDark) {
+            listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.10f), Color(0xFF8CC4FF).copy(alpha = 0.28f))
+        } else {
+            listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.68f))
+        }
+    )
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-            .dockShadow().clip(CircleShape)
+            .dockShadow(palette.isDark).clip(CircleShape)
             .then(lens)
-            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.76f),
-                Color.Transparent, Color.White.copy(alpha = 0.42f))), CircleShape)
+            .border(1.1.dp, outerRim, CircleShape)
             .padding(5.dp)
             .drawWithCache {
                 val width = size.width / tabLabels.size
                 val corner = CornerRadius(size.height / 2)
+                val stroke = 1.dp.toPx()
                 onDrawBehind {
                     val stretch = pressure * 5.dp.toPx()
                     val left = width * position.coerceIn(0f, last) - stretch
-                    val tint = if (palette.isDark) Color.White else palette.accent
-                    drawRoundRect(tint.copy(alpha = if (palette.isDark) 0.15f else 0.13f),
-                        Offset(left, 0f), Size(width + 2 * stretch, size.height), corner)
+                    val pillWidth = width + 2 * stretch
+                    val pillSize = Size(pillWidth, size.height)
+                    val pillFill = Brush.verticalGradient(
+                        colors = if (palette.isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.20f + pressure * 0.06f),
+                                palette.accentSoft.copy(alpha = 0.36f),
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.72f + pressure * 0.10f),
+                                palette.accentSoft.copy(alpha = 0.42f),
+                            )
+                        },
+                        startY = 0f,
+                        endY = size.height,
+                    )
+                    val pillRim = Brush.linearGradient(
+                        colors = if (palette.isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.52f),
+                                Color.White.copy(alpha = 0.08f),
+                                palette.accent.copy(alpha = 0.32f),
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.96f),
+                                Color.White.copy(alpha = 0.30f),
+                                palette.accent.copy(alpha = 0.28f),
+                            )
+                        },
+                        start = Offset(left, 0f),
+                        end = Offset(left + pillWidth, size.height),
+                    )
+                    drawRoundRect(
+                        Color(0xFF0C243E).copy(alpha = if (palette.isDark) 0.22f else 0.08f),
+                        Offset(left, 2.dp.toPx()),
+                        pillSize,
+                        corner,
+                    )
+                    drawRoundRect(pillFill, Offset(left, 0f), pillSize, corner)
+                    drawRoundRect(
+                        pillRim,
+                        Offset(left + stroke * 0.5f, stroke * 0.5f),
+                        Size((pillWidth - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f)),
+                        CornerRadius((size.height / 2 - stroke * 0.5f).coerceAtLeast(0f)),
+                        style = Stroke(width = stroke),
+                    )
                 }
             }
             .selectableGroup()
@@ -333,12 +500,12 @@ private fun Modifier.dockLens(
     return drawWithCache {
         // Only the blurred backdrop needs sampling. Text and symbols stay at display resolution.
         val sampling = 0.5f
-        val margin = 10.dp.toPx()
+        val margin = 15.dp.toPx()
         val buffer = IntSize(
             ((size.width + 2 * margin) * sampling).roundToInt(),
             ((size.height + 2 * margin) * sampling).roundToInt(),
         )
-        val radius = 3.dp.toPx() * sampling
+        val radius = (if (shader != null) 7.5.dp else 11.dp).toPx() * sampling
         val blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
         if (Build.VERSION.SDK_INT >= 33 && shader != null) {
             shader.setFloatUniform("extent", size.width * sampling, size.height * sampling)
@@ -347,6 +514,12 @@ private fun Modifier.dockLens(
             shader.setFloatUniform("dark", if (palette.isDark) 1f else 0f)
         }
         layer.renderEffect = blur.asComposeRenderEffect()
+        val fallbackSheen = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (palette.isDark) 0.14f else 0.52f),
+                palette.bgSurface.copy(alpha = if (palette.isDark) 0.50f else 0.36f),
+            )
+        )
         var previousPosition = Float.NaN
         var previousPressure = Float.NaN
         onDrawBehind {
@@ -369,7 +542,7 @@ private fun Modifier.dockLens(
             translate(-margin, -margin) {
                 scale(1f / sampling, pivot = Offset.Zero) { drawLayer(layer) }
             }
-            if (shader == null) drawRect(palette.bgSurface.copy(alpha = 0.5f))
+            if (shader == null) drawRect(fallbackSheen)
         }
     }
 }
@@ -384,16 +557,16 @@ private fun dockShader() = RuntimeShader(
     uniform float inset;
     uniform float dark;
 
-    // A flat middle joins a convex quartic profile, with a narrow reflection on the bevel.
+    // A flat middle joins a convex quartic profile, with dispersion and dual-rim Fresnel highlights.
     float3 lens(float2 point, float2 halfSize, float width) {
         float radius = halfSize.y;
         float2 axis = float2(clamp(point.x, radius - halfSize.x, halfSize.x - radius), 0.);
         float2 delta = point - axis;
         float d = length(delta);
         float t = clamp(1. - (radius - d) / width, 0., 1.);
-        float cube = t*t*t;
-        float profile = max(0., 1. - cube*t);
-        float bend = cube * inversesqrt(profile * sqrt(profile) + cube*cube);
+        float sq = t * t;
+        float profile = max(0., 1. - sq * sq);
+        float bend = sq * t * inversesqrt(profile * sqrt(profile) + sq * sq * sq);
         return float3(delta / max(d, 0.001) * bend, t);
     }
 
@@ -401,25 +574,41 @@ private fun dockShader() = RuntimeShader(
         float2 p = pixel - margin;
         float2 halfSize = extent * 0.5;
         float2 point = p - halfSize;
-        float3 edge = lens(point, halfSize, inset * 2.6);
+        float3 edge = lens(point, halfSize, inset * 3.1);
         float slot = (extent.x - inset * 2.) / 4.;
         float2 selected = float2(slot * (tab.x - 1.5), 0.);
-        float2 cap = float2(slot * 0.5 + tab.y * inset, halfSize.y - inset);
-        float3 bubble = lens(point - selected, cap, inset * 1.6);
+        float2 cap = float2(slot * 0.5 + tab.y * inset * 1.1, halfSize.y - inset);
+        float3 bubble = lens(point - selected, cap, inset * 2.0);
         float inside = length(float2(max(abs(point.x - selected.x) - cap.x + cap.y, 0.), point.y));
-        bubble *= 1. - smoothstep(cap.y - inset * 0.35, cap.y, inside);
-        float2 offset = edge.xy * inset * 1.7 + bubble.xy * inset * (0.78 + tab.y);
-        half3 color = page.eval(pixel - offset).rgb;
+        float inBubble = 1. - smoothstep(cap.y - inset * 0.4, cap.y, inside);
+        bubble *= inBubble;
+
+        float2 offset = edge.xy * inset * 2.35 + bubble.xy * inset * (1.25 + tab.y * 0.95);
+        half r = page.eval(pixel - offset * 1.14).r;
+        half g = page.eval(pixel - offset).g;
+        half b = page.eval(pixel - offset * 0.86).b;
+        half3 color = half3(r, g, b);
+
         half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
-        half3 tint = mix(half3(0.99, 1., 1.), half3(0.058, 0.075, 0.10), half(dark));
-        half cover = mix(1. - luma, luma, half(dark));
-        color = mix(color, tint, clamp(0.19 + cover * 0.82, 0.19, 0.89));
-        float2 light = float2(-0.58, -0.81);
-        float reflection = dot(edge.xy, light);
-        float glint = max(reflection, -reflection * 0.7) * smoothstep(0.65, 1., edge.z);
-        glint += max(0., dot(bubble.xy, light)) * (0.42 + tab.y * 0.38);
-        color *= half(1. - 0.055 * edge.z * (1. - glint));
-        return half4(mix(color, half3(1.), half(glint * 0.72)), 1.);
+        color = clamp(half3(luma) + (color - half3(luma)) * half(1.38), half3(0.), half3(1.));
+
+        half3 tint = mix(half3(0.98, 0.995, 1.0), half3(0.075, 0.105, 0.155), half(dark));
+        half veil = mix(
+            half(0.30) + (half(1.) - luma) * half(0.16),
+            half(0.40) + luma * half(0.14),
+            half(dark)
+        );
+        veil = clamp(veil - half(inBubble * 0.07), half(0.20), half(0.56));
+        color = mix(color, tint, veil);
+
+        float2 light = float2(-0.56, -0.83);
+        float rimLight = dot(edge.xy, light);
+        float glint = (max(0., rimLight) + max(0., -rimLight) * 0.58) * smoothstep(0.52, 1., edge.z);
+        float bLight = dot(bubble.xy, light);
+        glint += (max(0., bLight) * 0.72 + max(0., -bLight) * 0.36) * smoothstep(0.35, 1., bubble.z) * (0.65 + tab.y * 0.35);
+        color *= half(1. - 0.05 * edge.z * (1. - min(1., glint)));
+        half3 spec = mix(half3(1.), half3(0.86, 0.94, 1.), half(dark * 0.5));
+        return half4(mix(color, spec, half(clamp(glint * 0.82, 0., 0.92))), 1.);
     }
     """.trimIndent(),
 )

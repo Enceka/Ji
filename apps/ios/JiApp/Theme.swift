@@ -150,13 +150,16 @@ struct InterfaceStyle: Decodable, Identifiable {
     var accentSoft: Color { color("accentSoft", \.accentSoft) }
     var accentText: Color { color("accentText", \.accentText) }
     var onAccent: Color { color("onAccent", \.onAccent) }
+    var skyTone: Color { color("sky", \.bgApp) }
+    var lagoonTone: Color { color("lagoon", \.bgApp) }
+    var twilightTone: Color { color("twilight", \.bgApp) }
     var controlShape: RoundedRectangle { RoundedRectangle(cornerRadius: controlRadius) }
 
     var pageBackground: AnyShapeStyle {
         guard topicLayout == "deck" else { return AnyShapeStyle(bgApp) }
         return AnyShapeStyle(LinearGradient(
-            colors: [bgApp, color("sky", \.bgApp), color("lagoon", \.bgApp), bgApp, color("twilight", \.bgApp)],
-            startPoint: .topLeading, endPoint: .bottomTrailing
+            colors: [skyTone, lagoonTone, bgApp, twilightTone],
+            startPoint: .topTrailing, endPoint: .bottomLeading
         ))
     }
 
@@ -178,33 +181,114 @@ extension EnvironmentValues {
     }
 }
 
+struct GlassPageBackdrop: View {
+    @Environment(\.jiStyle) private var palette
+
+    var body: some View {
+        if palette.topicLayout == "deck" {
+            GeometryReader { proxy in
+                let span = max(proxy.size.width, proxy.size.height)
+                let skyGlow = RadialGradient(
+                    colors: [palette.skyTone, palette.skyTone.opacity(0)],
+                    center: UnitPoint(x: 0.84, y: 0.14),
+                    startRadius: 0,
+                    endRadius: span * 0.62
+                )
+                let lagoonGlow = RadialGradient(
+                    colors: [palette.lagoonTone, palette.lagoonTone.opacity(0)],
+                    center: UnitPoint(x: 0.06, y: 0.38),
+                    startRadius: 0,
+                    endRadius: span * 0.58
+                )
+                let twilightGlow = RadialGradient(
+                    colors: [palette.twilightTone, palette.twilightTone.opacity(0)],
+                    center: UnitPoint(x: 0.92, y: 0.84),
+                    startRadius: 0,
+                    endRadius: span * 0.66
+                )
+                let midGlow = RadialGradient(
+                    colors: [palette.skyTone.opacity(0.5), palette.skyTone.opacity(0)],
+                    center: UnitPoint(x: 0.44, y: 0.70),
+                    startRadius: 0,
+                    endRadius: span * 0.48
+                )
+                ZStack {
+                    palette.bgApp
+                    skyGlow
+                    lagoonGlow
+                    twilightGlow
+                    midGlow
+                }
+            }
+            .ignoresSafeArea()
+        } else {
+            palette.bgApp.ignoresSafeArea()
+        }
+    }
+}
+
 struct GlassCircle: ViewModifier {
     @Environment(\.jiStyle) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let circle = content.frame(width: 56, height: 56)
+        let circle = content.frame(width: 58, height: 58)
         if reduceTransparency {
             circle.background(palette.bgSurface, in: Circle())
+                .overlay(Circle().stroke(palette.borderSubtle, lineWidth: 1))
         } else {
+            let dark = colorScheme == .dark
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                circle.glassEffect(.regular.interactive(), in: Circle())
+                circle
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .shadow(color: .black.opacity(dark ? 0.28 : 0.10), radius: 9, y: 4)
             } else {
-                circle.background(.regularMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.45)))
+                fallbackDroplet(circle, dark: dark)
             }
             #else
-            circle.background(.regularMaterial, in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.45)))
+            fallbackDroplet(circle, dark: dark)
             #endif
         }
+    }
+
+    private func fallbackDroplet<V: View>(_ circle: V, dark: Bool) -> some View {
+        let crescent = RadialGradient(
+            colors: [.white.opacity(dark ? 0.42 : 0.82), .clear],
+            center: UnitPoint(x: 0.30, y: 0.15),
+            startRadius: 0,
+            endRadius: 34
+        )
+        let caustic = RadialGradient(
+            colors: [(dark ? palette.accent : .white).opacity(dark ? 0.24 : 0.46), .clear],
+            center: UnitPoint(x: 0.72, y: 0.84),
+            startRadius: 0,
+            endRadius: 28
+        )
+        let rim = LinearGradient(
+            colors: [
+                .white.opacity(dark ? 0.58 : 0.96),
+                .white.opacity(dark ? 0.12 : 0.24),
+                .white.opacity(dark ? 0.32 : 0.68)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        return circle
+            .background(.ultraThinMaterial, in: Circle())
+            .background(palette.bgSurface.opacity(dark ? 0.24 : 0.28), in: Circle())
+            .overlay(Circle().fill(crescent))
+            .overlay(Circle().fill(caustic))
+            .overlay(Circle().strokeBorder(rim, lineWidth: 1.1))
+            .shadow(color: .black.opacity(dark ? 0.32 : 0.11), radius: 10, y: 5)
     }
 }
 
 private struct JiCardModifier: ViewModifier {
     @Environment(\.jiStyle) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var topicIndex: Int?
 
@@ -214,7 +298,35 @@ private struct JiCardModifier: ViewModifier {
         if let topicIndex, palette.id == "metro" {
             content.background(palette.tileColor(topicIndex))
         } else if palette.id == "glass" {
-            content.background(palette.bgSurface.opacity(reduceTransparency ? 1 : 0.66), in: shape)
+            if reduceTransparency {
+                content
+                    .background(palette.bgSurface, in: shape)
+                    .overlay(shape.stroke(palette.borderSubtle, lineWidth: 0.75))
+            } else {
+                let dark = colorScheme == .dark
+                let sheen = LinearGradient(
+                    colors: [
+                        palette.bgSurface.opacity(dark ? 0.46 : 0.52),
+                        palette.bgSurface.opacity(dark ? 0.22 : 0.24)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                let rim = LinearGradient(
+                    colors: [
+                        .white.opacity(dark ? 0.38 : 0.90),
+                        .white.opacity(dark ? 0.08 : 0.22),
+                        .white.opacity(dark ? 0.20 : 0.56)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                content
+                    .background(.ultraThinMaterial, in: shape)
+                    .background(sheen, in: shape)
+                    .overlay(shape.strokeBorder(rim, lineWidth: 1))
+                    .shadow(color: .black.opacity(dark ? 0.30 : 0.08), radius: 14, y: 6)
+            }
         } else {
             content
                 .background(palette.bgSurface, in: shape)
@@ -225,8 +337,75 @@ private struct JiCardModifier: ViewModifier {
     }
 }
 
+private struct JiPillSurfaceModifier: ViewModifier {
+    @Environment(\.jiStyle) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let active: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = palette.controlShape
+        if palette.id == "glass" && !reduceTransparency {
+            let dark = colorScheme == .dark
+            let fill = active
+                ? palette.accentSoft.opacity(dark ? 0.68 : 0.74)
+                : palette.bgSurface.opacity(dark ? 0.30 : 0.38)
+            let rim = LinearGradient(
+                colors: active
+                    ? [.white.opacity(dark ? 0.55 : 0.94), palette.accent.opacity(0.65)]
+                    : [.white.opacity(dark ? 0.34 : 0.84), .white.opacity(dark ? 0.10 : 0.32)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .background(fill, in: shape)
+                .overlay(shape.strokeBorder(rim, lineWidth: 1))
+        } else {
+            content
+                .background(active ? palette.accentSoft : palette.bgSurface, in: shape)
+                .overlay(shape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1))
+        }
+    }
+}
+
+private struct JiFormRowBackground: View {
+    @Environment(\.jiStyle) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if palette.id == "glass" && !reduceTransparency {
+            let dark = colorScheme == .dark
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(palette.bgSurface.opacity(dark ? 0.30 : 0.36))
+            }
+        } else {
+            palette.bgSurface
+        }
+    }
+}
+
 extension View {
     func jiCard(topicIndex: Int? = nil) -> some View {
         padding(topicIndex == nil ? 16 : 14).modifier(JiCardModifier(topicIndex: topicIndex))
+    }
+
+    func jiCompactCard() -> some View {
+        padding(12).modifier(JiCardModifier(topicIndex: nil))
+    }
+
+    func jiPillSurface(active: Bool) -> some View {
+        modifier(JiPillSurfaceModifier(active: active))
+    }
+
+    func jiPageBackground() -> some View {
+        background { GlassPageBackdrop() }
+    }
+
+    func jiFormSection() -> some View {
+        listRowBackground(JiFormRowBackground())
     }
 }

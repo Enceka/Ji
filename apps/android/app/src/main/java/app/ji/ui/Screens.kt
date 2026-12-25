@@ -47,8 +47,7 @@ import kotlin.math.roundToInt
 private fun JiCard(palette: JiPalette, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (palette.style.id == "glass") {
         Column(
-            modifier.fillMaxWidth().background(palette.bgSurface.copy(alpha = 0.64f),
-                RoundedCornerShape(palette.style.cardRadius)).padding(16.dp),
+            modifier.fillMaxWidth().glassSurface(palette, palette.style.cardRadius).padding(16.dp),
             content = content,
         )
         return
@@ -71,6 +70,24 @@ private fun PillChip(
     palette: JiPalette,
     onClick: () -> Unit,
 ) {
+    if (palette.style.id == "glass") {
+        Box(
+            modifier = Modifier
+                .glassSurface(palette, palette.style.controlRadius, active = active)
+                .clip(RoundedCornerShape(palette.style.controlRadius))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active) palette.accentText else palette.textSecondary,
+                maxLines = 1,
+            )
+        }
+        return
+    }
     Surface(
         shape = RoundedCornerShape(palette.style.controlRadius),
         color = if (active) palette.accentSoft else palette.bgSurface,
@@ -341,7 +358,8 @@ private fun GlassHeader(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
                 shape = RoundedCornerShape(24.dp),
-                containerColor = palette.bgSurface.copy(alpha = 0.97f),
+                containerColor = palette.bgSurface.copy(alpha = if (palette.isDark) 0.90f else 0.88f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = if (palette.isDark) 0.22f else 0.78f)),
                 modifier = Modifier.width(198.dp).heightIn(max = 340.dp),
             ) {
                 topics.forEach { topic ->
@@ -1077,6 +1095,17 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
 
 @Composable
 private fun KpiMini(palette: JiPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
+    if (palette.style.id == "glass") {
+        Column(
+            modifier = modifier.glassSurface(palette, palette.style.cardRadius).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, fontSize = 11.sp, color = palette.textTertiary, maxLines = 1)
+            Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1)
+            Text(sub, fontSize = 11.sp, color = palette.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(palette.style.cardRadius),
@@ -1639,16 +1668,34 @@ fun SettingsScreen(controller: JiAppController, palette: JiPalette) {
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { style ->
                                 val selected = palette.style.id == style.id
-                                Surface(
-                                    selected = selected,
-                                    onClick = { controller.selectInterfaceStyle(style) },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(style.cardRadius),
-                                    color = if (selected) palette.accentSoft else palette.bgSurface,
-                                    border = BorderStroke(1.dp, if (selected) palette.accent else palette.borderSubtle),
-                                ) {
-                                    Text(style.label, fontSize = 13.sp, color = if (selected) palette.accentText else palette.textPrimary,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                                if (palette.style.id == "glass") {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .glassSurface(palette, style.cardRadius, active = selected)
+                                            .clip(RoundedCornerShape(style.cardRadius))
+                                            .clickable { controller.selectInterfaceStyle(style) },
+                                    ) {
+                                        Text(
+                                            style.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) palette.accentText else palette.textPrimary,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        selected = selected,
+                                        onClick = { controller.selectInterfaceStyle(style) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(style.cardRadius),
+                                        color = if (selected) palette.accentSoft else palette.bgSurface,
+                                        border = BorderStroke(1.dp, if (selected) palette.accent else palette.borderSubtle),
+                                    ) {
+                                        Text(style.label, fontSize = 13.sp, color = if (selected) palette.accentText else palette.textPrimary,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                                    }
                                 }
                             }
                         }

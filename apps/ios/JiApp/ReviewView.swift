@@ -46,12 +46,8 @@ struct ReviewView: View {
                                 .font(.caption.weight(active ? .semibold : .regular))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(active ? palette.accentSoft : palette.bgSurface)
                                 .foregroundStyle(active ? palette.accentText : palette.textSecondary)
-                                .clipShape(palette.controlShape)
-                                .overlay(
-                                    palette.controlShape.stroke(active ? palette.accent : palette.borderSubtle, lineWidth: 1)
-                                )
+                                .jiPillSurface(active: active)
                             }
                         }
                     }
@@ -75,7 +71,7 @@ struct ReviewView: View {
             }
             .padding(16)
         }
-        .background(palette.pageBackground)
+        .jiPageBackground()
         .sheet(isPresented: Binding(get: { backfillDate != nil && activeTopic != nil }, set: { if !$0 { backfillDate = nil } })) {
             if let topic = activeTopic, let d = backfillDate {
                 QuickRecordSheet(topic: topic, initialPreset: .custom, initialDate: d)
@@ -352,15 +348,8 @@ struct ReviewView: View {
                 .foregroundStyle(palette.accentText)
                 .lineLimit(1)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.bgSurface)
-        .clipShape(RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: palette.cardRadius, style: .continuous)
-                .stroke(palette.borderSubtle, lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
+        .jiCompactCard()
     }
 
     private func stepMonth(_ delta: Int) {

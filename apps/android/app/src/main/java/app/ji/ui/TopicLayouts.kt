@@ -202,34 +202,49 @@ internal fun TopicFilters(topics: List<EventTopic>, activeId: String?, palette: 
         }
         val vertical = layout == "deck" || layout == "carousel" || layout == "mosaic"
         val shape = RoundedCornerShape(if (vertical) palette.style.cardRadius else palette.style.controlRadius)
-        val border = when {
-            selected -> BorderStroke(2.dp, if (layout == "mosaic") palette.textPrimary else palette.accent)
-            layout == "deck" || layout == "mosaic" -> null
-            else -> BorderStroke(1.dp, palette.borderSubtle)
+        val name: @Composable () -> Unit = {
+            Text(topic.name, fontSize = 13.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
         }
-        Surface(
-            selected = selected, onClick = { select(topic.id) }, color = color,
-            shape = shape, border = border,
-        ) {
-            val name: @Composable () -> Unit = {
-                Text(topic.name, fontSize = 13.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        if (layout == "deck") {
+            Column(
+                Modifier
+                    .width(84.dp)
+                    .glassSurface(palette, palette.style.cardRadius, active = selected)
+                    .clickable(role = Role.Tab) { select(topic.id) }
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TopicIconView(topic.icon, 24.dp)
+                name()
             }
-            if (vertical) {
-                Column(
-                    Modifier.width(if (layout == "deck") 80.dp else 100.dp).padding(8.dp),
-                    horizontalAlignment = if (layout == "deck") Alignment.CenterHorizontally else Alignment.Start,
-                ) {
-                    TopicIconView(topic.icon, 24.dp)
-                    name()
-                }
-            } else {
-                Row(
-                    Modifier.widthIn(max = 200.dp).heightIn(min = 44.dp).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TopicIconView(topic.icon, 19.dp)
-                    name()
+        } else {
+            val border = when {
+                selected -> BorderStroke(2.dp, if (layout == "mosaic") palette.textPrimary else palette.accent)
+                layout == "mosaic" -> null
+                else -> BorderStroke(1.dp, palette.borderSubtle)
+            }
+            Surface(
+                selected = selected, onClick = { select(topic.id) }, color = color,
+                shape = shape, border = border,
+            ) {
+                if (vertical) {
+                    Column(
+                        Modifier.width(100.dp).padding(8.dp),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        TopicIconView(topic.icon, 24.dp)
+                        name()
+                    }
+                } else {
+                    Row(
+                        Modifier.widthIn(max = 200.dp).heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TopicIconView(topic.icon, 19.dp)
+                        name()
+                    }
                 }
             }
         }
