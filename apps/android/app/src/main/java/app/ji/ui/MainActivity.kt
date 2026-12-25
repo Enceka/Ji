@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -98,34 +100,88 @@ private fun TabStrip(palette: JiPalette, current: Int, select: (Int) -> Unit) {
         "metro" -> palette.bgApp
         else -> palette.bgSurface
     }
-    Row(
-        Modifier.fillMaxWidth().background(background).selectableGroup()
-            .padding(if (style == "material1") 0.dp else 5.dp),
+    val barElevation = when (style) {
+        "material1" -> 4.dp
+        "material2" -> 3.dp
+        else -> 0.dp
+    }
+    Surface(
+        color = background,
+        shadowElevation = barElevation,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        tabLabels.forEachIndexed { index, label ->
-            val selected = index == current
-            val ink = when {
-                style == "material1" -> palette.onAccent.copy(alpha = if (selected) 1f else 0.8f)
-                selected -> palette.accentText
-                else -> palette.textSecondary
+        Column {
+            if (style == "material2" || style == "paper") {
+                HorizontalDivider(thickness = 0.8.dp, color = palette.borderSubtle)
             }
-            val highlight = when {
-                !selected || style == "material1" || style == "metro" -> Color.Transparent
-                else -> palette.accentSoft
-            }
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp)
-                    .background(highlight, RoundedCornerShape(palette.style.controlRadius))
-                    .selectable(selected = selected, role = Role.Tab, onClick = { select(index) }),
-                contentAlignment = Alignment.Center,
+            Row(
+                Modifier.fillMaxWidth().selectableGroup()
+                    .padding(if (style == "material1" || style == "material2") 0.dp else 5.dp),
             ) {
-                Text(
-                    label, color = ink, maxLines = 1,
-                    fontSize = if (style == "metro") 20.sp else 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-                if (selected && style == "material1") {
-                    Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(ink))
+                tabLabels.forEachIndexed { index, label ->
+                    val selected = index == current
+                    val ink = when {
+                        style == "material1" -> palette.onAccent.copy(alpha = if (selected) 1f else 0.76f)
+                        style == "material2" && selected -> palette.accent
+                        selected -> palette.accentText
+                        else -> palette.textSecondary
+                    }
+                    val cellHighlight = when {
+                        !selected || style == "material1" || style == "material2" || style == "material3" || style == "metro" -> Color.Transparent
+                        else -> palette.accentSoft
+                    }
+                    Box(
+                        Modifier.weight(1f).heightIn(min = if (style == "material3") 52.dp else 48.dp)
+                            .background(cellHighlight, RoundedCornerShape(palette.style.controlRadius))
+                            .selectable(selected = selected, role = Role.Tab, onClick = { select(index) }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (style == "material3") {
+                            Box(
+                                Modifier
+                                    .background(
+                                        if (selected) palette.accentSoft else Color.Transparent,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 18.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = ink,
+                                    maxLines = 1,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        } else {
+                            Text(
+                                label,
+                                color = ink,
+                                maxLines = 1,
+                                fontSize = if (style == "metro") 20.sp else 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                        if (selected && style == "material1") {
+                            Spacer(
+                                Modifier.align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(palette.fab),
+                            )
+                        } else if (selected && style == "material2") {
+                            Spacer(
+                                Modifier.align(Alignment.BottomCenter)
+                                    .width(36.dp)
+                                    .height(3.dp)
+                                    .background(
+                                        palette.accent,
+                                        RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp),
+                                    ),
+                            )
+                        }
+                    }
                 }
             }
         }

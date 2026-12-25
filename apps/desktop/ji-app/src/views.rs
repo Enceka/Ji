@@ -258,6 +258,10 @@ impl JiDesktopApp {
             (MainTab::Settings, "设置", "⌘4"),
         ];
 
+        let is_md1 = t.style_id == "material1";
+        let is_md2 = t.style_id == "material2";
+        let is_md3 = t.style_id == "material3";
+
         let mut nav_list = div().flex().flex_col().gap(px(4.0));
         for (tab, label, shortcut) in nav_items {
             let active = active_tab == tab;
@@ -267,8 +271,15 @@ impl JiDesktopApp {
                     .px(px(14.0))
                     .py(px(10.0))
                     .rounded(px(t.control_radius.min(12.0)))
+                    .when(is_md2 || is_md3, |item| item.rounded_full())
                     .cursor_pointer()
-                    .bg(if active { t.accent_soft } else { t.bg_surface })
+                    .bg(if active {
+                        t.accent_soft
+                    } else if is_md3 {
+                        rgba(0)
+                    } else {
+                        t.bg_surface
+                    })
                     .when(t.style_id == "glass", |item| {
                         let pill = item.rounded_full();
                         if active {
@@ -296,7 +307,15 @@ impl JiDesktopApp {
                             s.bg(t.bg_subtle)
                         }
                     })
-                    .text_color(if active { t.accent_text } else { t.text_secondary })
+                    .text_color(if active {
+                        if is_md1 || is_md2 {
+                            t.accent
+                        } else {
+                            t.accent_text
+                        }
+                    } else {
+                        t.text_secondary
+                    })
                     .flex()
                     .items_center()
                     .justify_between()
@@ -321,12 +340,113 @@ impl JiDesktopApp {
             );
         }
 
+        let brand_header = if is_md1 {
+            div()
+                .mx(px(-16.0))
+                .mt(px(-24.0))
+                .px(px(22.0))
+                .py(px(18.0))
+                .bg(t.accent)
+                .shadow_sm()
+                .flex()
+                .items_baseline()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.on_accent)
+                        .child("记"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.on_accent.opacity(0.82))
+                        .child(format!("{} 条记录", self.entries.len())),
+                )
+        } else {
+            div()
+                .px(px(10.0))
+                .flex()
+                .items_baseline()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.accent)
+                        .child("记"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_tertiary)
+                        .child(format!("{} 条记录", self.entries.len())),
+                )
+        };
+
+        let quick_record_btn = div()
+            .id("sidebar-quick-record")
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(if is_md1 {
+                2.0
+            } else if is_md2 {
+                999.0
+            } else if is_md3 {
+                14.0
+            } else {
+                8.0
+            }))
+            .bg(if is_md1 || is_md3 {
+                t.fab
+            } else if is_md2 {
+                t.bg_surface
+            } else {
+                t.accent_soft
+            })
+            .when(is_md2, |btn| btn.border_1().border_color(t.border_subtle).shadow_sm())
+            .when(is_md1 || is_md3, |btn| btn.shadow_sm())
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if is_md1 || is_md3 {
+                t.on_fab
+            } else if is_md2 {
+                t.accent
+            } else {
+                t.accent_text
+            })
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child("＋ 快速记录")
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if is_md1 || is_md3 {
+                        t.on_fab.opacity(0.78)
+                    } else {
+                        t.text_tertiary
+                    })
+                    .child("⌘N"),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.active_tab = MainTab::Record;
+                this.record_backfill_days = 0;
+                let fh = this.note_input.read(cx).focus_handle(cx);
+                window.focus(&fh, cx);
+                cx.notify();
+            }));
+
         div()
             .w(px(206.0))
             .h_full()
             .bg(t.bg_surface)
             .border_r_1()
             .border_color(t.border_subtle)
+            .when(is_md1, |bar| bar.border_0().shadow_md())
+            .when(is_md3, |bar| bar.border_0())
             .when_some(t.glass_sidebar_bg, |bar, bg| {
                 bar.bg(bg).border_color(t.glass_rim)
             })
@@ -339,27 +459,8 @@ impl JiDesktopApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(24.0))
-                    .child(
-                        div()
-                            .px(px(10.0))
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(t.accent)
-                                    .child("记"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(t.text_tertiary)
-                                    .child(format!("{} 条记录", self.entries.len())),
-                            ),
-                    )
+                    .gap(px(20.0))
+                    .child(brand_header)
                     .child(nav_list),
             )
             .child(
@@ -370,30 +471,7 @@ impl JiDesktopApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("sidebar-quick-record")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .bg(t.accent_soft)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.accent_text)
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child("＋ 快速记录")
-                            .child(div().text_xs().text_color(t.text_tertiary).child("⌘N"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.active_tab = MainTab::Record;
-                                this.record_backfill_days = 0;
-                                let fh = this.note_input.read(cx).focus_handle(cx);
-                                window.focus(&fh, cx);
-                                cx.notify();
-                            })),
-                    )
+                    .child(quick_record_btn)
                     .child(
                         div()
                             .px(px(8.0))
@@ -449,7 +527,14 @@ impl JiDesktopApp {
         let tiles = layout == "mosaic";
         let row = div().w_full().gap(px(8.0));
         let mut row = match layout {
-            "list" => row.flex().flex_col().gap(px(1.0)).bg(t.border_subtle),
+            "list" => row
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .rounded(px(2.0))
+                .overflow_hidden()
+                .bg(t.border_subtle)
+                .shadow_md(),
             "carousel" => row.flex().flex_row(),
             "wrap" => row.flex().flex_wrap(),
             "deck" => row.grid().grid_cols(topics.len().clamp(1, 3) as u16),
@@ -495,9 +580,18 @@ impl JiDesktopApp {
                 .gap(px(8.0));
             let button = match layout {
                 "list" => button.rounded(px(0.0)).border_0(),
-                "carousel" => button.flex_none().w(px(154.0)).h(px(100.0))
-                    .flex_col().items_start().justify_between(),
-                "wrap" => button.rounded(px(t.control_radius)).max_w_full(),
+                "carousel" => button
+                    .flex_none()
+                    .w(px(160.0))
+                    .h(px(102.0))
+                    .when(!selected, |b| b.border_1().border_color(t.border_subtle))
+                    .flex_col()
+                    .items_start()
+                    .justify_between(),
+                "wrap" => button
+                    .rounded(px(16.0))
+                    .border_0()
+                    .max_w_full(),
                 "deck" => button
                     .flex_col()
                     .border_0()
@@ -3395,7 +3489,17 @@ impl JiDesktopApp {
             .text_2xl()
             .font_weight(FontWeight::BOLD)
             .when(t.style_id == "metro", |el| el.text_3xl().font_weight(FontWeight::LIGHT))
-            .when(t.style_id == "material1", |el| el.p(px(14.0)).bg(t.accent).text_color(t.on_accent))
+            .when(t.style_id == "material1", |el| {
+                el.px(px(18.0))
+                    .py(px(14.0))
+                    .rounded(px(2.0))
+                    .bg(t.accent)
+                    .text_color(t.on_accent)
+                    .text_xl()
+                    .font_weight(FontWeight::MEDIUM)
+                    .shadow_md()
+            })
+            .when(t.style_id == "material3", |el| el.text_3xl().font_weight(FontWeight::MEDIUM))
             .child(title)
     }
 
@@ -3423,10 +3527,11 @@ impl JiDesktopApp {
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .when(t.style_id == "material1", |el| el.border_0().shadow_md())
+            .when(t.style_id == "material3", |el| el.border_0())
             .when_some(t.glass_card_bg, |el, bg| {
                 el.bg(bg).border_color(t.glass_rim).shadow_md()
             })
-            .when(t.style_id == "material1", |el| el.shadow_md())
             .flex()
             .flex_col()
     }
@@ -3445,10 +3550,11 @@ impl JiDesktopApp {
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_subtle)
+            .when(t.style_id == "material1", |el| el.border_0().shadow_md())
+            .when(t.style_id == "material3", |el| el.border_0())
             .when_some(t.glass_card_bg, |el, bg| {
                 el.bg(bg).border_color(t.glass_rim).shadow_md()
             })
-            .when(t.style_id == "material1", |el| el.shadow_md())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -3477,39 +3583,72 @@ impl JiDesktopApp {
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement {
         let is_glass = t.style_id == "glass";
+        let is_md1 = t.style_id == "material1";
+        let is_md2 = t.style_id == "material2";
+        let is_md3 = t.style_id == "material3";
         div()
             .id(ElementId::Name(id.into()))
             .px(px(13.0))
             .py(px(6.0))
-            .rounded(px(t.control_radius))
+            .rounded(px(if is_md3 { 8.0 } else { t.control_radius }))
             .cursor_pointer()
             .bg(if active {
                 if is_glass {
                     t.accent_soft.opacity(0.80)
+                } else if is_md1 {
+                    t.accent
                 } else {
                     t.accent_soft
                 }
+            } else if is_md3 {
+                rgba(0)
             } else {
                 t.bg_surface
             })
             .border_1()
             .border_color(if active {
-                t.accent
+                if is_md1 || is_md2 || is_md3 {
+                    rgba(0)
+                } else {
+                    t.accent
+                }
             } else if is_glass {
                 t.glass_rim
+            } else if is_md1 {
+                rgba(0)
             } else {
                 t.border_subtle
             })
-            .when(is_glass && active, |el| el.shadow_sm())
+            .when(is_md1 || (is_glass && active), |el| el.shadow_sm())
             .hover(move |s| {
                 if active {
-                    s.bg(t.accent_soft)
+                    s.bg(if is_md1 { t.accent } else { t.accent_soft })
                 } else {
-                    s.bg(t.bg_subtle).border_color(if is_glass { t.glass_rim } else { t.border_strong })
+                    s.bg(t.bg_subtle)
+                        .border_color(if is_glass {
+                            t.glass_rim
+                        } else if is_md1 {
+                            rgba(0)
+                        } else {
+                            t.border_strong
+                        })
                 }
             })
             .text_xs()
-            .text_color(if active { t.accent_text } else { t.text_secondary })
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if active {
+                if is_md1 {
+                    t.on_accent
+                } else {
+                    t.accent_text
+                }
+            } else {
+                t.text_secondary
+            })
             .child(label.into())
             .on_click(on_click)
     }
@@ -3521,17 +3660,21 @@ impl JiDesktopApp {
         t: JiTheme,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement {
+        let is_md1 = t.style_id == "material1";
+        let is_md2 = t.style_id == "material2";
+        let is_md3 = t.style_id == "material3";
         div()
             .id(ElementId::Name(id.into()))
             .px(px(18.0))
             .py(px(9.0))
-            .rounded(px(t.control_radius))
+            .rounded(px(if is_md3 { 16.0 } else { t.control_radius }))
             .cursor_pointer()
-            .bg(t.accent)
+            .bg(if is_md3 { t.fab } else { t.accent })
+            .when(is_md1 || is_md2 || is_md3, |el| el.shadow_sm())
             .hover(|s| s.opacity(0.92))
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(t.on_accent)
+            .text_color(if is_md3 { t.on_fab } else { t.on_accent })
             .child(label.into())
             .on_click(on_click)
     }

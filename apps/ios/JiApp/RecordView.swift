@@ -47,45 +47,77 @@ struct RecordView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                let raisedBar = palette.id == "material1"
-                let tiles = palette.id == "metro"
-                if palette.id == "glass" {
-                    glassHeader
-                } else {
-                    HStack(alignment: .bottom) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(headerDate)
-                                .font(.caption)
-                                .foregroundStyle(raisedBar ? palette.onAccent : palette.textTertiary)
-                            Text("记录")
-                                .font(.system(
-                                    size: tiles ? 36 : 28,
-                                    weight: tiles ? .light : .bold,
-                                    design: palette.id == "paper" ? .serif : .default
-                                ))
-                                .foregroundStyle(raisedBar ? palette.onAccent : palette.textPrimary)
+        let raisedBar = palette.id == "material1"
+        let isM2 = palette.id == "material2"
+        let isM3 = palette.id == "material3"
+        let tiles = palette.id == "metro"
+        ZStack(alignment: .bottomTrailing) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if palette.id == "glass" {
+                        glassHeader
+                    } else {
+                        HStack(alignment: .center) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(headerDate)
+                                    .font(.caption)
+                                    .foregroundStyle(raisedBar ? palette.onAccent.opacity(0.84) : palette.textTertiary)
+                                Text("记录")
+                                    .font(.system(
+                                        size: tiles ? 36 : (raisedBar ? 22 : (isM3 ? 32 : 28)),
+                                        weight: tiles ? .light : (raisedBar || isM3 ? .medium : .bold),
+                                        design: palette.id == "paper" ? .serif : .default
+                                    ))
+                                    .foregroundStyle(raisedBar ? palette.onAccent : palette.textPrimary)
+                            }
+                            Spacer()
+                            if !raisedBar, let first = state.topics.first {
+                                Button {
+                                    quickPreset = .now
+                                    quickTopic = first
+                                } label: {
+                                    if isM2 {
+                                        Text("＋ 记一笔")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .padding(.horizontal, 18)
+                                            .padding(.vertical, 9)
+                                            .background(palette.bgSurface, in: Capsule())
+                                            .overlay(Capsule().stroke(palette.borderSubtle, lineWidth: 1))
+                                            .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                                    } else if isM3 {
+                                        let sq = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        Text("＋ 记一笔")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.onFab)
+                                            .padding(.horizontal, 18)
+                                            .padding(.vertical, 11)
+                                            .background(palette.fab, in: sq)
+                                            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                                    } else {
+                                        Text("＋ 记一笔")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.onAccent)
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 8)
+                                            .background(palette.accent)
+                                            .clipShape(palette.controlShape)
+                                    }
+                                }
+                            }
                         }
-                        Spacer()
-                        if let first = state.topics.first {
-                            Button {
-                                quickPreset = .now
-                                quickTopic = first
-                            } label: {
-                                Text("＋ 记一笔")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(raisedBar ? palette.accentText : palette.onAccent)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 8)
-                                    .background(raisedBar ? palette.bgSurface : palette.accent)
-                                    .clipShape(palette.controlShape)
+                        .padding(raisedBar ? 16 : (isM3 ? 20 : 0))
+                        .background {
+                            if raisedBar {
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(palette.accent)
+                                    .shadow(color: .black.opacity(0.22), radius: 3, y: 2)
+                            } else if isM3 {
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .fill(palette.bgSurface)
                             }
                         }
                     }
-                    .padding(raisedBar ? 14 : 0)
-                    .background(raisedBar ? palette.accent : Color.clear)
-                }
 
                 if let prompt = state.yesterdayPrompt {
                     HStack(spacing: 10) {
@@ -178,7 +210,25 @@ struct RecordView: View {
                     }
                 }
             }
-            .padding(16)
+                .padding(16)
+                .padding(.bottom, raisedBar ? 68 : 0)
+            }
+            if raisedBar, let first = state.topics.first {
+                Button {
+                    quickPreset = .now
+                    quickTopic = first
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(palette.onFab)
+                        .frame(width: 56, height: 56)
+                        .background(palette.fab, in: Circle())
+                        .shadow(color: .black.opacity(0.26), radius: 5, y: 3)
+                }
+                .accessibilityLabel("记一笔")
+                .padding(.trailing, 20)
+                .padding(.bottom, 18)
+            }
         }
         .jiPageBackground()
         .sheet(item: $quickTopic) { topic in
@@ -211,13 +261,13 @@ private struct TopicActions: View {
                     action(index)
                 }
             }
-            .background(palette.bgSurface)
-            .shadow(color: .black.opacity(0.14), radius: palette.elevation, y: palette.elevation)
+            .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
         case "carousel":
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     ForEach(topics.indices, id: \.self) { index in
-                        action(index).frame(width: 154)
+                        action(index).frame(width: 160)
                     }
                 }
                 .scrollTargetLayout()
@@ -276,8 +326,11 @@ private struct TopicActions: View {
                         icon
                         Spacer()
                         plus
+                            .font(.footnote.weight(.bold))
+                            .frame(width: 28, height: 28)
+                            .background(palette.accentSoft, in: Circle())
                     }
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 18)
                     name
                     count.foregroundStyle(palette.textSecondary)
                 }
@@ -291,7 +344,7 @@ private struct TopicActions: View {
                 .foregroundStyle(palette.accentText)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 48)
-                .background(palette.accentSoft, in: Capsule())
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             case "deck":
                 VStack(spacing: 5) {
                     TopicIconView(icon: topic.icon, size: 30)

@@ -890,14 +890,30 @@ impl Render for TextInput {
             self.theme.border_subtle
         };
 
+        let style_id = self.theme.style_id;
         let base = div()
             .w_full()
-            .px(px(12.0))
+            .px(px(if style_id == "material1" { 4.0 } else { 12.0 }))
             .py(px(8.0))
-            .rounded(px(self.theme.control_radius.min(10.0)))
-            .bg(self.theme.bg_subtle)
+            .rounded(px(match style_id {
+                "material1" => 0.0,
+                "material2" => 6.0,
+                "material3" => 10.0,
+                _ => self.theme.control_radius.min(10.0),
+            }))
+            .bg(match style_id {
+                "material1" => gpui::rgba(0),
+                "material2" => self.theme.bg_surface,
+                _ => self.theme.bg_subtle,
+            })
             .border_1()
             .border_color(border_color)
+            .when(style_id == "material1" || style_id == "material3", |el| {
+                el.border_0().border_b_1().border_color(border_color)
+            })
+            .when(style_id == "material2" && focused, |el| {
+                el.border_2().border_color(self.theme.accent)
+            })
             .text_sm()
             .text_color(self.theme.text_primary)
             .key_context("JiTextInput")

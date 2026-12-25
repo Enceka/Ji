@@ -150,6 +150,8 @@ struct InterfaceStyle: Decodable, Identifiable {
     var accentSoft: Color { color("accentSoft", \.accentSoft) }
     var accentText: Color { color("accentText", \.accentText) }
     var onAccent: Color { color("onAccent", \.onAccent) }
+    var fab: Color { light["fab"] != nil ? color("fab", \.accent) : accent }
+    var onFab: Color { light["onFab"] != nil ? color("onFab", \.onAccent) : onAccent }
     var skyTone: Color { color("sky", \.bgApp) }
     var lagoonTone: Color { color("lagoon", \.bgApp) }
     var twilightTone: Color { color("twilight", \.bgApp) }
@@ -327,10 +329,17 @@ private struct JiCardModifier: ViewModifier {
                     .overlay(shape.strokeBorder(rim, lineWidth: 1))
                     .shadow(color: .black.opacity(dark ? 0.30 : 0.08), radius: 14, y: 6)
             }
+        } else if palette.id == "material1" {
+            content
+                .background(palette.bgSurface, in: shape)
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
+        } else if palette.id == "material3" {
+            content
+                .background(palette.bgSurface, in: shape)
         } else {
             content
                 .background(palette.bgSurface, in: shape)
-                .overlay(shape.stroke(palette.borderSubtle, lineWidth: palette.id == "material3" ? 0 : 0.75))
+                .overlay(shape.stroke(palette.borderSubtle, lineWidth: 0.85))
                 .shadow(color: .black.opacity(palette.elevation > 0 ? 0.15 : 0),
                         radius: palette.elevation, y: palette.elevation)
         }
@@ -362,6 +371,26 @@ private struct JiPillSurfaceModifier: ViewModifier {
                 .background(.ultraThinMaterial, in: shape)
                 .background(fill, in: shape)
                 .overlay(shape.strokeBorder(rim, lineWidth: 1))
+        } else if palette.id == "material1" {
+            let md1Shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+            content
+                .background(active ? palette.accentSoft : palette.bgSurface, in: md1Shape)
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Rectangle().fill(palette.fab).frame(height: 2.5)
+                    }
+                }
+                .clipShape(md1Shape)
+                .shadow(color: .black.opacity(active ? 0.16 : 0.10), radius: active ? 2.5 : 1.5, y: 1)
+        } else if palette.id == "material2" {
+            content
+                .background(active ? palette.accentSoft : palette.bgSurface, in: shape)
+                .overlay(shape.stroke(active ? .clear : palette.borderSubtle, lineWidth: 1))
+        } else if palette.id == "material3" {
+            let m3Chip = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            content
+                .background(active ? palette.accentSoft : .clear, in: m3Chip)
+                .overlay(m3Chip.stroke(active ? .clear : palette.borderSubtle, lineWidth: 1))
         } else {
             content
                 .background(active ? palette.accentSoft : palette.bgSurface, in: shape)

@@ -37,6 +37,8 @@ pub struct JiTheme {
     pub accent: Rgba,
     pub accent_soft: Rgba,
     pub accent_text: Rgba,
+    pub fab: Rgba,
+    pub on_fab: Rgba,
     pub warm_bg: Rgba,
     pub warm_border: Rgba,
     pub warm_text: Rgba,
@@ -86,6 +88,11 @@ impl JiTheme {
         } else {
             get("borderSubtle")
         };
+
+        let accent = get("accent");
+        let on_accent = get("onAccent");
+        let fab = palette.get("fab").map(color).unwrap_or(accent);
+        let on_fab = palette.get("onFab").map(color).unwrap_or(on_accent);
 
         Self {
             is_dark,
@@ -163,10 +170,12 @@ impl JiTheme {
             } else {
                 get("textSecondary")
             },
-            accent: get("accent"),
-            on_accent: get("onAccent"),
+            accent,
+            on_accent,
             accent_soft: get("accentSoft"),
             accent_text: get("accentText"),
+            fab,
+            on_fab,
             warm_bg: if is_dark {
                 rgba(0xD99B4C21)
             } else {

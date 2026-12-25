@@ -24,11 +24,21 @@ struct ReviewView: View {
     }
 
     var body: some View {
+        let raisedBar = palette.id == "material1"
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("回顾")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(palette.textPrimary)
+                    .font(.system(size: raisedBar ? 22 : 26, weight: raisedBar ? .medium : .bold))
+                    .foregroundStyle(raisedBar ? palette.onAccent : palette.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(raisedBar ? 16 : 0)
+                    .background {
+                        if raisedBar {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(palette.accent)
+                                .shadow(color: .black.opacity(0.22), radius: 3, y: 2)
+                        }
+                    }
 
                 if !state.topics.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {

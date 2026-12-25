@@ -71,6 +71,8 @@ data class JiPalette(
     val accent: Color,
     val accentSoft: Color,
     val accentText: Color,
+    val fab: Color,
+    val onFab: Color,
     val warmBg: Color,
     val warmBorder: Color,
     val warmText: Color,
@@ -85,11 +87,17 @@ private fun InterfaceStyle.palette(isDark: Boolean): JiPalette {
         val value = overrides.optString(key, base.getString(key))
         return Color(android.graphics.Color.parseColor(value))
     }
+    val accentColor = color("accent")
+    val onAccentColor = color("onAccent")
+    val fabColor = overrides.optString("fab").takeIf { it.isNotEmpty() }
+        ?.let { Color(android.graphics.Color.parseColor(it)) } ?: accentColor
+    val onFabColor = overrides.optString("onFab").takeIf { it.isNotEmpty() }
+        ?.let { Color(android.graphics.Color.parseColor(it)) } ?: onAccentColor
     val severity = base.getJSONArray("severity")
     return JiPalette(
         style = this,
         isDark = isDark,
-        onAccent = color("onAccent"),
+        onAccent = onAccentColor,
         bgApp = color("bgApp"),
         bgSurface = color("bgSurface"),
         bgSubtle = color("bgSubtle"),
@@ -97,9 +105,11 @@ private fun InterfaceStyle.palette(isDark: Boolean): JiPalette {
         textPrimary = color("textPrimary"),
         textSecondary = color("textSecondary"),
         textTertiary = color(if (id == "paper") "textTertiary" else "textSecondary"),
-        accent = color("accent"),
+        accent = accentColor,
         accentSoft = color("accentSoft"),
         accentText = color("accentText"),
+        fab = fabColor,
+        onFab = onFabColor,
         warmBg = if (isDark) Color(0xFF2C2418) else color("warmBg"),
         warmBorder = if (isDark) Color(0xFF5A4524) else color("warmBorder"),
         warmText = color("warmText"),

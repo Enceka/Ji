@@ -18,10 +18,13 @@ describe('共享界面风格', () => {
     for (const mode of ['light', 'dark'] as const) {
       for (const style of styles) {
         const palette = { ...tokens.themes[mode], ...style[mode] };
+        const extra = palette as { fab?: string; onFab?: string };
         const colors = [
           palette.bgApp, palette.bgSurface, palette.bgSubtle, palette.borderSubtle,
           palette.textPrimary, palette.textSecondary, palette.textTertiary,
           palette.accent, palette.accentSoft, palette.accentText, palette.onAccent,
+          ...(extra.fab ? [extra.fab] : []),
+          ...(extra.onFab ? [extra.onFab] : []),
           ...palette.severity,
         ];
         for (const color of colors) expect(color).toMatch(rgb);

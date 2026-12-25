@@ -45,7 +45,8 @@ import kotlin.math.roundToInt
 
 @Composable
 private fun JiCard(palette: JiPalette, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    if (palette.style.id == "glass") {
+    val styleId = palette.style.id
+    if (styleId == "glass") {
         Column(
             modifier.fillMaxWidth().glassSurface(palette, palette.style.cardRadius).padding(16.dp),
             content = content,
@@ -57,7 +58,7 @@ private fun JiCard(palette: JiPalette, modifier: Modifier = Modifier, content: @
         shape = RoundedCornerShape(palette.style.cardRadius),
         color = palette.bgSurface,
         shadowElevation = palette.style.elevation,
-        border = if (palette.style.id == "material3") null else BorderStroke(0.8.dp, palette.borderSubtle),
+        border = if (styleId == "material1" || styleId == "material3") null else BorderStroke(0.9.dp, palette.borderSubtle),
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
     }
@@ -70,7 +71,8 @@ private fun PillChip(
     palette: JiPalette,
     onClick: () -> Unit,
 ) {
-    if (palette.style.id == "glass") {
+    val styleId = palette.style.id
+    if (styleId == "glass") {
         Box(
             modifier = Modifier
                 .glassSurface(palette, palette.style.controlRadius, active = active)
@@ -88,17 +90,37 @@ private fun PillChip(
         }
         return
     }
+    val chipRadius = if (styleId == "material3") 8.dp else palette.style.controlRadius
+    val chipColor = when {
+        styleId == "material1" && active -> palette.accent
+        active -> palette.accentSoft
+        styleId == "material3" -> Color.Transparent
+        else -> palette.bgSurface
+    }
+    val chipInk = when {
+        styleId == "material1" && active -> palette.onAccent
+        active -> palette.accentText
+        else -> palette.textSecondary
+    }
+    val chipBorder = when {
+        styleId == "material1" -> null
+        (styleId == "material2" || styleId == "material3") && active -> null
+        active -> BorderStroke(1.dp, palette.accent)
+        else -> BorderStroke(0.9.dp, palette.borderSubtle)
+    }
+    val chipElevation = if (styleId == "material1") (if (active) 2.dp else 1.dp) else 0.dp
     Surface(
-        shape = RoundedCornerShape(palette.style.controlRadius),
-        color = if (active) palette.accentSoft else palette.bgSurface,
-        border = BorderStroke(if (active) 1.dp else 0.8.dp, if (active) palette.accent else palette.borderSubtle),
+        shape = RoundedCornerShape(chipRadius),
+        color = chipColor,
+        shadowElevation = chipElevation,
+        border = chipBorder,
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Text(
             text = text,
             fontSize = 12.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (active) palette.accentText else palette.textSecondary,
+            color = chipInk,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
@@ -300,10 +322,11 @@ fun RecordScreen(controller: JiAppController, palette: JiPalette) {
         if (floating) {
             FloatingActionButton(
                 onClick = { open(first) },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
                 shape = CircleShape,
-                containerColor = palette.accent,
-                contentColor = palette.onAccent,
+                containerColor = palette.fab,
+                contentColor = palette.onFab,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
             ) {
                 Text("＋", fontSize = 26.sp, modifier = Modifier.semantics { contentDescription = "记一笔" })
             }
@@ -401,13 +424,46 @@ private fun RecordHeader(date: String, palette: JiPalette, quick: (() -> Unit)?)
             }
         }
         if (quick != null) {
-            Button(
-                onClick = quick,
-                shape = RoundedCornerShape(palette.style.controlRadius),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text("＋ 记一笔", fontSize = 13.sp, maxLines = 1)
+            when (palette.style.id) {
+                "material2" -> Surface(
+                    onClick = quick,
+                    shape = CircleShape,
+                    color = palette.bgSurface,
+                    shadowElevation = 3.dp,
+                    border = BorderStroke(0.8.dp, palette.borderSubtle),
+                ) {
+                    Text(
+                        "＋ 记一笔",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    )
+                }
+                "material3" -> Surface(
+                    onClick = quick,
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.fab,
+                    shadowElevation = 3.dp,
+                ) {
+                    Text(
+                        "＋ 记一笔",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onFab,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+                else -> Button(
+                    onClick = quick,
+                    shape = RoundedCornerShape(palette.style.controlRadius),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text("＋ 记一笔", fontSize = 13.sp, maxLines = 1)
+                }
             }
         }
     }
@@ -1095,7 +1151,8 @@ fun ReviewScreen(controller: JiAppController, palette: JiPalette) {
 
 @Composable
 private fun KpiMini(palette: JiPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
-    if (palette.style.id == "glass") {
+    val styleId = palette.style.id
+    if (styleId == "glass") {
         Column(
             modifier = modifier.glassSurface(palette, palette.style.cardRadius).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1111,7 +1168,7 @@ private fun KpiMini(palette: JiPalette, title: String, value: String, sub: Strin
         shape = RoundedCornerShape(palette.style.cardRadius),
         color = palette.bgSurface,
         shadowElevation = palette.style.elevation,
-        border = BorderStroke(0.8.dp, palette.borderSubtle),
+        border = if (styleId == "material1" || styleId == "material3") null else BorderStroke(0.9.dp, palette.borderSubtle),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 11.sp, color = palette.textTertiary, maxLines = 1)

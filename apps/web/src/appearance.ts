@@ -20,6 +20,9 @@ export function applyAppearance(style: InterfaceStyle, mode: 'light' | 'dark') {
     const name = key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
     root.style.setProperty('--' + name, value);
   }
+  const extra = palette as { fab?: string; onFab?: string };
+  root.style.setProperty('--fab', extra.fab ?? colors.accent);
+  root.style.setProperty('--on-fab', extra.onFab ?? colors.onAccent);
   severity.forEach((color, i) => root.style.setProperty('--sev-' + i, color));
   if (style.id !== 'paper') {
     root.style.setProperty('--text-tertiary', colors.textSecondary);

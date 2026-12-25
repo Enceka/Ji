@@ -34,7 +34,11 @@ internal fun TopicActions(
     val style = palette.style
     val layout = style.topicLayout
     when (layout) {
-        "list" -> Surface(color = palette.bgSurface, shadowElevation = style.elevation) {
+        "list" -> Surface(
+            color = palette.bgSurface,
+            shape = RoundedCornerShape(style.cardRadius),
+            shadowElevation = style.elevation,
+        ) {
             Column {
                 topics.forEachIndexed { index, topic ->
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = palette.borderSubtle)
@@ -57,18 +61,27 @@ internal fun TopicActions(
             items(topics, key = { it.id }) { topic ->
                 Surface(
                     onClick = { open(topic) },
-                    modifier = Modifier.width(154.dp),
+                    modifier = Modifier.width(160.dp),
                     color = palette.bgSurface,
                     shape = RoundedCornerShape(style.cardRadius),
                     border = BorderStroke(1.dp, palette.borderSubtle),
                 ) {
                     Column(Modifier.padding(16.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TopicIconView(topic.icon, 30.dp)
-                            Text("＋", color = palette.accent, fontSize = 20.sp)
+                            Box(
+                                Modifier.size(28.dp).background(palette.accentSoft, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("＋", color = palette.accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                        Spacer(Modifier.height(24.dp))
-                        Text(topic.name, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(22.dp))
+                        Text(topic.name, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         MonthCount(counts[topic.id], palette.textSecondary)
                     }
                 }
@@ -79,7 +92,7 @@ internal fun TopicActions(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             topics.forEach { topic ->
-                Surface(onClick = { open(topic) }, color = palette.accentSoft, shape = CircleShape) {
+                Surface(onClick = { open(topic) }, color = palette.accentSoft, shape = RoundedCornerShape(16.dp)) {
                     Row(
                         Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -87,7 +100,7 @@ internal fun TopicActions(
                     ) {
                         TopicIconView(topic.icon, 21.dp)
                         Text(topic.name, Modifier.widthIn(max = 128.dp), color = palette.accentText,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         MonthCount(counts[topic.id], palette.accentText)
                     }
                 }
