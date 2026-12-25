@@ -187,11 +187,18 @@ struct GlassCircle: ViewModifier {
         let circle = content.frame(width: 56, height: 56)
         if reduceTransparency {
             circle.background(palette.bgSurface, in: Circle())
-        } else if #available(iOS 26.0, *) {
-            circle.glassEffect(.regular.interactive(), in: Circle())
         } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                circle.glassEffect(.regular.interactive(), in: Circle())
+            } else {
+                circle.background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.45)))
+            }
+            #else
             circle.background(.regularMaterial, in: Circle())
                 .overlay(Circle().stroke(.white.opacity(0.45)))
+            #endif
         }
     }
 }
