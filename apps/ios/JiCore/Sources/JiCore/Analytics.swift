@@ -652,10 +652,12 @@ public enum JiAnalytics {
         guard let targetTopic = topics.first(where: { $0.id == targetTopicId }) else { return [] }
 
         var datesByTopic: [String: Set<String>] = [:]
-        var allDates: [String] = []
+        var minKey: String? = nil
+        var maxKey: String? = nil
         for item in allEntries {
             let key = DateKeyFormatter.formatLocalDateKey(ms: item.entry.occurredAt, timeZone: timeZone)
-            allDates.append(key)
+            if minKey == nil || key < minKey! { minKey = key }
+            if maxKey == nil || key > maxKey! { maxKey = key }
             datesByTopic[item.entry.topicId, default: []].insert(key)
         }
 
@@ -663,9 +665,8 @@ public enum JiAnalytics {
             return []
         }
 
-        let sortedDates = allDates.sorted()
-        guard let firstKey = sortedDates.first,
-              let lastKey = sortedDates.last,
+        guard let firstKey = minKey,
+              let lastKey = maxKey,
               let firstMs = DateKeyFormatter.parseLocalDateKey(firstKey, hour: 12, timeZone: timeZone),
               let lastMs = DateKeyFormatter.parseLocalDateKey(lastKey, hour: 12, timeZone: timeZone)
         else { return [] }

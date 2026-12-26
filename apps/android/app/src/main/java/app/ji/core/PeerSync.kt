@@ -222,7 +222,7 @@ class PeerSyncServer(
                 }
                 Thread({
                     client.use { sock ->
-                        sock.soTimeout = 30_000
+                        sock.soTimeout = 60_000
                         handleConnection(sock)
                     }
                 }, "ji-peer-conn").start()
@@ -459,7 +459,7 @@ object PeerSyncClient {
                     "X-Ji-Pair-Code" to code,
                 ),
                 body = reqBody,
-                readTimeoutMs = 30_000,
+                readTimeoutMs = 60_000,
             )
         } catch (e: Exception) {
             throw IllegalStateException("连接失败，请确认两台设备在同一局域网且对方已开启服务", e)

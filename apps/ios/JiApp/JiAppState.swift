@@ -181,7 +181,7 @@ public final class JiAppState: ObservableObject {
     public func reload() {
         let everyTopic = (try? store.listTopics(includeArchived: true)) ?? []
         let activeTopics = everyTopic.filter { !$0.isArchived }
-        let entries = (try? store.listEntriesWithContext(limit: 5000)) ?? []
+        let entries = (try? store.listEntriesWithContext()) ?? []
         let savedReports = (try? store.listReports()) ?? []
 
         let cal = Calendar(identifier: .gregorian)

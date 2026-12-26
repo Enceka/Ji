@@ -316,8 +316,8 @@ impl PeerSyncServerHandle {
                 match listener.accept() {
                     Ok((stream, _addr)) => {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
                         handle_connection(stream, &db_path, &expected_code, &pass, on_merged.as_deref());
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -629,7 +629,7 @@ impl PeerSyncClient {
         };
 
         let url = format!("{base}/ji-peer-sync");
-        let mut resp = Self::make_agent(30)
+        let mut resp = Self::make_agent(60)
             .post(&url)
             .header("Content-Type", "application/json")
             .header("X-Ji-Pair-Code", code)
@@ -639,6 +639,8 @@ impl PeerSyncClient {
         let status = resp.status().as_u16();
         let resp_text = resp
             .body_mut()
+            .with_config()
+            .limit(MAX_BODY_BYTES as u64)
             .read_to_string()
             .map_err(|_| RemoteError::Message("读取对方同步响应失败".into()))?;
         if status == 401 {

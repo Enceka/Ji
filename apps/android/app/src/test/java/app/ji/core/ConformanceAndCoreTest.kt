@@ -252,4 +252,184 @@ class ConformanceAndCoreTest {
             scanner.stop()
         }
     }
+
+    @Test
+    fun largeDatasetAnalyticsCsvCryptoAndPeerSync() {
+        // 1. Verify 6,000 monotonic UUIDv7 IDs under same-millisecond bursts
+        val burstIds = (0 until 6000).map { idx -> UUIDv7.generate(1_704_067_200_000L + (idx / 25)) }
+        assertEquals(6000, burstIds.toSet().size)
+        for (i in 1 until burstIds.size) {
+            assertTrue("UUIDv7 must be strictly monotonic at index $i", burstIds[i - 1] < burstIds[i])
+        }
+
+        val topics = listOf(
+            EventTopic("t-rhinitis", "鼻炎鼻塞", "🌬️", severityScale = 5, quickTags = listOf("晨起喷嚏", "干燥"), createdAt = 1L, updatedAt = 1L, deviceId = "dev-a"),
+            EventTopic("t-migraine", "偏头痛", "☁️", severityScale = 5, quickTags = listOf("熬夜"), createdAt = 2L, updatedAt = 2L, deviceId = "dev-a"),
+            EventTopic("t-coffee", "午后咖啡", "☕", severityScale = 1, quickTags = listOf("冰美式"), createdAt = 3L, updatedAt = 3L, deviceId = "dev-a"),
+        )
+
+        val startMs = DateKeyUtils.parseLocalDateKey("2023-01-01", hour = 0)
+        val dayMs = 86_400_000L
+
+        // 2. Build 1,095 days (3 years) of weather baselines
+        val baselines = (0 until 1095).map { d ->
+            val ts = startMs + d * dayMs
+            val isDry = d % 5 == 0
+            DailyWeatherBaseline(
+                id = "b-$d",
+                cityKey = "nanjing",
+                dateKey = DateKeyUtils.formatLocalDateKey(ts),
+                tempMinC = if (isDry) 2.0 else 13.0,
+                tempMaxC = if (isDry) 15.0 else 21.0,
+                tempDeltaC = if (isDry) 13.0 else 8.0,
+                humidityMeanPct = if (isDry) 24.0 else 58.0,
+                pm25Mean = if (d % 9 == 0) 86.0 else 30.0,
+                updatedAt = ts,
+                deviceId = "dev-a",
+            )
+        }
+
+        // 3. Build 6,000 entries + 6,000 context snapshots across 3 years
+        val entriesWithCtx = ArrayList<EntryWithContext>(6000)
+        val rawEntries = ArrayList<EventEntry>(6000)
+        val rawContexts = ArrayList<ContextSnapshot>(6000)
+
+        for (i in 0 until 6000) {
+            val topic: EventTopic
+            val dayOffset: Int
+            val hourOffsetMs: Long
+            when {
+                i < 3000 -> {
+                    topic = topics[0]
+                    dayOffset = if (i % 5 < 4) ((i * 5) % 1090) - (((i * 5) % 1090) % 5) else (i % 1090)
+                    hourOffsetMs = 8 * 3_600_000L
+                }
+                i < 4500 -> {
+                    topic = topics[2]
+                    dayOffset = ((i - 3000) * 3) % 1086
+                    hourOffsetMs = 14 * 3_600_000L
+                }
+                else -> {
+                    topic = topics[1]
+                    val k = i - 4500
+                    dayOffset = if (k % 5 < 4) (((k * 3) % 1086) + 1) else ((k * 3 + 2) % 1086)
+                    hourOffsetMs = 21 * 3_600_000L
+                }
+            }
+            val occurredAt = startMs + dayOffset * dayMs + hourOffsetMs + (i % 60) * 60_000L
+            val eid = burstIds[i]
+            val isDry = dayOffset % 5 == 0
+            val entry = EventEntry(
+                id = eid,
+                topicId = topic.id,
+                occurredAt = occurredAt,
+                recordedAt = occurredAt + 60_000L,
+                isBackfill = i % 10 == 0,
+                severity = if (topic.severityScale <= 1) 1 else (i % topic.severityScale) + 1,
+                tags = topic.quickTags,
+                note = if (i % 6 == 0) "大数据集样本#$i：睡眠偏少,含\"引号\"测试" else "",
+                enrichmentStatus = "done",
+                updatedAt = occurredAt + 1000L,
+                deviceId = "dev-a",
+            )
+            val ctx = ContextSnapshot(
+                id = "ctx-$i",
+                entryId = eid,
+                providerKey = "open_meteo_weather",
+                sourceMode = "live",
+                capturedAt = occurredAt + 500L,
+                latitude = 32.06,
+                longitude = 118.79,
+                locationLabel = "南京",
+                temperatureC = if (isDry) 3.0 else 18.0,
+                humidityPct = if (isDry) 25.0 else 58.0,
+                pressureHpa = 1015.0,
+                tempDelta24hC = if (isDry) 12.0 else 6.0,
+                aqi = if (isDry) 84 else 40,
+                pm25 = if (isDry) 79.0 else 28.0,
+                weatherCode = "0",
+                rawPayloadJson = """{"weatherText":"晴","sleepHours":6.5,"steps":7200}""",
+                updatedAt = occurredAt + 1000L,
+                deviceId = "dev-a",
+            )
+            rawEntries.add(entry)
+            rawContexts.add(ctx)
+            entriesWithCtx.add(EntryWithContext(entry, topic, listOf(ctx)))
+        }
+
+        // 4. Verify analytics, heatmaps, risk lift, cross-topic lag, digest budget, and CSV
+        val rhinitisEntries = entriesWithCtx.filter { it.entry.topicId == topics[0].id }
+        val year2024 = JiAnalytics.buildYearSummary(rhinitisEntries, 2024)
+        assertEquals(366, year2024.heatmapDays.size)
+
+        val quarterSum = JiAnalytics.buildQuarterSummary(rhinitisEntries, 2024, 1)
+        assertEquals(3, quarterSum.months.size)
+
+        val corr = JiAnalytics.analyzeLocalCorrelations(rhinitisEntries, baselines)
+        val dryLift = corr.riskLifts.first { it.key == "humidity_lt_35" }
+        assertTrue((dryLift.relativeRisk ?: 0.0) > 2.0)
+
+        val cross = JiAnalytics.analyzeCrossTopicLinks(topics[1].id, topics, entriesWithCtx)
+        val coffeeLag = cross.first { it.sourceTopicId == topics[2].id }
+        assertEquals(1, coffeeLag.lagDays)
+        assertTrue(coffeeLag.highlight)
+
+        val digestJson = JiAnalytics.buildDigestJson(
+            topicName = topics[0].name,
+            periodType = "year",
+            periodKey = "2024",
+            entries = rhinitisEntries,
+            baselines = baselines,
+            crossLinks = cross,
+        )
+        assertTrue("Digest should stay compact (<6500 chars), got ${digestJson.length}", digestJson.length < 6500)
+        assertFalse(digestJson.contains("118.79"))
+
+        val csv = JiAnalytics.exportEntriesToCsv(entriesWithCtx)
+        assertEquals(6001, csv.trimEnd().split("\n").size)
+        assertTrue(csv.contains("\"\"引号\"\""))
+
+        // 5. Verify multi-MB E2EE PeerSyncServer + PeerSyncClient transfer of 6,000 entries + 6,000 contexts
+        val serverEnv = SyncEnvelope(
+            schemaVersion = 1,
+            exportedAt = System.currentTimeMillis(),
+            deviceId = "dev-a",
+            records = SyncEnvelopeRecords(topics = topics, entries = rawEntries, contexts = rawContexts),
+        )
+        var clientReceivedEntries = 0
+        var clientReceivedContexts = 0
+        val server = PeerSyncServer(
+            preferredPort = 0,
+            pairCode = "739182",
+            passphrase = "android-large-e2ee-pass",
+            beaconPort = null,
+            exportEnvelope = { serverEnv },
+            mergeEnvelope = { MergeResult() },
+        )
+        try {
+            val res = PeerSyncClient.syncWithPeer(
+                baseUrl = "http://127.0.0.1:${server.port}",
+                pairCode = "739182",
+                passphrase = "android-large-e2ee-pass",
+                exportEnvelope = {
+                    SyncEnvelope(1, System.currentTimeMillis(), "dev-b", SyncEnvelopeRecords())
+                },
+                mergeEnvelope = { incoming ->
+                    clientReceivedEntries = incoming.records.entries.size
+                    clientReceivedContexts = incoming.records.contexts.size
+                    MergeResult(
+                        topicsMerged = incoming.records.topics.size,
+                        entriesMerged = incoming.records.entries.size,
+                        contextsMerged = incoming.records.contexts.size,
+                    )
+                },
+            )
+            assertEquals(6000, res.entriesMerged)
+            assertEquals(6000, res.contextsMerged)
+            assertEquals(6000, clientReceivedEntries)
+            assertEquals(6000, clientReceivedContexts)
+        } finally {
+            server.stop()
+        }
+    }
 }

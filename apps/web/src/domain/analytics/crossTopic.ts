@@ -22,11 +22,10 @@ function addDaysToDateKey(dateKey: string, delta: number): string {
   return formatLocalDateKey(dt.getTime());
 }
 
-function buildCalendarSpan(dateKeys: string[]): string[] {
-  if (dateKeys.length === 0) return [];
-  const sorted = [...dateKeys].sort();
-  const [sy, sm, sd] = sorted[0].split('-').map(Number);
-  const [ey, em, ed] = sorted[sorted.length - 1].split('-').map(Number);
+function buildCalendarSpan(minKey: string | null, maxKey: string | null): string[] {
+  if (!minKey || !maxKey) return [];
+  const [sy, sm, sd] = minKey.split('-').map(Number);
+  const [ey, em, ed] = maxKey.split('-').map(Number);
   const start = new Date(sy, sm - 1, sd, 12, 0, 0, 0);
   const end = new Date(ey, em - 1, ed, 12, 0, 0, 0);
 
@@ -66,20 +65,25 @@ export function analyzeCrossTopicLinks(params: {
   if (!targetTopic) return [];
 
   const datesByTopic = new Map<string, Set<string>>();
-  const allDates: string[] = [];
+  let minDateKey: string | null = null;
+  let maxDateKey: string | null = null;
 
   for (const item of allEntries) {
     const key = formatLocalDateKey(item.entry.occurredAt);
-    allDates.push(key);
-    const set = datesByTopic.get(item.entry.topicId) ?? new Set<string>();
+    if (minDateKey === null || key < minDateKey) minDateKey = key;
+    if (maxDateKey === null || key > maxDateKey) maxDateKey = key;
+    let set = datesByTopic.get(item.entry.topicId);
+    if (!set) {
+      set = new Set<string>();
+      datesByTopic.set(item.entry.topicId, set);
+    }
     set.add(key);
-    datesByTopic.set(item.entry.topicId, set);
   }
 
   const targetDates = datesByTopic.get(targetTopicId);
   if (!targetDates || targetDates.size < minCoOccurrences) return [];
 
-  const span = buildCalendarSpan(allDates);
+  const span = buildCalendarSpan(minDateKey, maxDateKey);
   if (span.length < 7) return [];
 
   const links: CrossTopicLink[] = [];

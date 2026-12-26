@@ -479,14 +479,22 @@ public struct AiProviderPreset: Equatable, Identifiable, Sendable {
 
 public enum DateKeyFormatter {
     public static func formatLocalDateKey(ms: EpochMs, timeZone: TimeZone = .current) -> String {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
         let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
-        let comps = cal.dateComponents([.year, .month, .day], from: date)
-        let y = comps.year ?? 1970
-        let m = comps.month ?? 1
-        let d = comps.day ?? 1
-        return String(format: "%04d-%02d-%02d", y, m, d)
+        let offsetMs = Int64(timeZone.secondsFromGMT(for: date)) * 1000
+        let localMs = ms + offsetMs
+        let dayMs: Int64 = 86_400_000
+        let days = localMs >= 0 ? (localMs / dayMs) : ((localMs - dayMs + 1) / dayMs)
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = Int(doy - (153 * mp + 2) / 5 + 1)
+        let m = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y + (m <= 2 ? 1 : 0))
+        return String(format: "%04d-%02d-%02d", year, m, d)
     }
 
     public static func parseLocalDateKey(_ dateKey: String, hour: Int = 12, minute: Int = 0, timeZone: TimeZone = .current) -> EpochMs? {

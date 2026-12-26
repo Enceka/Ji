@@ -13,6 +13,9 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        if (!db.isReadOnly) {
+            db.enableWriteAheadLogging()
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -247,33 +250,65 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
     }
 
     fun softDeleteTopic(id: String, nowMs: Long = System.currentTimeMillis()) {
-        val existing = listTopics(includeArchived = true, includeDeleted = false).firstOrNull { it.id == id } ?: return
-        upsertTopic(existing.copy(deletedAt = nowMs, updatedAt = nowMs, deviceId = getDeviceId(), syncVersion = existing.syncVersion + 1))
+        val devId = getDeviceId()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "UPDATE event_topics SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1 WHERE id = ? AND deleted_at IS NULL",
+                arrayOf<Any>(nowMs, nowMs, devId, id),
+            )
+            db.execSQL(
+                "UPDATE event_entries SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1 WHERE topic_id = ? AND deleted_at IS NULL",
+                arrayOf<Any>(nowMs, nowMs, devId, id),
+            )
+            db.execSQL(
+                "UPDATE reminder_rules SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1 WHERE topic_id = ? AND deleted_at IS NULL",
+                arrayOf<Any>(nowMs, nowMs, devId, id),
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
-    fun listEntries(limit: Int = 5000, includeDeleted: Boolean = false): List<EventEntry> {
+    private fun Cursor.readEntry(): EventEntry = EventEntry(
+        id = getString(0),
+        topicId = getString(1),
+        occurredAt = getLong(2),
+        recordedAt = getLong(3),
+        isBackfill = getInt(4) != 0,
+        severity = getInt(5),
+        tags = JsonCodec.decodeStringList(getString(6)),
+        note = getString(7),
+        enrichmentStatus = getString(8),
+        updatedAt = getLong(9),
+        deletedAt = optLong(10),
+        deviceId = getString(11),
+        syncVersion = getInt(12),
+    )
+
+    fun listEntries(limit: Int? = null, includeDeleted: Boolean = false): List<EventEntry> {
         val where = if (includeDeleted) "" else "WHERE deleted_at IS NULL"
+        val limitSql = if (limit != null) " LIMIT $limit" else ""
         val out = mutableListOf<EventEntry>()
-        readableDatabase.rawQuery("SELECT * FROM event_entries $where ORDER BY occurred_at DESC LIMIT $limit", null).use { c ->
+        readableDatabase.rawQuery("SELECT * FROM event_entries $where ORDER BY occurred_at DESC$limitSql", null).use { c ->
             while (c.moveToNext()) {
-                out.add(EventEntry(
-                    id = c.getString(0),
-                    topicId = c.getString(1),
-                    occurredAt = c.getLong(2),
-                    recordedAt = c.getLong(3),
-                    isBackfill = c.getInt(4) != 0,
-                    severity = c.getInt(5),
-                    tags = JsonCodec.decodeStringList(c.getString(6)),
-                    note = c.getString(7),
-                    enrichmentStatus = c.getString(8),
-                    updatedAt = c.getLong(9),
-                    deletedAt = c.optLong(10),
-                    deviceId = c.getString(11),
-                    syncVersion = c.getInt(12),
-                ))
+                out.add(c.readEntry())
             }
         }
         return out
+    }
+
+    fun getEntryById(id: String, includeDeleted: Boolean = false): EventEntry? {
+        val sql = if (includeDeleted) {
+            "SELECT * FROM event_entries WHERE id = ? LIMIT 1"
+        } else {
+            "SELECT * FROM event_entries WHERE id = ? AND deleted_at IS NULL LIMIT 1"
+        }
+        readableDatabase.rawQuery(sql, arrayOf(id)).use { c ->
+            return if (c.moveToFirst()) c.readEntry() else null
+        }
     }
 
     fun upsertEntry(e: EventEntry) {
@@ -296,7 +331,7 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
     }
 
     fun softDeleteEntry(id: String, nowMs: Long = System.currentTimeMillis()) {
-        val existing = listEntries(includeDeleted = false).firstOrNull { it.id == id } ?: return
+        val existing = getEntryById(id, includeDeleted = false) ?: return
         upsertEntry(existing.copy(deletedAt = nowMs, updatedAt = nowMs, deviceId = getDeviceId(), syncVersion = existing.syncVersion + 1))
     }
 
@@ -505,7 +540,7 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
         deviceId = getDeviceId(),
         records = SyncEnvelopeRecords(
             topics = listTopics(includeArchived = true, includeDeleted = true),
-            entries = listEntries(limit = 50_000, includeDeleted = true),
+            entries = listEntries(limit = null, includeDeleted = true),
             contexts = listContexts(includeDeleted = true),
             reminders = listReminderRules(includeDeleted = true),
             reports = listReports(includeDeleted = true),
@@ -519,40 +554,59 @@ class JiSqliteStore(context: Context) : SQLiteOpenHelper(context, "ji_native.db"
         var remM = 0
         var repM = 0
 
-        val localTopics = listTopics(includeArchived = true, includeDeleted = true).associateBy { it.id }
-        for (inc in env.records.topics) {
-            val loc = localTopics[inc.id]
-            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
-                upsertTopic(inc); tM++
+        val localTopics = listTopics(includeArchived = true, includeDeleted = true).associateBy { it.id }.toMutableMap()
+        val localEntries = listEntries(limit = null, includeDeleted = true).associateBy { it.id }.toMutableMap()
+        val localContexts = listContexts(includeDeleted = true).associateBy { "${it.entryId}::${it.providerKey}" }.toMutableMap()
+        val localReminders = listReminderRules(includeDeleted = true).associateBy { it.id }.toMutableMap()
+        val localReports = listReports(includeDeleted = true).associateBy { it.id }.toMutableMap()
+
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (inc in env.records.topics) {
+                val loc = localTopics[inc.id]
+                if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                    upsertTopic(inc)
+                    localTopics[inc.id] = inc
+                    tM++
+                }
             }
-        }
-        val localEntries = listEntries(limit = 50_000, includeDeleted = true).associateBy { it.id }
-        for (inc in env.records.entries) {
-            val loc = localEntries[inc.id]
-            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
-                upsertEntry(inc); eM++
+            for (inc in env.records.entries) {
+                val loc = localEntries[inc.id]
+                if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                    upsertEntry(inc)
+                    localEntries[inc.id] = inc
+                    eM++
+                }
             }
-        }
-        val localContexts = listContexts(includeDeleted = true).associateBy { it.id }
-        for (inc in env.records.contexts) {
-            val loc = localContexts[inc.id]
-            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
-                upsertContext(inc); cM++
+            for (inc in env.records.contexts) {
+                val key = "${inc.entryId}::${inc.providerKey}"
+                val loc = localContexts[key]
+                if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                    upsertContext(inc)
+                    localContexts[key] = inc
+                    cM++
+                }
             }
-        }
-        val localReminders = listReminderRules(includeDeleted = true).associateBy { it.id }
-        for (inc in env.records.reminders) {
-            val loc = localReminders[inc.id]
-            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
-                upsertReminderRule(inc); remM++
+            for (inc in env.records.reminders) {
+                val loc = localReminders[inc.id]
+                if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                    upsertReminderRule(inc)
+                    localReminders[inc.id] = inc
+                    remM++
+                }
             }
-        }
-        val localReports = listReports(includeDeleted = true).associateBy { it.id }
-        for (inc in env.records.reports) {
-            val loc = localReports[inc.id]
-            if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
-                upsertReport(inc); repM++
+            for (inc in env.records.reports) {
+                val loc = localReports[inc.id]
+                if (loc == null || SyncMerge.shouldIncomingWin(loc.updatedAt, loc.deviceId, inc.updatedAt, inc.deviceId)) {
+                    upsertReport(inc)
+                    localReports[inc.id] = inc
+                    repM++
+                }
             }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
         return MergeResult(tM, eM, cM, remM, repM)
     }

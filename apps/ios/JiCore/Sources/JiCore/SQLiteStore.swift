@@ -63,7 +63,24 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
+    private func inTransaction<T>(_ body: () throws -> T) throws -> T {
+        try withLock {
+            try exec("SAVEPOINT ji_tx")
+            do {
+                let value = try body()
+                try exec("RELEASE SAVEPOINT ji_tx")
+                return value
+            } catch {
+                try? exec("ROLLBACK TO SAVEPOINT ji_tx")
+                try? exec("RELEASE SAVEPOINT ji_tx")
+                throw error
+            }
+        }
+    }
+
     private func migrate() throws {
+        _ = try? exec("PRAGMA journal_mode = WAL;")
+        _ = try? exec("PRAGMA synchronous = NORMAL;")
         try exec("""
         PRAGMA foreign_keys = ON;
 
@@ -395,12 +412,43 @@ public final class SQLiteStore: @unchecked Sendable {
     }
 
     public func softDeleteTopic(_ id: String, nowMs: EpochMs = DateKeyFormatter.nowMs()) throws {
-        guard var existing = try getTopicById(id, includeDeleted: false) else { return }
-        existing.deletedAt = nowMs
-        existing.updatedAt = nowMs
-        existing.deviceId = try getDeviceId()
-        existing.syncVersion += 1
-        try upsertTopic(existing)
+        try inTransaction {
+            guard var existing = try getTopicById(id, includeDeleted: false) else { return }
+            let devId = try getDeviceId()
+            existing.deletedAt = nowMs
+            existing.updatedAt = nowMs
+            existing.deviceId = devId
+            existing.syncVersion += 1
+            try upsertTopic(existing)
+
+            let entryStmt = try prepare("""
+                UPDATE event_entries
+                SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1
+                WHERE topic_id = ? AND deleted_at IS NULL
+            """)
+            defer { sqlite3_finalize(entryStmt) }
+            bindInt64(entryStmt, 1, nowMs)
+            bindInt64(entryStmt, 2, nowMs)
+            bindText(entryStmt, 3, devId)
+            bindText(entryStmt, 4, id)
+            guard sqlite3_step(entryStmt) == SQLITE_DONE else {
+                throw SQLiteStoreError.stepFailed("softDeleteTopic.entries")
+            }
+
+            let ruleStmt = try prepare("""
+                UPDATE reminder_rules
+                SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1
+                WHERE topic_id = ? AND deleted_at IS NULL
+            """)
+            defer { sqlite3_finalize(ruleStmt) }
+            bindInt64(ruleStmt, 1, nowMs)
+            bindInt64(ruleStmt, 2, nowMs)
+            bindText(ruleStmt, 3, devId)
+            bindText(ruleStmt, 4, id)
+            guard sqlite3_step(ruleStmt) == SQLITE_DONE else {
+                throw SQLiteStoreError.stepFailed("softDeleteTopic.reminders")
+            }
+        }
     }
 
     private func readTopicRow(_ stmt: OpaquePointer) -> EventTopic {
@@ -427,7 +475,7 @@ public final class SQLiteStore: @unchecked Sendable {
         topicId: String? = nil,
         startMs: EpochMs? = nil,
         endMs: EpochMs? = nil,
-        limit: Int = 5000,
+        limit: Int? = nil,
         includeDeleted: Bool = false
     ) throws -> [EventEntry] {
         try withLock {
@@ -437,13 +485,14 @@ public final class SQLiteStore: @unchecked Sendable {
             if startMs != nil { clauses.append("occurred_at >= ?") }
             if endMs != nil { clauses.append("occurred_at <= ?") }
             let whereSql = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
-            let stmt = try prepare("SELECT * FROM event_entries \(whereSql) ORDER BY occurred_at DESC LIMIT ?")
+            let limitSql = limit != nil ? " LIMIT ?" : ""
+            let stmt = try prepare("SELECT * FROM event_entries \(whereSql) ORDER BY occurred_at DESC\(limitSql)")
             defer { sqlite3_finalize(stmt) }
             var idx: Int32 = 1
             if let topicId { bindText(stmt, idx, topicId); idx += 1 }
             if let startMs { bindInt64(stmt, idx, startMs); idx += 1 }
             if let endMs { bindInt64(stmt, idx, endMs); idx += 1 }
-            sqlite3_bind_int(stmt, idx, Int32(limit))
+            if let limit { sqlite3_bind_int(stmt, idx, Int32(limit)) }
             var rows: [EventEntry] = []
             while sqlite3_step(stmt) == SQLITE_ROW {
                 rows.append(readEntryRow(stmt))
@@ -515,9 +564,9 @@ public final class SQLiteStore: @unchecked Sendable {
         try upsertEntry(existing)
     }
 
-    public func listEntriesWithContext(limit: Int = 5000) throws -> [EntryWithContext] {
+    public func listEntriesWithContext(limit: Int? = nil) throws -> [EntryWithContext] {
         let topics = try listTopics(includeArchived: true, includeDeleted: false)
-        let topicMap = Dictionary(uniqueKeysWithValues: topics.map { ($0.id, $0) })
+        let topicMap = Dictionary(topics.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let entries = try listEntries(limit: limit)
         let contexts = try listContexts(includeDeleted: false)
         let ctxByEntry = Dictionary(grouping: contexts, by: \.entryId)
@@ -573,6 +622,7 @@ public final class SQLiteStore: @unchecked Sendable {
                   raw_payload_json, updated_at, deleted_at, device_id, sync_version
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(entry_id, provider_key) DO UPDATE SET
+                  id = excluded.id,
                   source_mode = excluded.source_mode,
                   captured_at = excluded.captured_at,
                   latitude = excluded.latitude,
@@ -812,25 +862,28 @@ public final class SQLiteStore: @unchecked Sendable {
     }
 
     public func upsertWeatherBaselines(_ rows: [DailyWeatherBaseline]) throws {
-        try withLock {
+        if rows.isEmpty { return }
+        try inTransaction {
+            let stmt = try prepare("""
+                INSERT INTO daily_weather_baseline (
+                  id, city_key, date_key, temp_min_c, temp_max_c, temp_delta_c,
+                  humidity_mean_pct, pm25_mean, updated_at, deleted_at, device_id, sync_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(city_key, date_key) DO UPDATE SET
+                  temp_min_c = excluded.temp_min_c,
+                  temp_max_c = excluded.temp_max_c,
+                  temp_delta_c = excluded.temp_delta_c,
+                  humidity_mean_pct = excluded.humidity_mean_pct,
+                  pm25_mean = excluded.pm25_mean,
+                  updated_at = excluded.updated_at,
+                  deleted_at = excluded.deleted_at,
+                  device_id = excluded.device_id,
+                  sync_version = excluded.sync_version
+            """)
+            defer { sqlite3_finalize(stmt) }
             for row in rows {
-                let stmt = try prepare("""
-                    INSERT INTO daily_weather_baseline (
-                      id, city_key, date_key, temp_min_c, temp_max_c, temp_delta_c,
-                      humidity_mean_pct, pm25_mean, updated_at, deleted_at, device_id, sync_version
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(city_key, date_key) DO UPDATE SET
-                      temp_min_c = excluded.temp_min_c,
-                      temp_max_c = excluded.temp_max_c,
-                      temp_delta_c = excluded.temp_delta_c,
-                      humidity_mean_pct = excluded.humidity_mean_pct,
-                      pm25_mean = excluded.pm25_mean,
-                      updated_at = excluded.updated_at,
-                      deleted_at = excluded.deleted_at,
-                      device_id = excluded.device_id,
-                      sync_version = excluded.sync_version
-                """)
-                defer { sqlite3_finalize(stmt) }
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
                 bindText(stmt, 1, row.id)
                 bindText(stmt, 2, row.cityKey)
                 bindText(stmt, 3, row.dateKey)
@@ -860,7 +913,7 @@ public final class SQLiteStore: @unchecked Sendable {
             deviceId: deviceId,
             records: SyncEnvelopeRecords(
                 topics: try listTopics(includeArchived: true, includeDeleted: true),
-                entries: try listEntries(limit: 50_000, includeDeleted: true),
+                entries: try listEntries(limit: nil, includeDeleted: true),
                 contexts: try listContexts(includeDeleted: true),
                 reminders: try listReminderRules(includeDeleted: true),
                 reports: try listReports(includeDeleted: true)
@@ -869,58 +922,71 @@ public final class SQLiteStore: @unchecked Sendable {
     }
 
     public func mergeSyncEnvelope(_ envelope: SyncEnvelope) throws -> MergeResult {
-        var result = MergeResult()
+        try inTransaction {
+            var result = MergeResult()
 
-        let localTopics = Dictionary(
-            uniqueKeysWithValues: try listTopics(includeArchived: true, includeDeleted: true).map { ($0.id, $0) }
-        )
-        for incoming in envelope.records.topics {
-            if SyncMerge.shouldIncomingWin(local: localTopics[incoming.id], incoming: incoming) {
-                try upsertTopic(incoming)
-                result.topicsMerged += 1
+            var localTopics = Dictionary(
+                try listTopics(includeArchived: true, includeDeleted: true).map { ($0.id, $0) },
+                uniquingKeysWith: { a, b in SyncMerge.shouldIncomingWin(local: a, incoming: b) ? b : a }
+            )
+            for incoming in envelope.records.topics {
+                if SyncMerge.shouldIncomingWin(local: localTopics[incoming.id], incoming: incoming) {
+                    try upsertTopic(incoming)
+                    localTopics[incoming.id] = incoming
+                    result.topicsMerged += 1
+                }
             }
-        }
 
-        let localEntries = Dictionary(
-            uniqueKeysWithValues: try listEntries(limit: 50_000, includeDeleted: true).map { ($0.id, $0) }
-        )
-        for incoming in envelope.records.entries {
-            if SyncMerge.shouldIncomingWin(local: localEntries[incoming.id], incoming: incoming) {
-                try upsertEntry(incoming)
-                result.entriesMerged += 1
+            var localEntries = Dictionary(
+                try listEntries(limit: nil, includeDeleted: true).map { ($0.id, $0) },
+                uniquingKeysWith: { a, b in SyncMerge.shouldIncomingWin(local: a, incoming: b) ? b : a }
+            )
+            for incoming in envelope.records.entries {
+                if SyncMerge.shouldIncomingWin(local: localEntries[incoming.id], incoming: incoming) {
+                    try upsertEntry(incoming)
+                    localEntries[incoming.id] = incoming
+                    result.entriesMerged += 1
+                }
             }
-        }
 
-        let localContexts = Dictionary(
-            uniqueKeysWithValues: try listContexts(includeDeleted: true).map { ($0.id, $0) }
-        )
-        for incoming in envelope.records.contexts {
-            if SyncMerge.shouldIncomingWin(local: localContexts[incoming.id], incoming: incoming) {
-                try upsertContextSnapshot(incoming)
-                result.contextsMerged += 1
+            var localContexts = Dictionary(
+                try listContexts(includeDeleted: true).map { ("\($0.entryId)::\($0.providerKey)", $0) },
+                uniquingKeysWith: { a, b in SyncMerge.shouldIncomingWin(local: a, incoming: b) ? b : a }
+            )
+            for incoming in envelope.records.contexts {
+                let key = "\(incoming.entryId)::\(incoming.providerKey)"
+                if SyncMerge.shouldIncomingWin(local: localContexts[key], incoming: incoming) {
+                    try upsertContextSnapshot(incoming)
+                    localContexts[key] = incoming
+                    result.contextsMerged += 1
+                }
             }
-        }
 
-        let localReminders = Dictionary(
-            uniqueKeysWithValues: try listReminderRules(includeDeleted: true).map { ($0.id, $0) }
-        )
-        for incoming in envelope.records.reminders {
-            if SyncMerge.shouldIncomingWin(local: localReminders[incoming.id], incoming: incoming) {
-                try upsertReminderRule(incoming)
-                result.remindersMerged += 1
+            var localReminders = Dictionary(
+                try listReminderRules(includeDeleted: true).map { ($0.id, $0) },
+                uniquingKeysWith: { a, b in SyncMerge.shouldIncomingWin(local: a, incoming: b) ? b : a }
+            )
+            for incoming in envelope.records.reminders {
+                if SyncMerge.shouldIncomingWin(local: localReminders[incoming.id], incoming: incoming) {
+                    try upsertReminderRule(incoming)
+                    localReminders[incoming.id] = incoming
+                    result.remindersMerged += 1
+                }
             }
-        }
 
-        let localReports = Dictionary(
-            uniqueKeysWithValues: try listReports(includeDeleted: true).map { ($0.id, $0) }
-        )
-        for incoming in envelope.records.reports {
-            if SyncMerge.shouldIncomingWin(local: localReports[incoming.id], incoming: incoming) {
-                try upsertReport(incoming)
-                result.reportsMerged += 1
+            var localReports = Dictionary(
+                try listReports(includeDeleted: true).map { ($0.id, $0) },
+                uniquingKeysWith: { a, b in SyncMerge.shouldIncomingWin(local: a, incoming: b) ? b : a }
+            )
+            for incoming in envelope.records.reports {
+                if SyncMerge.shouldIncomingWin(local: localReports[incoming.id], incoming: incoming) {
+                    try upsertReport(incoming)
+                    localReports[incoming.id] = incoming
+                    result.reportsMerged += 1
+                }
             }
-        }
 
-        return result
+            return result
+        }
     }
 }

@@ -225,7 +225,7 @@ class JiAppController(context: Context) {
     }
 
     fun triggerEnrichment(entryId: String, overrideCityKey: String? = null) {
-        val target = store.listEntries().firstOrNull { it.id == entryId } ?: return
+        val target = store.getEntryById(entryId) ?: return
         val city = if (overrideCityKey != null) PresetCity.lookup(overrideCityKey) else defaultCity
         val devId = store.getDeviceId()
         val qw = qweatherConfig

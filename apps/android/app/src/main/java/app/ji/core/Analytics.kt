@@ -514,18 +514,19 @@ object JiAnalytics {
     ): List<CrossTopicLink> {
         val targetTopic = topics.firstOrNull { it.id == targetTopicId } ?: return emptyList()
         val datesByTopic = mutableMapOf<String, MutableSet<String>>()
-        val allDates = mutableListOf<LocalDate>()
+        var minDate: LocalDate? = null
+        var maxDate: LocalDate? = null
 
         for (item in allEntries) {
             val ld = Instant.ofEpochMilli(item.entry.occurredAt).atZone(zone).toLocalDate()
-            allDates.add(ld)
+            if (minDate == null || ld.isBefore(minDate)) minDate = ld
+            if (maxDate == null || ld.isAfter(maxDate)) maxDate = ld
             datesByTopic.getOrPut(item.entry.topicId) { mutableSetOf() }.add(ld.toString())
         }
         val targetDates = datesByTopic[targetTopicId] ?: return emptyList()
-        if (targetDates.size < minCoOccurrences || allDates.isEmpty()) return emptyList()
-
-        val first = allDates.min()
-        val last = allDates.max()
+        val first = minDate ?: return emptyList()
+        val last = maxDate ?: return emptyList()
+        if (targetDates.size < minCoOccurrences) return emptyList()
         val span = mutableListOf<String>()
         var cursor = first
         while (!cursor.isAfter(last)) {

@@ -249,8 +249,9 @@ export class RecordingService {
     topicId?: string;
     limit?: number;
   }): Promise<EntryWithContext[]> {
+    const effectiveLimit = options === undefined ? 50 : options.limit;
     const [entries, topics] = await Promise.all([
-      this.store.listEntries({ topicId: options?.topicId, limit: options?.limit ?? 50 }),
+      this.store.listEntries({ topicId: options?.topicId, limit: effectiveLimit }),
       this.store.listTopics(true),
     ]);
     const topicMap = new Map(topics.map((t) => [t.id, t]));

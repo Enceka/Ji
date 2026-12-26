@@ -135,6 +135,28 @@ export class MemoryStore implements JiStore {
       deviceId,
       syncVersion: existing.syncVersion + 1,
     };
+    for (const [eid, entry] of Object.entries(this.state.entries)) {
+      if (entry.topicId === id && entry.deletedAt === null) {
+        this.state.entries[eid] = {
+          ...entry,
+          deletedAt: nowMs,
+          updatedAt: nowMs,
+          deviceId,
+          syncVersion: entry.syncVersion + 1,
+        };
+      }
+    }
+    for (const [rid, rule] of Object.entries(this.state.reminders)) {
+      if (rule.topicId === id && rule.deletedAt === null) {
+        this.state.reminders[rid] = {
+          ...rule,
+          deletedAt: nowMs,
+          updatedAt: nowMs,
+          deviceId,
+          syncVersion: rule.syncVersion + 1,
+        };
+      }
+    }
     this.persistToBrowser();
   }
 

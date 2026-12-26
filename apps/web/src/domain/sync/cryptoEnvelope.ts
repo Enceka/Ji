@@ -30,20 +30,34 @@ export function isE2eeSupported(): boolean {
 }
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_DECODE = (() => {
+  const table = new Int16Array(128).fill(-1);
+  for (let i = 0; i < B64_CHARS.length; i++) {
+    table[B64_CHARS.charCodeAt(i)] = i;
+  }
+  return table;
+})();
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
+  const chunks: string[] = [];
+  let buf = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i];
     const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
     const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
     const triple = (a << 16) | (b << 8) | c;
-    out += B64_CHARS[(triple >>> 18) & 0x3f];
-    out += B64_CHARS[(triple >>> 12) & 0x3f];
-    out += i + 1 < bytes.length ? B64_CHARS[(triple >>> 6) & 0x3f] : '=';
-    out += i + 2 < bytes.length ? B64_CHARS[triple & 0x3f] : '=';
+    buf +=
+      B64_CHARS[(triple >>> 18) & 0x3f] +
+      B64_CHARS[(triple >>> 12) & 0x3f] +
+      (i + 1 < bytes.length ? B64_CHARS[(triple >>> 6) & 0x3f] : '=') +
+      (i + 2 < bytes.length ? B64_CHARS[triple & 0x3f] : '=');
+    if (buf.length >= 32768) {
+      chunks.push(buf);
+      buf = '';
+    }
   }
-  return out;
+  if (buf.length > 0) chunks.push(buf);
+  return chunks.join('');
 }
 
 export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
@@ -57,10 +71,14 @@ export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 
   let outIdx = 0;
   for (let i = 0; i < clean.length; i += 4) {
-    const v0 = B64_CHARS.indexOf(clean[i]);
-    const v1 = B64_CHARS.indexOf(clean[i + 1]);
-    const v2 = clean[i + 2] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 2]);
-    const v3 = clean[i + 3] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 3]);
+    const c0 = clean.charCodeAt(i);
+    const c1 = clean.charCodeAt(i + 1);
+    const c2 = clean.charCodeAt(i + 2);
+    const c3 = clean.charCodeAt(i + 3);
+    const v0 = c0 < 128 ? B64_DECODE[c0] : -1;
+    const v1 = c1 < 128 ? B64_DECODE[c1] : -1;
+    const v2 = c2 === 61 ? 0 : c2 < 128 ? B64_DECODE[c2] : -1;
+    const v3 = c3 === 61 ? 0 : c3 < 128 ? B64_DECODE[c3] : -1;
     if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
       throw new SyncCryptoError('加密数据包含非法字符');
     }

@@ -606,102 +606,273 @@ impl SqliteStore {
 
     pub fn merge_sync_envelope(&self, incoming: &SyncEnvelope) -> Result<MergeResult, StoreError> {
         let mut res = MergeResult::default();
+        let tx = self.conn.unchecked_transaction()?;
 
-        for topic in &incoming.records.topics {
-            let local: Option<(EpochMs, String)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, device_id FROM event_topics WHERE id = ?1",
-                    params![topic.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let win = match local {
-                None => true,
-                Some((lu, ld)) => should_incoming_win(lu, &ld, topic.updated_at, &topic.device_id),
-            };
-            if win {
-                self.upsert_topic(topic)?;
-                res.topics_merged += 1;
+        {
+            let mut local_topics: HashMap<String, (EpochMs, String)> = HashMap::new();
+            {
+                let mut q = tx.prepare("SELECT id, updated_at, device_id FROM event_topics")?;
+                let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+                for row in rows {
+                    let (id, u, d) = row?;
+                    local_topics.insert(id, (u, d));
+                }
+            }
+            let mut upsert = tx.prepare(
+                "INSERT INTO event_topics(
+                    id, name, icon, color_token, severity_scale, quick_tags_json, enabled_providers_json,
+                    is_archived, created_at, updated_at, deleted_at, device_id, sync_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name, icon=excluded.icon, color_token=excluded.color_token,
+                    severity_scale=excluded.severity_scale, quick_tags_json=excluded.quick_tags_json,
+                    enabled_providers_json=excluded.enabled_providers_json, is_archived=excluded.is_archived,
+                    updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+                    device_id=excluded.device_id, sync_version=excluded.sync_version",
+            )?;
+            for topic in &incoming.records.topics {
+                let win = match local_topics.get(&topic.id) {
+                    None => true,
+                    Some((lu, ld)) => should_incoming_win(*lu, ld, topic.updated_at, &topic.device_id),
+                };
+                if win {
+                    let tags_json = serde_json::to_string(&topic.quick_tags)?;
+                    let providers_json = serde_json::to_string(&topic.enabled_providers)?;
+                    upsert.execute(params![
+                        topic.id,
+                        topic.name,
+                        topic.icon,
+                        topic.color_token,
+                        topic.severity_scale,
+                        tags_json,
+                        providers_json,
+                        if topic.is_archived { 1 } else { 0 },
+                        topic.created_at,
+                        topic.updated_at,
+                        topic.deleted_at,
+                        topic.device_id,
+                        topic.sync_version,
+                    ])?;
+                    local_topics.insert(topic.id.clone(), (topic.updated_at, topic.device_id.clone()));
+                    res.topics_merged += 1;
+                }
             }
         }
 
-        for entry in &incoming.records.entries {
-            let local: Option<(EpochMs, String)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, device_id FROM event_entries WHERE id = ?1",
-                    params![entry.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let win = match local {
-                None => true,
-                Some((lu, ld)) => should_incoming_win(lu, &ld, entry.updated_at, &entry.device_id),
-            };
-            if win {
-                self.upsert_entry(entry)?;
-                res.entries_merged += 1;
+        {
+            let mut local_entries: HashMap<String, (EpochMs, String)> = HashMap::new();
+            {
+                let mut q = tx.prepare("SELECT id, updated_at, device_id FROM event_entries")?;
+                let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+                for row in rows {
+                    let (id, u, d) = row?;
+                    local_entries.insert(id, (u, d));
+                }
+            }
+            let mut upsert = tx.prepare(
+                "INSERT INTO event_entries(
+                    id, topic_id, occurred_at, recorded_at, is_backfill, severity, tags_json, note,
+                    enrichment_status, updated_at, deleted_at, device_id, sync_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                    topic_id=excluded.topic_id, occurred_at=excluded.occurred_at, recorded_at=excluded.recorded_at,
+                    is_backfill=excluded.is_backfill, severity=excluded.severity, tags_json=excluded.tags_json,
+                    note=excluded.note, enrichment_status=excluded.enrichment_status,
+                    updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+                    device_id=excluded.device_id, sync_version=excluded.sync_version",
+            )?;
+            for entry in &incoming.records.entries {
+                let win = match local_entries.get(&entry.id) {
+                    None => true,
+                    Some((lu, ld)) => should_incoming_win(*lu, ld, entry.updated_at, &entry.device_id),
+                };
+                if win {
+                    let tags_json = serde_json::to_string(&entry.tags)?;
+                    upsert.execute(params![
+                        entry.id,
+                        entry.topic_id,
+                        entry.occurred_at,
+                        entry.recorded_at,
+                        if entry.is_backfill { 1 } else { 0 },
+                        entry.severity,
+                        tags_json,
+                        entry.note,
+                        entry.enrichment_status.as_str(),
+                        entry.updated_at,
+                        entry.deleted_at,
+                        entry.device_id,
+                        entry.sync_version,
+                    ])?;
+                    local_entries.insert(entry.id.clone(), (entry.updated_at, entry.device_id.clone()));
+                    res.entries_merged += 1;
+                }
             }
         }
 
-        for snap in &incoming.records.contexts {
-            let local: Option<(EpochMs, String)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, device_id FROM context_snapshots WHERE entry_id = ?1 AND provider_key = ?2",
-                    params![snap.entry_id, snap.provider_key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let win = match local {
-                None => true,
-                Some((lu, ld)) => should_incoming_win(lu, &ld, snap.updated_at, &snap.device_id),
-            };
-            if win {
-                self.upsert_context_snapshot(snap)?;
-                res.contexts_merged += 1;
+        {
+            let mut local_contexts: HashMap<(String, String), (EpochMs, String)> = HashMap::new();
+            {
+                let mut q = tx.prepare(
+                    "SELECT entry_id, provider_key, updated_at, device_id FROM context_snapshots",
+                )?;
+                let rows = q.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (eid, pk, u, d) = row?;
+                    local_contexts.insert((eid, pk), (u, d));
+                }
+            }
+            let mut upsert = tx.prepare(
+                "INSERT INTO context_snapshots(
+                    id, entry_id, provider_key, source_mode, captured_at, latitude, longitude,
+                    location_label, temperature_c, humidity_pct, pressure_hpa, temp_delta_24h_c,
+                    aqi, pm25, weather_code, raw_payload_json, updated_at, deleted_at, device_id, sync_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
+                 ON CONFLICT(entry_id, provider_key) DO UPDATE SET
+                    id=excluded.id, source_mode=excluded.source_mode, captured_at=excluded.captured_at,
+                    latitude=excluded.latitude, longitude=excluded.longitude, location_label=excluded.location_label,
+                    temperature_c=excluded.temperature_c, humidity_pct=excluded.humidity_pct,
+                    pressure_hpa=excluded.pressure_hpa, temp_delta_24h_c=excluded.temp_delta_24h_c,
+                    aqi=excluded.aqi, pm25=excluded.pm25, weather_code=excluded.weather_code,
+                    raw_payload_json=excluded.raw_payload_json, updated_at=excluded.updated_at,
+                    deleted_at=excluded.deleted_at, device_id=excluded.device_id, sync_version=excluded.sync_version",
+            )?;
+            for snap in &incoming.records.contexts {
+                let key = (snap.entry_id.clone(), snap.provider_key.clone());
+                let win = match local_contexts.get(&key) {
+                    None => true,
+                    Some((lu, ld)) => should_incoming_win(*lu, ld, snap.updated_at, &snap.device_id),
+                };
+                if win {
+                    upsert.execute(params![
+                        snap.id,
+                        snap.entry_id,
+                        snap.provider_key,
+                        snap.source_mode.as_str(),
+                        snap.captured_at,
+                        snap.latitude,
+                        snap.longitude,
+                        snap.location_label,
+                        snap.temperature_c,
+                        snap.humidity_pct,
+                        snap.pressure_hpa,
+                        snap.temp_delta_24h_c,
+                        snap.aqi,
+                        snap.pm25,
+                        snap.weather_code,
+                        snap.raw_payload_json,
+                        snap.updated_at,
+                        snap.deleted_at,
+                        snap.device_id,
+                        snap.sync_version,
+                    ])?;
+                    local_contexts.insert(key, (snap.updated_at, snap.device_id.clone()));
+                    res.contexts_merged += 1;
+                }
             }
         }
 
-        for rem in &incoming.records.reminders {
-            let local: Option<(EpochMs, String)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, device_id FROM reminder_rules WHERE id = ?1",
-                    params![rem.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let win = match local {
-                None => true,
-                Some((lu, ld)) => should_incoming_win(lu, &ld, rem.updated_at, &rem.device_id),
-            };
-            if win {
-                self.upsert_reminder(rem)?;
-                res.reminders_merged += 1;
+        {
+            let mut local_reminders: HashMap<String, (EpochMs, String)> = HashMap::new();
+            {
+                let mut q = tx.prepare("SELECT id, updated_at, device_id FROM reminder_rules")?;
+                let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+                for row in rows {
+                    let (id, u, d) = row?;
+                    local_reminders.insert(id, (u, d));
+                }
+            }
+            let mut upsert = tx.prepare(
+                "INSERT INTO reminder_rules(
+                    id, topic_id, enabled, strategy, trigger_time_hhmm, lookback_hours,
+                    updated_at, deleted_at, device_id, sync_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+                 ON CONFLICT(id) DO UPDATE SET
+                    topic_id=excluded.topic_id, enabled=excluded.enabled, strategy=excluded.strategy,
+                    trigger_time_hhmm=excluded.trigger_time_hhmm, lookback_hours=excluded.lookback_hours,
+                    updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+                    device_id=excluded.device_id, sync_version=excluded.sync_version",
+            )?;
+            for rem in &incoming.records.reminders {
+                let win = match local_reminders.get(&rem.id) {
+                    None => true,
+                    Some((lu, ld)) => should_incoming_win(*lu, ld, rem.updated_at, &rem.device_id),
+                };
+                if win {
+                    upsert.execute(params![
+                        rem.id,
+                        rem.topic_id,
+                        if rem.enabled { 1 } else { 0 },
+                        rem.strategy.as_str(),
+                        rem.trigger_time_hhmm,
+                        rem.lookback_hours,
+                        rem.updated_at,
+                        rem.deleted_at,
+                        rem.device_id,
+                        rem.sync_version,
+                    ])?;
+                    local_reminders.insert(rem.id.clone(), (rem.updated_at, rem.device_id.clone()));
+                    res.reminders_merged += 1;
+                }
             }
         }
 
-        for rep in &incoming.records.reports {
-            let local: Option<(EpochMs, String)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, device_id FROM analysis_reports WHERE id = ?1",
-                    params![rep.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let win = match local {
-                None => true,
-                Some((lu, ld)) => should_incoming_win(lu, &ld, rep.updated_at, &rep.device_id),
-            };
-            if win {
-                self.upsert_report(rep)?;
-                res.reports_merged += 1;
+        {
+            let mut local_reports: HashMap<String, (EpochMs, String)> = HashMap::new();
+            {
+                let mut q = tx.prepare("SELECT id, updated_at, device_id FROM analysis_reports")?;
+                let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+                for row in rows {
+                    let (id, u, d) = row?;
+                    local_reports.insert(id, (u, d));
+                }
+            }
+            let mut upsert = tx.prepare(
+                "INSERT INTO analysis_reports(
+                    id, topic_id, period_type, period_key, engine_type, model_name,
+                    summary_json, markdown_content, created_at, updated_at, deleted_at, device_id, sync_version
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                    topic_id=excluded.topic_id, period_type=excluded.period_type, period_key=excluded.period_key,
+                    engine_type=excluded.engine_type, model_name=excluded.model_name,
+                    summary_json=excluded.summary_json, markdown_content=excluded.markdown_content,
+                    updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+                    device_id=excluded.device_id, sync_version=excluded.sync_version",
+            )?;
+            for rep in &incoming.records.reports {
+                let win = match local_reports.get(&rep.id) {
+                    None => true,
+                    Some((lu, ld)) => should_incoming_win(*lu, ld, rep.updated_at, &rep.device_id),
+                };
+                if win {
+                    upsert.execute(params![
+                        rep.id,
+                        rep.topic_id,
+                        rep.period_type.as_str(),
+                        rep.period_key,
+                        rep.engine_type,
+                        rep.model_name,
+                        rep.summary_json,
+                        rep.markdown_content,
+                        rep.created_at,
+                        rep.updated_at,
+                        rep.deleted_at,
+                        rep.device_id,
+                        rep.sync_version,
+                    ])?;
+                    local_reports.insert(rep.id.clone(), (rep.updated_at, rep.device_id.clone()));
+                    res.reports_merged += 1;
+                }
             }
         }
 
+        tx.commit()?;
         Ok(res)
     }
 

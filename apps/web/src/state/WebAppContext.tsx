@@ -242,18 +242,29 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
 
     const [everyTopic, entries, savedReports] = await Promise.all([
       svc.listTopics(true),
-      svc.listRecentEntriesWithContext({ limit: 5000 }),
+      svc.listRecentEntriesWithContext({}),
       anaSvc ? anaSvc.listReports() : Promise.resolve([]),
     ]);
     const activeTopics = everyTopic.filter((t) => !t.isArchived);
 
+    const nowDate = new Date();
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1, 0, 0, 0, 0).getTime();
+    const monthEndMs = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
     const counts: Record<string, number> = {};
+    for (const t of activeTopics) counts[t.id] = 0;
+    for (const item of entries) {
+      if (
+        item.entry.occurredAt >= monthStartMs &&
+        item.entry.occurredAt <= monthEndMs &&
+        counts[item.entry.topicId] !== undefined
+      ) {
+        counts[item.entry.topicId] += 1;
+      }
+    }
+
     const sevLabelMap: Record<string, string[]> = {};
-    await Promise.all([
-      ...activeTopics.map(async (t) => {
-        counts[t.id] = await svc.countTopicEntriesInMonth(t.id);
-      }),
-      ...everyTopic.map(async (t) => {
+    await Promise.all(
+      everyTopic.map(async (t) => {
         const raw = await store.getMeta(`topic_sev_labels:${t.id}`);
         if (raw) {
           try {
@@ -263,8 +274,8 @@ export function WebAppProvider({ children }: { children: React.ReactNode }) {
             // ignore
           }
         }
-      }),
-    ]);
+      })
+    );
 
     let prompt: YesterdayPrompt | null = null;
     let primaryRule: ReminderRule | null = null;

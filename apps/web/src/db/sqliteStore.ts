@@ -243,6 +243,18 @@ export class SqliteStore implements JiStore {
        WHERE id = ?`,
       [nowMs, nowMs, deviceId, id]
     );
+    await this.sql.run(
+      `UPDATE event_entries
+       SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1
+       WHERE topic_id = ? AND deleted_at IS NULL`,
+      [nowMs, nowMs, deviceId, id]
+    );
+    await this.sql.run(
+      `UPDATE reminder_rules
+       SET deleted_at = ?, updated_at = ?, device_id = ?, sync_version = sync_version + 1
+       WHERE topic_id = ? AND deleted_at IS NULL`,
+      [nowMs, nowMs, deviceId, id]
+    );
   }
 
   async listEntries(options?: {
@@ -346,14 +358,21 @@ export class SqliteStore implements JiStore {
 
   async listContextsByEntryIds(entryIds: string[]): Promise<ContextSnapshot[]> {
     if (entryIds.length === 0) return [];
-    const placeholders = entryIds.map(() => '?').join(', ');
-    const rows = await this.sql.getAll(
-      `SELECT * FROM context_snapshots
-       WHERE deleted_at IS NULL AND entry_id IN (${placeholders})
-       ORDER BY captured_at DESC`,
-      entryIds
-    );
-    return rows.map(mapContextRow);
+    const chunkSize = 500;
+    const out: ContextSnapshot[] = [];
+    for (let i = 0; i < entryIds.length; i += chunkSize) {
+      const chunk = entryIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.sql.getAll(
+        `SELECT * FROM context_snapshots
+         WHERE deleted_at IS NULL AND entry_id IN (${placeholders})
+         ORDER BY captured_at DESC`,
+        chunk
+      );
+      for (const r of rows) out.push(mapContextRow(r));
+    }
+    out.sort((a, b) => b.capturedAt - a.capturedAt);
+    return out;
   }
 
   async upsertContextSnapshot(snapshot: ContextSnapshot): Promise<void> {
@@ -366,6 +385,7 @@ export class SqliteStore implements JiStore {
         updated_at, deleted_at, device_id, sync_version
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(entry_id, provider_key) DO UPDATE SET
+        id = excluded.id,
         source_mode = excluded.source_mode,
         captured_at = excluded.captured_at,
         latitude = excluded.latitude,

@@ -321,4 +321,247 @@ final class ConformanceAndCoreTests: XCTestCase {
         }
         XCTAssertTrue(found.contains(where: { $0.url == server.lanUrl }))
     }
+
+    // MARK: - Large Dataset Stress Test (6,000 Entries on Disk + E2EE Peer Sync + Cascading Tombstones)
+
+    func testLargeDatasetOnDiskSQLiteAnalyticsAndPeerSync() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ji-ios-large-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dbPathA = tmpDir.appendingPathComponent("a.sqlite3").path
+        let dbPathB = tmpDir.appendingPathComponent("b.sqlite3").path
+        let storeA = try SQLiteStore(path: dbPathA)
+        let storeB = try SQLiteStore(path: dbPathB)
+        try storeA.ensureDefaultTopics(nowMs: 1_704_067_200_000) // 2024-01-01
+        let topics = try storeA.listTopics()
+        XCTAssertEqual(topics.count, 4)
+
+        let rhinitis = topics[0]
+        let migraine = topics[1]
+        let coffee = topics[2]
+        let lateSleep = topics[3]
+        let devA = try storeA.getDeviceId()
+        let startMs: EpochMs = try XCTUnwrap(DateKeyFormatter.parseLocalDateKey("2024-01-01", hour: 0, minute: 0))
+        let dayMs: EpochMs = 86_400_000
+
+        // 0. Verify 6,000 UUIDv7 IDs are strictly monotonic under same-millisecond bursts
+        let burstIds = (0..<6000).map { UUIDv7.generate(nowMs: startMs + Int64($0 / 25)) }
+        XCTAssertEqual(Set(burstIds).count, 6000)
+        for i in 1..<burstIds.count {
+            XCTAssertLessThan(burstIds[i - 1], burstIds[i])
+        }
+
+        // 1. Verify fast civil DateKeyFormatter parity with Foundation Calendar across leap years
+        var refCal = Calendar(identifier: .gregorian)
+        refCal.timeZone = .current
+        for step in stride(from: 0, to: 800, by: 17) {
+            let probeMs = startMs + Int64(step) * dayMs + 32_400_000
+            let fastKey = DateKeyFormatter.formatLocalDateKey(ms: probeMs)
+            let d = Date(timeIntervalSince1970: Double(probeMs) / 1000.0)
+            let c = refCal.dateComponents([.year, .month, .day], from: d)
+            let refKey = String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+            XCTAssertEqual(fastKey, refKey)
+        }
+
+        // 2. Seed 730 days (2 years) of weather baselines
+        var baselines: [DailyWeatherBaseline] = []
+        baselines.reserveCapacity(730)
+        for d in 0..<730 {
+            let ts = startMs + Int64(d) * dayMs
+            let isDry = d % 5 == 0
+            baselines.append(DailyWeatherBaseline(
+                id: "base-\(d)",
+                cityKey: "nanjing",
+                dateKey: DateKeyFormatter.formatLocalDateKey(ms: ts),
+                tempMinC: isDry ? 2.0 : 13.0,
+                tempMaxC: isDry ? 15.0 : 21.0,
+                tempDeltaC: isDry ? 13.0 : 8.0,
+                humidityMeanPct: isDry ? 25.0 : 58.0,
+                pm25Mean: d % 9 == 0 ? 88.0 : 32.0,
+                updatedAt: ts,
+                deviceId: devA
+            ))
+        }
+        try storeA.upsertWeatherBaselines(baselines)
+        XCTAssertEqual(try storeA.listWeatherBaselines(cityKey: "nanjing").count, 730)
+
+        // 3. Build 6,000 entries (> old 5,000 cap!) + 6,000 context snapshots
+        var entries: [EventEntry] = []
+        var contexts: [ContextSnapshot] = []
+        entries.reserveCapacity(6000)
+        contexts.reserveCapacity(6000)
+
+        for i in 0..<6000 {
+            let topic: EventTopic
+            let dayOffset: Int
+            let hourMs: Int64
+            if i < 2400 {
+                topic = rhinitis
+                dayOffset = (i % 5 < 4) ? ((i * 5) % 725) - (((i * 5) % 725) % 5) : (i % 725)
+                hourMs = 8 * 3_600_000
+            } else if i < 3600 {
+                topic = coffee
+                dayOffset = ((i - 2400) * 3) % 720
+                hourMs = 14 * 3_600_000
+            } else if i < 4800 {
+                topic = migraine
+                let k = i - 3600
+                dayOffset = (k % 5 < 4) ? (((k * 3) % 720) + 1) : ((k * 2 + 3) % 720)
+                hourMs = 21 * 3_600_000
+            } else {
+                topic = lateSleep
+                dayOffset = (i - 4800) % 725
+                hourMs = 23 * 3_600_000
+            }
+
+            let occurredAt = startMs + Int64(dayOffset) * dayMs + hourMs + Int64(i % 60) * 60_000
+            let eid = UUIDv7.generate(nowMs: occurredAt + Int64(i % 500))
+            let isDry = dayOffset % 5 == 0
+            entries.append(EventEntry(
+                id: eid,
+                topicId: topic.id,
+                occurredAt: occurredAt,
+                recordedAt: occurredAt + 60_000,
+                isBackfill: i % 8 == 0,
+                severity: topic.severityScale <= 1 ? 1 : ((i % topic.severityScale) + 1),
+                tags: topic.quickTags.isEmpty ? [] : [topic.quickTags[i % topic.quickTags.count]],
+                note: i % 5 == 0 ? "第\(i)条大数据集备注：侧卧与空调干燥" : "",
+                enrichmentStatus: .done,
+                updatedAt: occurredAt + 1000,
+                deviceId: devA
+            ))
+            contexts.append(ContextSnapshot(
+                id: "ctx-\(i)",
+                entryId: eid,
+                providerKey: "open_meteo_weather",
+                sourceMode: .live,
+                capturedAt: occurredAt + 500,
+                latitude: 32.06,
+                longitude: 118.79,
+                locationLabel: "南京",
+                temperatureC: isDry ? 3.5 : 17.5,
+                humidityPct: isDry ? 24.0 : 59.0,
+                pressureHpa: 1015.0,
+                tempDelta24hC: isDry ? 12.0 : 6.0,
+                aqi: isDry ? 85 : 40,
+                pm25: isDry ? 80.0 : 28.0,
+                weatherCode: "0",
+                rawPayloadJson: "{\"weatherText\":\"晴\",\"sleepHours\":6.8}",
+                updatedAt: occurredAt + 1000,
+                deviceId: devA
+            ))
+        }
+
+        // Include an intentional duplicate ID in incoming envelope to verify uniquingKeysWith safety
+        var incomingEntriesWithDup = entries
+        var newerDup = entries[0]
+        newerDup.note = "更新后的首条备注"
+        newerDup.updatedAt += 5000
+        incomingEntriesWithDup.append(newerDup)
+
+        let bulkEnv = SyncEnvelope(
+            schemaVersion: 1,
+            exportedAt: startMs + 900 * dayMs,
+            deviceId: devA,
+            records: SyncEnvelopeRecords(
+                topics: topics,
+                entries: incomingEntriesWithDup,
+                contexts: contexts,
+                reminders: [
+                    ReminderRule(
+                        id: UUIDv7.generate(nowMs: startMs + 10),
+                        topicId: lateSleep.id,
+                        enabled: true,
+                        updatedAt: startMs + 10,
+                        deviceId: devA
+                    )
+                ],
+                reports: []
+            )
+        )
+
+        let t0 = Date()
+        let merged = try storeA.mergeSyncEnvelope(bulkEnv)
+        let mergeElapsed = Date().timeIntervalSince(t0)
+        XCTAssertEqual(merged.entriesMerged, 6001)
+        XCTAssertEqual(merged.contextsMerged, 6000)
+        XCTAssertLessThan(mergeElapsed, 4.0, "On-disk single-transaction merge took too long: \(mergeElapsed)s")
+
+        // Verify no 5,000-row truncation
+        let loaded = try storeA.listEntriesWithContext()
+        XCTAssertEqual(loaded.count, 6000)
+
+        // 4. Verify (entryId, providerKey) context LWW does NOT overwrite newer snapshot when ID differs
+        var staleCtx = contexts[0]
+        staleCtx.id = "ctx-stale-other-id"
+        staleCtx.temperatureC = -88.0
+        staleCtx.updatedAt = entries[0].occurredAt + 100 // older than +1000
+        let staleRes = try storeA.mergeSyncEnvelope(SyncEnvelope(
+            schemaVersion: 1,
+            exportedAt: startMs,
+            deviceId: "dev-other",
+            records: SyncEnvelopeRecords(topics: [], entries: [], contexts: [staleCtx], reminders: [], reports: [])
+        ))
+        XCTAssertEqual(staleRes.contextsMerged, 0)
+
+        // 5. Verify analytics, lift, cross-topic lag, digest token budget, and CSV on 6,000 records
+        let rhinitisLoaded = loaded.filter { $0.entry.topicId == rhinitis.id }
+        XCTAssertEqual(rhinitisLoaded.count, 2400)
+        let yearSum = JiAnalytics.buildYearSummary(entries: rhinitisLoaded, year: 2024)
+        XCTAssertEqual(yearSum.heatmapDays.count, 366)
+
+        let corr = JiAnalytics.analyzeLocalCorrelations(entries: rhinitisLoaded, baselines: baselines)
+        let dryLift = try XCTUnwrap(corr.riskLifts.first(where: { $0.key == "humidity_lt_35" }))
+        XCTAssertGreaterThan(dryLift.relativeRisk ?? 0, 2.0)
+
+        let cross = JiAnalytics.analyzeCrossTopicLinks(targetTopicId: migraine.id, topics: topics, allEntries: loaded)
+        let coffeeLink = try XCTUnwrap(cross.first(where: { $0.sourceTopicId == coffee.id }))
+        XCTAssertEqual(coffeeLink.lagDays, 1)
+
+        let digestJson = JiAnalytics.buildAnalysisDigestJson(
+            topicName: rhinitis.name,
+            periodType: .year,
+            periodKey: "2024",
+            entries: rhinitisLoaded,
+            baselines: baselines,
+            crossTopicLinks: cross
+        )
+        XCTAssertLessThan(digestJson.utf8.count, 6500)
+        XCTAssertFalse(digestJson.contains("118.79"))
+
+        let csv = JiAnalytics.exportEntriesToCsv(loaded)
+        XCTAssertEqual(csv.components(separatedBy: "\n").count, 6001)
+
+        // 6. Verify cascading softDeleteTopic tombstones (1,200 lateSleep entries + 1 reminder)
+        let delTs = startMs + 950 * dayMs
+        try storeA.softDeleteTopic(lateSleep.id, nowMs: delTs)
+        XCTAssertEqual(try storeA.listEntries().count, 4800)
+        XCTAssertEqual(try storeA.listReminderRules().count, 0)
+        // Replaying old envelope must NOT resurrect cascaded tombstones
+        _ = try storeA.mergeSyncEnvelope(bulkEnv)
+        XCTAssertEqual(try storeA.listEntries().count, 4800)
+
+        // 7. Verify multi-MB E2EE PeerSyncServer + PeerSyncClient bidirectional sync over TCP chunks
+        let server = try PeerSyncServer(
+            store: storeA,
+            preferredPort: 0,
+            pairCode: "918273",
+            passphrase: "large-peer-e2ee-pass",
+            beaconPort: nil
+        )
+        defer { server.stop() }
+        let client = PeerSyncClient()
+        let peerMerged = try await client.syncWithPeer(
+            store: storeB,
+            baseUrl: "http://127.0.0.1:\(server.port)",
+            pairCode: "918273",
+            passphrase: "large-peer-e2ee-pass"
+        )
+        XCTAssertEqual(peerMerged.entriesMerged, 6000) // includes 1,200 tombstones
+        XCTAssertEqual(peerMerged.contextsMerged, 6000)
+        XCTAssertEqual(try storeB.listEntriesWithContext().count, 4800)
+        XCTAssertEqual(try storeB.listTopics().count, 3)
+    }
 }

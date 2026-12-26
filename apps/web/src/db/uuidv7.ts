@@ -3,8 +3,11 @@
  * 用于所有持久化业务表主键，保证离线多端写入零冲突。
  */
 
-let lastTimestamp = 0;
-let lastSeq = 0;
+let liveLastTs = 0;
+let liveLastSeq = 0;
+let explicitMinTs = Number.MAX_SAFE_INTEGER;
+let explicitEffTs = 0;
+let explicitSeq = 0;
 
 function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): void {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
@@ -16,22 +19,44 @@ function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): void {
   }
 }
 
-export function uuidv7(nowMs: number = Date.now()): string {
+export function uuidv7(nowMs?: number): string {
   const bytes = new Uint8Array(new ArrayBuffer(16));
   fillRandomBytes(bytes);
+  const seedSeq = ((bytes[6] & 0x03) << 8) | bytes[7];
 
-  let ts = Math.floor(nowMs);
-  if (ts <= lastTimestamp) {
-    lastSeq = (lastSeq + 1) & 0x0fff;
-    if (lastSeq === 0) {
-      ts = lastTimestamp + 1;
+  let ts: number;
+  let seq: number;
+  if (nowMs === undefined) {
+    const now = Math.max(0, Math.floor(Date.now()));
+    if (now <= liveLastTs && liveLastTs !== 0) {
+      liveLastSeq = (liveLastSeq + 1) & 0x0fff;
+      if (liveLastSeq === 0) {
+        liveLastTs += 1;
+      }
     } else {
-      ts = lastTimestamp;
+      liveLastTs = now;
+      liveLastSeq = seedSeq;
     }
+    ts = liveLastTs;
+    seq = liveLastSeq;
   } else {
-    lastSeq = ((bytes[6] & 0x0f) << 8) | bytes[7];
+    const req = Math.max(0, Math.floor(nowMs));
+    if (req >= explicitMinTs && req <= explicitEffTs) {
+      explicitSeq = (explicitSeq + 1) & 0x0fff;
+      if (explicitSeq === 0) {
+        explicitEffTs += 1;
+      }
+      explicitMinTs = req;
+      ts = explicitEffTs;
+      seq = explicitSeq;
+    } else {
+      explicitMinTs = req;
+      explicitEffTs = req;
+      explicitSeq = seedSeq;
+      ts = req;
+      seq = seedSeq;
+    }
   }
-  lastTimestamp = ts;
 
   // 48-bit big-endian Unix timestamp in ms
   bytes[0] = Math.floor(ts / 0x10000000000) & 0xff;
@@ -42,8 +67,8 @@ export function uuidv7(nowMs: number = Date.now()): string {
   bytes[5] = ts & 0xff;
 
   // 4-bit version (7) + 12-bit monotonic sequence
-  bytes[6] = 0x70 | ((lastSeq >>> 8) & 0x0f);
-  bytes[7] = lastSeq & 0xff;
+  bytes[6] = 0x70 | ((seq >>> 8) & 0x0f);
+  bytes[7] = seq & 0xff;
 
   // 2-bit variant (10xx)
   bytes[8] = (bytes[8] & 0x3f) | 0x80;

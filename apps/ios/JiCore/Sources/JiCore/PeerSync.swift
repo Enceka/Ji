@@ -341,12 +341,22 @@ public final class PeerSyncServer: @unchecked Sendable {
         stop()
     }
 
-    private func handleConnection(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        receiveLoop(conn: conn, buffer: Data())
+    private final class ReceiveState: @unchecked Sendable {
+        var headerBuf = Data()
+        var method = ""
+        var path = ""
+        var headers: [String: String] = [:]
+        var contentLength = 0
+        var headersParsed = false
+        var bodyBuf = Data()
     }
 
-    private func receiveLoop(conn: NWConnection, buffer: Data) {
+    private func handleConnection(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        receiveLoop(conn: conn, state: ReceiveState())
+    }
+
+    private func receiveLoop(conn: NWConnection, state: ReceiveState) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self else {
                 conn.cancel()
@@ -356,58 +366,82 @@ public final class PeerSyncServer: @unchecked Sendable {
                 conn.cancel()
                 return
             }
-            var nextBuf = buffer
             if let data, !data.isEmpty {
-                nextBuf.append(data)
-            }
-            if nextBuf.count > PeerSyncDefaults.maxBodyBytes + 65536 {
-                self.sendResponse(conn: conn, status: "413 Payload Too Large", body: "{\"error\":\"数据包过大\"}")
-                return
-            }
-
-            let sep = Data("\r\n\r\n".utf8)
-            if let range = nextBuf.range(of: sep) {
-                let headerData = nextBuf[..<range.lowerBound]
-                let bodyStart = range.upperBound
-                guard let headerText = String(data: headerData, encoding: .utf8) else {
-                    self.sendResponse(conn: conn, status: "400 Bad Request", body: "{\"error\":\"无效请求\"}")
-                    return
-                }
-                let lines = headerText.components(separatedBy: "\r\n")
-                let reqParts = (lines.first ?? "").split(separator: " ")
-                guard reqParts.count >= 2 else {
-                    self.sendResponse(conn: conn, status: "400 Bad Request", body: "{\"error\":\"无效请求\"}")
-                    return
-                }
-                let method = String(reqParts[0]).uppercased()
-                let rawPath = String(reqParts[1])
-                let path = rawPath.components(separatedBy: "?").first ?? "/"
-
-                var headers: [String: String] = [:]
-                var contentLength = 0
-                for line in lines.dropFirst() {
-                    if let idx = line.firstIndex(of: ":") {
-                        let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
-                        let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
-                        headers[k] = v
-                        if k == "content-length", let len = Int(v) {
-                            contentLength = len
+                if state.headersParsed {
+                    state.bodyBuf.append(data)
+                    if state.bodyBuf.count > PeerSyncDefaults.maxBodyBytes {
+                        self.sendResponse(conn: conn, status: "413 Payload Too Large", body: "{\"error\":\"数据包过大\"}")
+                        return
+                    }
+                } else {
+                    state.headerBuf.append(data)
+                    if state.headerBuf.count > PeerSyncDefaults.maxBodyBytes + 65536 {
+                        self.sendResponse(conn: conn, status: "413 Payload Too Large", body: "{\"error\":\"数据包过大\"}")
+                        return
+                    }
+                    let sep = Data("\r\n\r\n".utf8)
+                    if let range = state.headerBuf.range(of: sep) {
+                        let headerData = state.headerBuf[..<range.lowerBound]
+                        let bodyStart = range.upperBound
+                        guard let headerText = String(data: headerData, encoding: .utf8) else {
+                            self.sendResponse(conn: conn, status: "400 Bad Request", body: "{\"error\":\"无效请求\"}")
+                            return
                         }
+                        let lines = headerText.components(separatedBy: "\r\n")
+                        let reqParts = (lines.first ?? "").split(separator: " ")
+                        guard reqParts.count >= 2 else {
+                            self.sendResponse(conn: conn, status: "400 Bad Request", body: "{\"error\":\"无效请求\"}")
+                            return
+                        }
+                        state.method = String(reqParts[0]).uppercased()
+                        let rawPath = String(reqParts[1])
+                        state.path = rawPath.components(separatedBy: "?").first ?? "/"
+
+                        for line in lines.dropFirst() {
+                            if let idx = line.firstIndex(of: ":") {
+                                let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+                                let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                                state.headers[k] = v
+                                if k == "content-length", let len = Int(v) {
+                                    state.contentLength = len
+                                }
+                            }
+                        }
+                        if state.contentLength > PeerSyncDefaults.maxBodyBytes {
+                            self.sendResponse(conn: conn, status: "413 Payload Too Large", body: "{\"error\":\"数据包过大\"}")
+                            return
+                        }
+                        state.headersParsed = true
+                        state.bodyBuf.reserveCapacity(max(0, state.contentLength))
+                        if bodyStart < state.headerBuf.endIndex {
+                            state.bodyBuf.append(state.headerBuf[bodyStart...])
+                        }
+                        state.headerBuf.removeAll(keepingCapacity: false)
+                    } else if state.headerBuf.count > 65536 {
+                        self.sendResponse(conn: conn, status: "400 Bad Request", body: "{\"error\":\"无效请求\"}")
+                        return
                     }
                 }
+            }
 
-                let receivedBodyLen = nextBuf.count - bodyStart
-                if receivedBodyLen >= contentLength || isComplete {
-                    let bodyData = nextBuf[bodyStart..<min(nextBuf.count, bodyStart + contentLength)]
-                    self.dispatchRequest(conn: conn, method: method, path: path, headers: headers, body: Data(bodyData))
-                    return
-                }
+            if state.headersParsed && (state.bodyBuf.count >= state.contentLength || isComplete) {
+                let finalBody = state.bodyBuf.count > state.contentLength
+                    ? Data(state.bodyBuf.prefix(state.contentLength))
+                    : state.bodyBuf
+                self.dispatchRequest(
+                    conn: conn,
+                    method: state.method,
+                    path: state.path,
+                    headers: state.headers,
+                    body: finalBody
+                )
+                return
             }
 
             if isComplete {
                 conn.cancel()
             } else {
-                self.receiveLoop(conn: conn, buffer: nextBuf)
+                self.receiveLoop(conn: conn, state: state)
             }
         }
     }
@@ -574,7 +608,7 @@ public final class PeerSyncClient: @unchecked Sendable {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 30
+        req.timeoutInterval = 60
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(code, forHTTPHeaderField: "X-Ji-Pair-Code")
         req.httpBody = bodyData

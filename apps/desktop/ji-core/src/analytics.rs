@@ -850,10 +850,16 @@ pub fn analyze_cross_topic_links(
     };
 
     let mut dates_by_topic: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut all_dates: Vec<String> = Vec::new();
+    let mut min_date_key: Option<String> = None;
+    let mut max_date_key: Option<String> = None;
     for item in all_entries {
         let key = format_local_date_key(item.entry.occurred_at);
-        all_dates.push(key.clone());
+        if min_date_key.as_ref().is_none_or(|cur| &key < cur) {
+            min_date_key = Some(key.clone());
+        }
+        if max_date_key.as_ref().is_none_or(|cur| &key > cur) {
+            max_date_key = Some(key.clone());
+        }
         dates_by_topic
             .entry(item.entry.topic_id.clone())
             .or_default()
@@ -867,8 +873,7 @@ pub fn analyze_cross_topic_links(
         return Vec::new();
     }
 
-    all_dates.sort();
-    let (Some(first_key), Some(last_key)) = (all_dates.first(), all_dates.last()) else {
+    let (Some(first_key), Some(last_key)) = (min_date_key.as_deref(), max_date_key.as_deref()) else {
         return Vec::new();
     };
     let (Some(start), Some(end)) = (
