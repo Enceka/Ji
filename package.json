@@ -7,6 +7,9 @@
   "scripts": {
     "verify-notes": "node scripts/notes/verify-notes.mjs",
     "archive-note": "node scripts/notes/archive-note.mjs",
+    "version:bump": "node scripts/release/bump-version.mjs",
+    "release:notes": "node scripts/release/generate-release-notes.mjs",
+    "release:tag": "node scripts/release/cut-release.mjs",
     "web:dev": "npm --prefix apps/web run dev",
     "web:build": "npm --prefix apps/web run build",
     "web:test": "npm --prefix apps/web run test",

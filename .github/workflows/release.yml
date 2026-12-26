@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (SemVer, e.g. 2.0.0 or 2.1.0-rc.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Publish as pre-release instead of Latest stable release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.meta.outputs.should_run }}
+      tag: ${{ steps.meta.outputs.tag }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout full repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Resolve release metadata and create tag if manually dispatched
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+            if [ "$RAW_TAG" = "v1.0.0-expo" ]; then
+              echo "Skipping legacy archive tag $RAW_TAG"
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            META_JSON=$(node scripts/release/bump-version.mjs "$RAW_TAG" --check)
+            APP_VERSION=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$META_JSON")
+            IS_PRE=$(node -e 'console.log(JSON.parse(process.argv[1]).isPrerelease)' "$META_JSON")
+
+            {
+              echo "should_run=true"
+              echo "tag=${RAW_TAG}"
+              echo "app_version=${APP_VERSION}"
+              echo "checkout_ref=${GITHUB_SHA}"
+              echo "is_prerelease=${IS_PRE}"
+            } >> "$GITHUB_OUTPUT"
+          else
+            META_JSON=$(node scripts/release/bump-version.mjs "$INPUT_VERSION" --check)
+            APP_VERSION=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$META_JSON")
+            TAG=$(node -e 'console.log(JSON.parse(process.argv[1]).tag)' "$META_JSON")
+            AUTO_PRE=$(node -e 'console.log(JSON.parse(process.argv[1]).isPrerelease)' "$META_JSON")
+
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "::error::Git tag ${TAG} already exists on origin."
+              exit 1
+            fi
+
+            node scripts/release/bump-version.mjs "$APP_VERSION"
+            npm run verify-notes
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            TARGET_SHA="${GITHUB_SHA}"
+            if [ -n "$(git status --porcelain)" ]; then
+              git add -A
+              git commit \
+                -m "chore(release): bump version to ${APP_VERSION}" \
+                -m "Synchronize release version ${APP_VERSION} across Web, iOS, Android, and Desktop manifests."
+              if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+                TARGET_SHA=$(git rev-parse HEAD)
+              else
+                echo "::warning::Branch protection blocked pushing version bump commit to ${GITHUB_REF_NAME}; tagging ${GITHUB_SHA} and injecting version ${APP_VERSION} during build."
+                git reset --hard "${GITHUB_SHA}"
+                TARGET_SHA="${GITHUB_SHA}"
+              fi
+            fi
+
+            git tag -a "${TAG}" "${TARGET_SHA}" -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+
+            if [ "$INPUT_PRERELEASE" = "true" ] || [ "$AUTO_PRE" = "true" ]; then
+              FINAL_PRE="true"
+            else
+              FINAL_PRE="false"
+            fi
+
+            {
+              echo "should_run=true"
+              echo "tag=${TAG}"
+              echo "app_version=${APP_VERSION}"
+              echo "checkout_ref=${TARGET_SHA}"
+              echo "is_prerelease=${FINAL_PRE}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_run == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      asset_version: ${{ needs.prepare.outputs.tag }}
+      app_version: ${{ needs.prepare.outputs.app_version }}
+      checkout_ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout target commit and all tags
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          fetch-depth: 0
+
+      - name: Fetch remote tags
+        run: git fetch --tags --force
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download all platform release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Compute SHA-256 checksums
+        run: |
+          (cd release-assets && sha256sum Ji-* > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Generate release notes with contributors and first-time contributors
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_REF: ${{ needs.prepare.outputs.checkout_ref }}
+        run: |
+          node scripts/release/generate-release-notes.mjs \
+            --tag "$TAG" \
+            --target "$TARGET_REF" \
+            --output "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          TITLE="Ji ${TAG}"
+          EXTRA_FLAGS="--latest"
+          if [ "$IS_PRE" = "true" ]; then
+            EXTRA_FLAGS="--prerelease"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              $EXTRA_FLAGS
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --verify-tag \
+              $EXTRA_FLAGS
+          fi

@@ -17,7 +17,13 @@ if [ -f "$ROOT/apps/desktop/assets/AppIcon.icns" ]; then
   cp "$ROOT/apps/desktop/assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
 
-cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+RAW_VERSION="${JI_APP_VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT/apps/desktop/Cargo.toml" | head -n 1)}"
+RAW_VERSION="${RAW_VERSION:-2.0.0}"
+SHORT_VERSION="${RAW_VERSION%%-*}"
+IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$SHORT_VERSION"
+BUILD_NUMBER=$(( ${V_MAJ:-2} * 10000 + ${V_MIN:-0} * 100 + ${V_PAT:-0} ))
+
+cat > "$APP_DIR/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,9 +45,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.0</string>
+  <string>${SHORT_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>

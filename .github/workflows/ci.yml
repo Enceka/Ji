@@ -6,160 +6,88 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  governance:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      asset_version: rolling
+
+  publish-rolling:
+    needs: [build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-rolling
+      cancel-in-progress: true
     steps:
-      - name: Checkout
+      - name: Checkout full repository history and tags
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify engineering decision notes
-        run: npm run verify-notes
 
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Download all platform release archives
+        uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: apps/web/package-lock.json
-      - name: Install dependencies
-        run: npm ci
-      - name: TypeScript typecheck
-        run: npm run typecheck
-      - name: Run unit & conformance tests
-        run: npm test
-      - name: Build lightweight Web PWA
-        run: npm run build
-      - name: Upload Web PWA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-web-pwa
-          path: apps/web/dist
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
 
-  ios:
-    runs-on: macos-15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Run JiCore Swift unit & conformance tests
-        run: swift test --package-path apps/ios/JiCore
-      - name: Build native SwiftUI iOS Simulator Release app
-        run: xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/ji-ios-derived" build
-      - name: Package unsigned iOS IPA
+      - name: Compute SHA-256 checksums
         run: |
-          xcodebuild -project apps/ios/Ji.xcodeproj -scheme Ji -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -derivedDataPath "$RUNNER_TEMP/ji-ios-device-derived" build
-          mkdir -p "$RUNNER_TEMP/ji-ipa-stage/Payload" build-outputs
-          cp -R "$RUNNER_TEMP/ji-ios-device-derived/Build/Products/Release-iphoneos/Ji.app" "$RUNNER_TEMP/ji-ipa-stage/Payload/Ji.app"
-          (cd "$RUNNER_TEMP/ji-ipa-stage" && zip -qry "$GITHUB_WORKSPACE/build-outputs/ji-ios-native-unsigned.ipa" Payload)
-      - name: Upload iOS unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-ios-unsigned-ipa
-          path: build-outputs/ji-ios-native-unsigned.ipa
+          (cd release-assets && sha256sum Ji-* > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
 
-  android:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/android
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Run Android Kotlin unit & conformance tests
-        run: ./gradlew testDebugUnitTest --no-daemon
-      - name: Build R8-shrunk native Android Release APK
-        run: ./gradlew assembleRelease --no-daemon
-      - name: Verify APK size budget (< 8 MB)
+      - name: Generate rolling release notes with contributors
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
-          SIZE=$(stat -c%s "$APK")
-          echo "Android Release APK size: $SIZE bytes"
-          test "$SIZE" -lt 8388608
-      - name: Upload Android Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-android-release-apk
-          path: apps/android/app/build/outputs/apk/release/app-release.apk
+          node scripts/release/generate-release-notes.mjs \
+            --tag rolling \
+            --target "${GITHUB_SHA}" \
+            --output "$RUNNER_TEMP/rolling-notes.md"
+          cat "$RUNNER_TEMP/rolling-notes.md"
 
-  desktop-core:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Run Rust ji-core unit & conformance tests
-        run: cargo test -p ji-core --manifest-path apps/desktop/Cargo.toml
-
-  desktop-macos:
-    runs-on: macos-15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Build and package macOS Ji.app
-        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" bash scripts/build-desktop-mac.sh
-      - name: Upload macOS Desktop App
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-desktop-macos-app
-          path: build-outputs/Ji.app
-
-  desktop-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Linux desktop GUI build dependencies
+      - name: Update mutable rolling Git tag and pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config cmake \
-            libfontconfig1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libx11-dev libwayland-dev libvulkan-dev
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Build and package Linux desktop bundle
-        run: CARGO_TARGET_DIR="$RUNNER_TEMP/ji-desktop-target" bash scripts/build-desktop-linux.sh
-      - name: Upload Linux Desktop bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-desktop-linux
-          path: build-outputs/ji-desktop-linux
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          TITLE="Ji Rolling (${SHORT_SHA})"
 
-  desktop-windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Build and package Windows desktop bundle
-        shell: pwsh
-        run: |
-          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP "ji-desktop-target"
-          pwsh -File scripts/build-desktop-win.ps1
-      - name: Upload Windows Desktop bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: ji-desktop-windows
-          path: build-outputs/ji-desktop-win
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f -a rolling "${GITHUB_SHA}" -m "Rolling build ${SHORT_SHA}"
+          git push origin refs/tags/rolling --force
+
+          if gh release view rolling >/dev/null 2>&1; then
+            EXISTING_ASSETS=$(gh release view rolling --json assets --jq '.assets[].name')
+            while IFS= read -r asset_name; do
+              [ -z "$asset_name" ] && continue
+              if [ ! -f "release-assets/$asset_name" ]; then
+                gh release delete-asset rolling "$asset_name" --yes || true
+              fi
+            done <<< "$EXISTING_ASSETS"
+
+            gh release upload rolling release-assets/* --clobber
+            gh release edit rolling \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/rolling-notes.md" \
+              --prerelease
+          else
+            gh release create rolling release-assets/* \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/rolling-notes.md" \
+              --prerelease \
+              --verify-tag
+          fi
